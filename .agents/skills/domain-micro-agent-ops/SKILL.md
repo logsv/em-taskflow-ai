@@ -1,6 +1,6 @@
 ---
 name: domain-micro-agent-ops
-description: Operational procedures for managing, testing, and adding the 10 Engineering Manager (EM) domain micro-agents, 1-tool deterministic harnesses, multi-source MCP integrations, and policy guardrail validation in EM TaskFlow AI.
+description: The 10 EM domain micro-agents in EM TaskFlow AI (dora, delivery, sbi, people, sprint, retro, roadmap, okr, sop, critic) - createDeterministicToolHarness, live executors, PostgreSQL fallbacks and computeMath. Use when adding, changing or testing a domain agent or its tool output, or when an agent shows invented or default numbers.
 ---
 
 # Domain Micro-Agent Operational Skill
@@ -12,7 +12,7 @@ Use this skill when creating, modifying, testing, or auditing any of the 10 Engi
 ## 📌 Architecture & Bounded Tool Policy
 
 ### 1. 1-Tool Bounding Policy
-- Local Small Language Models (Ollama `hermes3:8b`) degrade in function-calling accuracy when exposed to multiple tools simultaneously.
+- Local Small Language Models (Ollama `qwen3:8b-q8_0`) degrade in function-calling accuracy when exposed to multiple tools simultaneously.
 - Each ReAct sub-agent is bound to **1 single tool definition**, elevating tool call accuracy past **95%**.
 
 ### 2. Base Agent Factory & Shared Utilities (`backend/src/agent/baseAgent.js`)
@@ -54,6 +54,12 @@ Each domain micro-agent tool harness (`createDeterministicToolHarness`) must enf
    - `mcpExecutors` must only invoke external integrations via `safeExecuteMCPTool()`. DB caching belongs exclusively in `dbCacheFallback`.
 4. **Zero Hardcoded Fake Fallbacks**:
    - Fallbacks must use real PostgreSQL snapshots or domain-neutral indicators. Never return hardcoded placeholder usernames (`@logsv`) or fake ticket numbers.
+   - `computeMath` must not invent defaults for missing data (`|| 14.5`, `|| 2` days, canned SBI text, made-up scores or sprint goals). Show `null` / "not measured" and say what is missing.
+   - Recommendations must follow from the data shown; skip a recommendation when its problem is not present.
+5. **How agents are called**:
+   - The capability pipeline (`backend/src/pipeline/capabilityPipeline.js`) calls each domain tool with the arguments built in `backend/src/capabilities/registry.js`. Change those inputs there, not in the router.
+6. **Judge fixtures**:
+   - After changing an agent's summary, run `cd backend && node scripts/generate-judge-fixtures.mjs` and commit the updated `services/python-ai-service/tests/fixtures/agent_outputs.json`; the DeepEval tests grade those real answers.
 
 ---
 
@@ -64,11 +70,11 @@ Each domain micro-agent tool harness (`createDeterministicToolHarness`) must enf
 cd backend
 node -e "import('./src/agent/doraAgent.js').then(async (m) => { console.log('DORA Harness:', await m.doraMetricsTool.invoke({})); });"
 node -e "import('./src/agent/deliveryAgent.js').then(async (m) => { console.log('Delivery Harness:', await m.deliveryBottlenecksTool.invoke({})); });"
-node -e "import('./src/agent/sbiAgent.js').then(async (m) => { console.log('SBI Harness:', await m.sbiFeedbackTool.invoke({ situation: 'unblocking code reviews' })); });"
+node -e "import('./src/agent/sbiAgent.js').then(async (m) => { console.log('SBI Harness:', await m.sbiFeedbackTool.invoke({ sources: ['default'], engineer_id: 'Alex', raw_draft: 'During the release, Alex merged PR #142 without review, which caused a 35-minute outage.' })); });"
 node -e "import('./src/agent/peopleAgent.js').then(async (m) => { console.log('People Harness:', await m.peopleGrowthTool.invoke({ engineer_id: 'eng_alex' })); });"
 ```
 
-### 2. Run Backend Unit Tests (342 Specs)
+### 2. Run Backend Unit Tests (0 failures)
 ```bash
 cd backend
 npm test

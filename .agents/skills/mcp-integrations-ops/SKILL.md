@@ -1,6 +1,6 @@
 ---
 name: mcp-integrations-ops
-description: Operational procedures for managing, authenticating, and testing Model Context Protocol (MCP) integrations including Jira OAuth 2.0 PKCE, Notion REST API, GitHub PAT/OAuth scoping, Slack Web API, Google Calendar, and the Base Tool Harness circuit breaker.
+description: MCP integrations in EM TaskFlow AI - Jira OAuth 2.0 PKCE, Notion REST, GitHub PAT/OAuth, Slack Web API, Google Calendar, integration clients and the base tool harness (circuit breaker, backoff). Use when connecting, authenticating or debugging an integration or adding an integration tool.
 ---
 
 # MCP Integrations & Tool Harness Operations Skill
@@ -88,7 +88,7 @@ npx jasmine test/mcp/baseToolHarness.spec.js test/mcp/slack.spec.js test/tempora
 curl -s http://localhost:4000/api/oauth/jira/status
 ```
 
-### 4. Run Full Backend Test Suite (269 Specs)
+### 4. Run Full Backend Test Suite (0 failures)
 ```bash
 cd backend
 npm test

@@ -29,7 +29,7 @@ This file provides system guidance, architectural rules, anti-hallucination guid
    - Agents must NEVER write analytics trace tables into application databases.
 
 4. **Rule of Verification**:
-   - Never declare success without executing unit tests. All **394 backend specs** and **57 Python AI specs** must pass with **0 failures**.
+   - Never declare success without executing unit tests. Backend specs (`npm test`, 544), Python tests (`uv run pytest`, 58) and frontend tests (`npm test`, 21) must pass with **0 failures**.
 
 5. **No Superficial Symptom Patches**:
    - NEVER resolve errors by masking symptoms, swallowing exceptions silently, returning dummy fallbacks, or commenting out failing unit test assertions.
@@ -46,16 +46,15 @@ This file provides system guidance, architectural rules, anti-hallucination guid
 
 ### 1. Local LLM Infrastructure (100% Ollama)
 - **Primary LLM Provider**: **Ollama** running locally on `http://localhost:11434` (or `http://host.docker.internal:11434` in Docker).
-- **Default Models**: `hermes3:8b` (or `mistral:latest`) for chat/reasoning/evaluations and `nomic-embed-text` / `qwen3-vl` for embeddings.
+- **Default Models**: `qwen3:8b-q8_0` for chat, reasoning and evaluations, and `nomic-embed-text` for embeddings (both set in `backend/src/llm/models.js` and `services/python-ai-service/app/model_config.py`; install with `scripts/setup-ollama-models.sh`).
 - **Zero Cloud Key Requirement**: External cloud APIs (Gemini, OpenAI, Anthropic) are disabled (`LLM_GOOGLE_ENABLED: false`, `LLM_OPENAI_ENABLED: false`).
 
-### 2. 5-Tier Production Caching Architecture & Temporal Invalidation
+### 2. Two-Tier Production Caching Architecture & Temporal Invalidation
 - **Tier 0: L1 In-Memory Exact LRU Cache** (`l1ExactCache.js`): Sub-millisecond ($<2\text{ms}$) turnaround for normalized identical queries scoped by domain, user, and repository.
 - **Tier 1: L2 Redis Vector Semantic Cache with Dual-Gate Verification** (`semanticCache.js`):
   - *Gate 1*: Cosine similarity threshold $\ge 0.95$.
   - *Gate 2*: Strict Entity Alignment check (Sprint IDs, Jira keys `ENG-1024`, quarters `Q3 2026`, users `@alex`, PRs `PR #89`). Rejects cache hits if entities diverge to eliminate hallucinations.
   - *Domain-Adaptive TTLs*: 7 days (`rag`/`sop`), 4 hours (`okr`/`roadmap`), 30 minutes (`dora`/`people`), 2 minutes (`sprint`/`delivery`).
-- **Tier 2: MCP Tool Execution Cache** (`toolCache.js`): Hash-keyed cache for read-only Jira JQL, GitHub PR listings, Notion pages, and Google Calendar events (30s–120s TTL).
 - **Temporal Event-Driven Invalidation** (`workflows.js` & `activities.js`): `cacheInvalidationWorkflow` and `invalidateCacheActivity` orchestrate durable cache invalidations upon PDF upload/deletion or settings rotations without introducing external queues or pub/sub.
 - **Isolated PostgreSQL 16 & Redis**: `taskflow_backend`, `taskflow_ai`, `temporal`, `langfuse_db`.
 
@@ -97,18 +96,18 @@ This file provides system guidance, architectural rules, anti-hallucination guid
 - **Responsive Layout**: Fluid design system across mobile, tablet, and desktop viewports with GFM markdown tables.
 
 ### 7. 100% Python AI Service Delegation & Single-Pass RAG Engine
-- **Python AI Delegation**: 100% of RAG queries, document embeddings, and PDF/CSV/Image chunking execute exclusively via Python AI service (`pythonAIServiceClient` in `grpc/client.js`).
+- **Python AI Delegation**: 100% of RAG queries, document embeddings, and PDF/CSV/Image chunking execute exclusively via Python AI service (`pythonAIServiceClient` in `backend/src/pythonAi/client.js`, REST on port 8000).
 - **Single-Pass Generation**: `generateAnswer()` in `backend/src/rag/retriever.js` generates structured markdown sections directly in ONE pass:
   - `### 📄 Executive Summary`
   - `### 🔍 Key Document Analysis & Rubric Guidelines`
   - `### 📌 Source Citations`
 - **Formatter Bypass**: RAG hit queries (`decision.ragHit = true`) bypass secondary EM JSON re-formatting in `responseFormatter.js` to eliminate double-LLM latency and text degradation.
 
-### 8. 3-Phase Enterprise Evaluation Framework (`hermes3:8b`)
+### 8. 3-Phase Enterprise Evaluation Framework (`qwen3:8b-q8_0`)
 - **Phase 1: Golden Dataset & Node.js Composite Evaluators**:
   - `GoldenDatasetRepository`: Schema-validated test suite (`golden-dataset.json`).
   - `MultiAgentTrajectoryStrategy`: Domain precision ($\ge 90\%$), recall, 1-tool constraint validation.
-  - `RAGPipelineStrategy`: gRPC transport verification and single-pass Markdown structure check.
+  - `RAGPipelineStrategy`: single-pass Markdown structure and citation check.
   - `PreLLMProcessorChain`: Map-Reduce summary density and Fast-Path $<300\text{ms}$ SLA gate.
 - **Phase 2: Python LLM-as-a-Judge & Hybrid RAG Retrieval Evaluator**:
   - `LLMJudgeFactory`: G-Eval Chain-of-Thought (CoT) and Pairwise Arena dual-pass scoring.
@@ -162,10 +161,10 @@ npm run dev
 # Build ESM JavaScript output
 npm run build
 
-# Run unit tests with Jasmine & coverage (319 specs, 0 failures)
+# Run unit tests with Jasmine & coverage (0 failures)
 npm test
 
-# Run full evaluation suite (Model: hermes3:8b)
+# Run full evaluation suite (Model: qwen3:8b-q8_0)
 npm run evaluate
 
 # Run specific evaluation sub-suites
@@ -176,7 +175,7 @@ npm run eval:pre-llm
 
 ### Python AI Service Commands (from `/services/python-ai-service`)
 ```bash
-# Run Python unit & evaluation tests (45 specs, 0 failures)
+# Run Python unit & evaluation tests (0 failures)
 uv run pytest
 ```
 

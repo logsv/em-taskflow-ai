@@ -1,11 +1,11 @@
 ---
 name: ollama-slm-ops
-description: Procedures for managing local Ollama SLM inference, model parameters, embedding models, and zero-cloud key policies in EM TaskFlow AI.
+description: Local Ollama inference for EM TaskFlow AI - the qwen3:8b-q8_0 chat model and nomic-embed-text embeddings, model configuration, parameters and the no-cloud-key policy. Use when installing or changing models, when Ollama is unreachable or slow, or when tuning model parameters.
 ---
 
 # Ollama SLM & Model Operations Skill
 
-Use this skill when configuring, testing, or troubleshooting local Ollama Small Language Models (`hermes3:8b`, `nomic-embed-text`), zero-cloud key policies, and model parameters.
+Use this skill when configuring, testing, or troubleshooting local Ollama Small Language Models (`qwen3:8b-q8_0`, `nomic-embed-text`), zero-cloud key policies, and model parameters.
 
 ---
 
@@ -13,8 +13,8 @@ Use this skill when configuring, testing, or troubleshooting local Ollama Small 
 
 1. **Local Ollama Inference Engine**:
    - URL: `http://localhost:11434` (or `http://host.docker.internal:11434` in Docker).
-   - Default Models: `hermes3:8b` (Reasoning, Agent Supervisor & Evaluations) and `nomic-embed-text` (RAG Vector Embeddings).
-   - Supported Model Presets: `hermes3:8b`, `qwen2.5:14b`, `mistral-small:24b`, `qwen2.5:32b`, `command-r:35b`, `llama3.3:70b`, `gpt-oss:20b`, `mistral:latest`, `llama3.1:8b`, `nomic-embed-text`.
+   - Default Models: `qwen3:8b-q8_0` (Reasoning, Agent Supervisor & Evaluations) and `nomic-embed-text` (RAG Vector Embeddings).
+   - Model names live in one place per service: `backend/src/llm/models.js` and `services/python-ai-service/app/model_config.py` (override with `LLM_DEFAULT_MODEL` / `RAG_EMBEDDING_MODEL`). Install them with `scripts/setup-ollama-models.sh`, which removes old models only after both pulls succeed.
    - Zero Cloud Key Requirement: External cloud providers disabled (`LLM_GOOGLE_ENABLED: false`, `LLM_OPENAI_ENABLED: false`).
 
 2. **Fast-Path & Router Parameters**:
@@ -32,10 +32,10 @@ curl -s http://localhost:11434/api/tags
 
 ### Test Direct Model Generation
 ```bash
-curl -X POST http://localhost:11434/api/generate -d '{"model": "hermes3:8b", "prompt": "hi", "stream": false}'
+curl -X POST http://localhost:11434/api/generate -d '{"model": "qwen3:8b-q8_0", "prompt": "hi", "stream": false}'
 ```
 
-### Run Full Backend Test Suite (240 Specs)
+### Run Full Backend Test Suite (0 failures)
 ```bash
 cd backend
 npm test

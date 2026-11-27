@@ -1,6 +1,6 @@
 ---
 name: langfuse-analytics-migration
-description: Procedures and rules for migrating observability to self-hosted Langfuse with a separate analytics PostgreSQL database.
+description: Self-hosted Langfuse observability for EM TaskFlow AI (port 3001, --profile observability) with its own analytics database (langfuse_db on port 5433) and non-blocking tracing. Use when setting up, migrating or debugging Langfuse, traces or scores.
 ---
 
 # Langfuse & Analytics DB Migration Skill
@@ -20,7 +20,7 @@ Use this skill when implementing, testing, or auditing observability, self-hoste
    - Dedicated Analytics DB: `postgresql://langfuse:langfuse@localhost:5433/langfuse_db`
 
 3. **Validation Requirements**:
-   - All migration steps must pass `npm test` with **240 specs, 0 failures**.
+   - All migration steps must pass `npm test` with **0 failures**.
 
 ---
 
@@ -31,7 +31,7 @@ Use this skill when implementing, testing, or auditing observability, self-hoste
 node -e "import('./src/db/postgres.js').then(async (m) => { console.log('Primary DB Connected:', !!m.default); });"
 ```
 
-### Run Full Test Suite (240 Specs)
+### Run Full Test Suite (0 failures)
 ```bash
 cd backend
 npm test

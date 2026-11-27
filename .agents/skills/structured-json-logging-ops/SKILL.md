@@ -1,6 +1,6 @@
 ---
 name: structured-json-logging-ops
-description: Operational procedures for managing, configuring, formatting, and verifying structured leveled JSON logging and non-blocking telemetry across Node.js (Pino) and Python AI Service (JSONFormatter, SafeAxiomHandler) in EM TaskFlow AI.
+description: Structured JSON logging in EM TaskFlow AI - Pino in Node and the JSON formatter in the Python AI service, log levels and non-blocking telemetry handlers. Use when adding logs, changing log format or levels, or tracing an error through the logs.
 ---
 
 # Structured JSON Logging & Telemetry Operations Skill
@@ -26,7 +26,7 @@ EM TaskFlow AI enforces **100% Structured JSON Logging** across both Node.js and
 
 ## 🛡️ Anti-Hallucination & Telemetry Rules (Strict Compliance)
 
-1. **Rule of Zero-Downtime Telemetry ([AGENTS.md](file:///Users/logsv/Documents/agent-dev/em-taskflow-ai/AGENTS.md))**:
+1. **Rule of Zero-Downtime Telemetry (AGENTS.md (`AGENTS.md`))**:
    - Logging, trace recording (Langfuse), and observability callbacks (Axiom, Phoenix, OpenTelemetry) MUST be non-blocking.
    - Any failure in logging or remote telemetry ingestion must NEVER fail an API request or crash a server process.
 2. **Rule of Zero Raw Console / Print Calls**:
@@ -121,7 +121,7 @@ logger.warning(
 ```bash
 cd backend
 
-# Execute Jasmine test suite (All 245 specs must pass)
+# Execute Jasmine test suite (0 failures required)
 npm test
 
 # Verify absence of raw console calls in source code (excluding tests)
@@ -132,7 +132,7 @@ npx ripgrep "console\.(log|warn|error)" src/
 ```bash
 cd services/python-ai-service
 
-# Execute Python test suite (All 45 specs must pass)
+# Execute Python test suite (0 failures required)
 uv run pytest
 
 # Verify absence of raw print calls in application and evaluation code

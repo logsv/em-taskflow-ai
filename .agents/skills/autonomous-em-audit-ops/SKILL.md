@@ -1,6 +1,6 @@
 ---
 name: autonomous-em-audit-ops
-description: Operational procedures for managing, executing, and testing the Autonomous EM Task & Health Audit Engine, 4-hour background cron in Temporal, multi-channel Slack notification dispatch, and the interactive EM Action Hub UI in EM TaskFlow AI.
+description: Autonomous EM audit engine in EM TaskFlow AI - the 4-hour Temporal audit cron, health score and trend, action item lifecycle, Slack dispatch with human approval, and the Action Hub UI. Use when changing or debugging audits, action items, health scores, nudges or audit Slack messages.
 ---
 
 # Autonomous EM Task & Health Audit Engine & Interactive Action Hub Operations
@@ -136,7 +136,7 @@ The Action Hub provides an elite, industry-standard decision cockpit for Enginee
 
 ## 🧪 Verification & Operational Commands
 
-### 1. Execute Backend Unit Test Suite (319 specs)
+### 1. Execute Backend Unit Test Suite (0 failures)
 ```bash
 cd backend
 npm test

@@ -1,6 +1,6 @@
 ---
 name: github-sync-fallback
-description: Procedures for testing live GitHub REST API sync, repo-scoped PAT authentication, and PostgreSQL issue caching in EM TaskFlow AI.
+description: GitHub integration in EM TaskFlow AI - live REST sync with a repo-scoped PAT and the PostgreSQL github_issues cache used as a labelled fallback. Use when GitHub data is missing, stale or wrong, or when changing GitHub sync, auth or the cache.
 ---
 
 # GitHub Sync & Database Fallback Skill
@@ -36,7 +36,7 @@ curl -X POST http://localhost:4000/api/github/sync -H "Content-Type: application
 node -e "import('./src/db/postgres.js').then(async (m) => { const db = m.default; console.log('Issues:', await db.listGithubIssues()); });"
 ```
 
-### Run Full Test Suite (240 Specs)
+### Run Full Test Suite (0 failures)
 ```bash
 cd backend
 npm test

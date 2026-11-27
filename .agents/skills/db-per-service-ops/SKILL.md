@@ -1,6 +1,6 @@
 ---
 name: db-per-service-ops
-description: Procedures for managing PostgreSQL database-per-service isolation, container init scripts, taskflow_backend, taskflow_ai, temporal, and langfuse_db in EM TaskFlow AI.
+description: PostgreSQL database-per-service isolation in EM TaskFlow AI (taskflow_backend, taskflow_ai, temporal, langfuse_db, and the test/eval databases), init scripts and numbered migrations. Use when adding tables or migrations, changing database URLs, or debugging connection, schema or cross-database issues.
 ---
 
 # Database Per-Service Isolation Operations Skill
@@ -75,10 +75,10 @@ docker exec em-taskflow-postgres psql -U taskflow -d taskflow_ai -c "\d pdf_chun
 ## 🧪 Verification Commands
 
 ```bash
-# Backend unit tests against taskflow_test (319 specs, 0 failures)
+# Backend unit tests against taskflow_test (0 failures)
 cd backend && npm test
 
-# Python AI unit tests against taskflow_ai_test (39 specs, 0 failures)
+# Python AI unit tests against taskflow_ai_test (0 failures)
 cd services/python-ai-service && uv run pytest
 ```
 

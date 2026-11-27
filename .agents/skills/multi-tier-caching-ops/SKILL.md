@@ -1,6 +1,6 @@
 ---
 name: multi-tier-caching-ops
-description: Procedures for managing, configuring, testing, and invalidating the 5-Tier Production Caching Architecture, L1 In-Memory exact LRU cache, L2 Redis vector semantic cache with Dual-Gate anti-hallucination verification, Tier 2 MCP tool cache, and Temporal durable event-driven invalidation in EM TaskFlow AI.
+description: Caching in EM TaskFlow AI - L1 in-memory exact LRU cache, L2 Redis semantic cache with the two-gate check (cosine 0.95 plus entity match), domain TTLs, and Temporal-driven invalidation. Use when a cached answer is stale or wrong, or when changing cache keys, TTLs, flushing or invalidation.
 ---
 
 # Multi-Tier Production Caching & Temporal Invalidation Skill
@@ -29,12 +29,7 @@ Use this skill when developing, testing, maintaining, or troubleshooting caching
 └────────────────────┬────────────────────┘
                      │ Miss
 ┌────────────────────▼────────────────────┐
-│  Tier 2: MCP Tool Execution Cache       │ ──► Hash-keyed tool results (30s-120s TTL)
-│  (backend/src/cache/toolCache.js)       │     (Jira search, GitHub PR listings, Notion)
-└────────────────────┬────────────────────┘
-                     │ Miss
-┌────────────────────▼────────────────────┐
-│  RAG Retriever / Multi-Agent Supervisor │ ──► Executes live query ──► Writes to L1, L2, Tool
+│  RAG Retriever / Multi-Agent Supervisor │ ──► Executes live query ──► Writes to L1, L2
 └─────────────────────────────────────────┘
 ```
 
@@ -75,7 +70,7 @@ Instead of adding separate queue or pub/sub infrastructure (BullMQ, Kafka, Redis
 ## 🛠️ Admin Management APIs
 
 ```bash
-# Get live metrics across L1 in-memory, L2 Redis, and Tier 2 tool caches
+# Get live metrics across the L1 in-memory and L2 Redis caches
 curl -s http://localhost:4000/api/v1/admin/cache/stats
 
 # Flush specific domain cache entries
@@ -99,7 +94,7 @@ curl -X POST http://localhost:4000/api/v1/admin/cache/flush \
 ## 🧪 Verification Commands
 
 ```bash
-# Run full backend unit & cache suite (394 specs, 0 failures)
+# Run full backend unit & cache suite (0 failures)
 cd backend && npm test
 
 # Run multi-tier cache spec directly

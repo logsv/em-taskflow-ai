@@ -44,6 +44,10 @@ This is a polyglot microservices system:
 - **Database Layer (`backend/src/db/`)**: `postgres.js` core (pool, `withTransaction`), `migrator.js` + numbered SQL in `migrations/` (never edit an applied migration; add a new one), table methods in `repositories/*` mixed into the same `db` object.
 - **Workers**: `src/worker.js` (`npm run worker`, compose `worker` service); `WORKERS_IN_PROCESS=true` runs them inside the API for `npm run dev`.
 
+## Skills
+
+Task-specific procedures live in `.agents/skills/<name>/SKILL.md` (shared with other coding agents; index in `.agents/SKILLS.md`). `.claude/skills` is a symlink to that folder, so Claude Code loads them. Keep each skill's `description` saying what it covers and when to use it, and update the skill when the code it describes changes. `AGENTS.md` is the equivalent of this file for other agents; keep the two consistent.
+
 ## Development & Test Commands
 
 ### Backend (from `/backend`)
@@ -74,6 +78,11 @@ uv run pytest
 uv run ruff check .
 ```
 
+The DeepEval judge tests (`tests/test_deepeval_agent_trajectories.py`) grade real agent answers stored in `tests/fixtures/agent_outputs.json`. After changing an agent's output, regenerate them and commit the diff:
+```bash
+cd backend && node scripts/generate-judge-fixtures.mjs
+```
+
 
 ### Frontend (from `/frontend`)
 ```bash
@@ -102,7 +111,7 @@ docker compose logs -f backend python-ai-service postgres redis langfuse
 ## Service Topology & Ports
 
 1. **Frontend Cockpit**: `http://localhost:3000` (Admin Portal at `http://localhost:3000/admin`)
-2. **Backend Express API**: `http://localhost:4000` (`/api/health`, `/api/chat`, `/api/sessions`, `/api/admin/*`, `/api/docs`)
+2. **Backend Express API**: `http://localhost:4000/api/v1` (`/health`, `/chat`, `/sessions`, `/admin/*`, `/actions`, `/docs`, `/metrics`). The `/api/*` paths are a deprecated alias that sends deprecation headers.
 3. **Python AI Microservice**: Port 8000 (REST)
 4. **PostgreSQL 16**: Port 5432 (`taskflow_backend`, `taskflow_ai`, `temporal`)
 5. **Analytics DB (Langfuse)**: Port 5433 (`langfuse_db`)
@@ -119,4 +128,4 @@ docker compose logs -f backend python-ai-service postgres redis langfuse
 - **Zero Misleading Fallbacks**: Fallbacks return real PostgreSQL snapshots and say so (provenance `mode: snapshot`). Missing data is `null` / `n/a` / `NO_DATA`, never a default number, invented record or assumed target. Errors use `core/errors.js` codes; handled errors go through `core/safe.js` (`swallow`, `recordHandledError`), never empty catches.
 - **Writes need approval**: the model can only draft Slack posts (HITL via Temporal); nothing posts if approval cannot be requested.
 - **Non-Blocking Telemetry**: Tracing calls to Langfuse must be non-blocking and never crash request lifecycles.
-- **Test Integrity**: Never push without running backend lint + tests (541 specs, 0 failures) and Python tests (47 passed, 12 skipped without Ollama). Frontend: `npm test` (21) and `npm run build`.
+- **Test Integrity**: Never push without running backend lint + tests (544 specs, 0 failures; set `TEST_DATABASE_URL` so the Postgres specs run) and Python tests (49 passed, 9 live-judge tests skipped without Ollama). Frontend: `npm test` (21) and `npm run build`.

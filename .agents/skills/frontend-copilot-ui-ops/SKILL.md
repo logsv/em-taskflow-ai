@@ -1,6 +1,6 @@
 ---
 name: frontend-copilot-ui-ops
-description: Operational procedures for managing, developing, and testing the EM TaskFlow AI Frontend UI/UX Copilot interface, CSS design tokens, Quick Actions (Cmd+K) intent search catalog, Decision Action Pills, Dev Settings Modal, and Vite production builds.
+description: EM TaskFlow AI frontend copilot (React 18 + Vite) - chat UI, CSS design tokens, Quick Actions (Cmd+K) catalog, decision pills, Dev Settings modal and production builds. Use when changing chat screens, components, styles or prompts in the UI, or when the frontend build or Vitest tests fail.
 ---
 
 # 🎨 Frontend Copilot UI/UX Operations

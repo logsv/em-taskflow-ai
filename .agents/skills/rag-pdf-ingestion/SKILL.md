@@ -1,6 +1,6 @@
 ---
 name: rag-pdf-ingestion
-description: Procedures for testing PDF ingestion, HyDE query transformation, CTE-based RRF hybrid search, Redis semantic caching, taskflow_ai vector store, and single-pass RAG synthesis in EM TaskFlow AI.
+description: RAG in EM TaskFlow AI - document ingestion (PDF, CSV, images) through the Python AI service, parent-child chunking, HyDE, hybrid dense/sparse search with RRF, and single-pass answer synthesis. Use when uploads fail, retrieval returns wrong or no chunks, or when changing ingestion or RAG answers.
 ---
 
 # RAG Document Ingestion & Retrieval Skill
@@ -43,13 +43,13 @@ Use this skill when developing, testing, or troubleshooting multi-format documen
 curl -s http://localhost:4000/api/admin/documents/sample.pdf/chunks
 ```
 
-### Run Python AI RAG Test Suite (39 Specs)
+### Run Python AI RAG Test Suite (0 failures)
 ```bash
 cd services/python-ai-service
 uv run pytest
 ```
 
-### Run Backend Test Suite (240 Specs)
+### Run Backend Test Suite (0 failures)
 ```bash
 cd backend
 npm test

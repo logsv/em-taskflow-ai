@@ -1,6 +1,6 @@
 ---
 name: session-thread-management-ops
-description: Operational procedures for managing PostgreSQL multi-session persistence, chat threads, pagination, context menus, thread renaming, dynamic header extraction, and chat history state anchoring in EM TaskFlow AI.
+description: Chat sessions and threads in EM TaskFlow AI - PostgreSQL persistence, pagination, thread rename and context menus, title derivation and history anchoring. Use when chat history is lost or wrong, or when changing thread APIs or the sidebar.
 ---
 
 # Session & Thread Management Operations Skill
@@ -53,7 +53,7 @@ cd backend
 npx jasmine test/routes/sessionAndThreadsRoutes.spec.js test/application/sessionApplicationService.spec.js test/application/chatHistoryOptimization.spec.js
 ```
 
-### 3. Run Full Backend Test Suite (240 Specs)
+### 3. Run Full Backend Test Suite (0 failures)
 ```bash
 cd backend
 npm test

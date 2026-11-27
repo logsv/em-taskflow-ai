@@ -1,6 +1,6 @@
 ---
 name: admin-portal-ops
-description: Operational procedures for managing the Standalone Admin Portal (/admin), external service hubs (Langfuse, Promptfoo, Adminer, Temporal), DORA metrics tier ratings, vector chunk inspection, and Express administrative APIs in EM TaskFlow AI.
+description: Admin Portal (/admin) in EM TaskFlow AI - React admin shell and ui/ primitives, service hub links (Langfuse, Promptfoo, Adminer, Temporal), and the /api/v1/admin Express routes. Use when building or fixing admin pages, drawers, settings, team or document screens, or admin API endpoints.
 ---
 
 # Admin Portal & Service Operations Skill
@@ -26,13 +26,13 @@ Use this skill when developing, testing, or troubleshooting the Standalone Admin
 ### 2. Design System Primitives & Tokens (`frontend/src/components/admin/`)
 - **Semantic CSS Tokens**: `adminTokens.css` (semantic colors, standard button/input heights, border radii, dark mode elevation).
 - **Reusable UI Primitives (`ui/`)**:
-  - `Button.jsx` & `IconButton.jsx`: Standardized variants (`primary`, `secondary`, `tertiary`, `danger`, `ghost`) + loading state.
-  - `Badge.jsx` & `StatusBadge.jsx`: Semantic status tags with glowing dot indicators.
-  - `Card.jsx` & `MetricCard.jsx`: Structured cards (`Header`, `Body`, `Footer`) and metric widgets with trend indicators.
+  - `Button.jsx` (`Button`, `IconButton`): Standardized variants (`primary`, `secondary`, `tertiary`, `danger`, `ghost`) + loading state.
+  - `Badge.jsx` (`Badge`, `StatusBadge`): Semantic status tags with glowing dot indicators.
+  - `Card.jsx` (`Card`, `CardHeader`, `CardBody`, `CardFooter`, `MetricCard`): Structured cards (`Header`, `Body`, `Footer`) and metric widgets with trend indicators.
   - `Section.jsx`: Section containers with title, description, and action bars.
   - `Tabs.jsx`: Horizontal tab bars with icons and badges.
   - `Table.jsx`: Data table with custom cell rendering and empty states.
-  - `Drawer.jsx` & `Modal.jsx`: Slide-over progressive disclosure drawers and modal dialogs with Esc key listeners and focus trapping.
+  - `Drawer.jsx` (`Drawer`, `Modal`): Slide-over progressive disclosure drawers and modal dialogs with Esc key listeners and focus trapping.
   - `Dropdown.jsx`: Accessible quick actions dropdown menu.
   - `Feedback.jsx`: `SearchInput`, `EmptyState`, `Skeleton` shimmer, and semantic `Alert` banners.
 
@@ -46,7 +46,7 @@ Use this skill when developing, testing, or troubleshooting the Standalone Admin
 - **Axiom Cloud**: `https://app.axiom.co` (Pino JSON log analytics).
 - **Swagger API Explorer**: `http://127.0.0.1:4000/api/docs` (Interactive OpenAPI 3.1 REST API docs).
 
-### 4. Backend Express Admin Endpoints (`src/routes/admin.js`)
+### 4. Backend Express Admin Endpoints (`backend/src/routes/admin/`: `index.js`, `settings.js`, `system.js`, `team.js`, `documents.js`, `eval.js`, `automation.js`)
 - `GET /api/admin/system-status`: Aggregates process uptime, Ollama status, DB connections.
 - `GET /api/admin/documents`: Lists ingested RAG PDF documents and chunk counts.
 - `GET /api/admin/documents/:filename/chunks`: Fetches extracted text chunks for PDF chunk inspection modal.

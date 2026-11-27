@@ -1,6 +1,6 @@
 ---
 name: em-dora-productivity-ops
-description: Procedures for tracking, testing, and managing Engineering Manager (EM) DORA productivity metrics (tier ratings), Sprint health analytics, OKRs, and SBI feedback records in EM TaskFlow AI.
+description: EM productivity data in EM TaskFlow AI - DORA tier ratings and snapshots, sprint analytics, OKRs and SBI feedback records. Use when working on how these metrics are stored, computed, seeded or shown, or when a DORA, sprint, OKR or SBI figure looks wrong.
 ---
 
 # EM DORA & Productivity Metrics Skill
@@ -47,7 +47,7 @@ curl -s http://localhost:4000/api/em/sprints
 node -e "import('./src/db/postgres.js').then(async (m) => { const db = m.default; console.log('Stats:', await db.getStats()); });"
 ```
 
-### Run Full Test Suite (240 Specs)
+### Run Full Test Suite (0 failures)
 ```bash
 cd backend
 npm test

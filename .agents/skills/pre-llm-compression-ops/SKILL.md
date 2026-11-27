@@ -1,6 +1,6 @@
 ---
 name: pre-llm-compression-ops
-description: Operational procedures for Pre-LLM Preprocessing & Compression Suite including LangChain Map-Reduce file compression, RAG Cross-Encoder reranking with MMR deduplication, and Chat History sliding window state anchoring in EM TaskFlow AI.
+description: Pre-LLM processing in EM TaskFlow AI - map-reduce compression of large files, cross-encoder reranking with MMR de-duplication, and the chat-history sliding window. Use when prompts are too long, attachments are truncated, or reranking and history trimming need changes.
 ---
 
 # Pre-LLM Preprocessing & Compression Skill
