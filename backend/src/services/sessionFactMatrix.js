@@ -159,8 +159,9 @@ export class SessionFactMatrixService {
     const engineerMatches = [
       ...a.matchAll(/@([a-zA-Z0-9_\-\.]+)/g),
       ...q.matchAll(/@([a-zA-Z0-9_\-\.]+)/g),
-      ...a.matchAll(/for engineer\s*[`*"]?([a-zA-Z0-9_\-\.]+)[`*"]?/gi),
-      ...q.matchAll(/for engineer\s*[`*"]?([a-zA-Z0-9_\-\.]+)[`*"]?/gi),
+      // Whitespace is required so "Recommendations for Engineering Manager" does not yield "@ing".
+      ...a.matchAll(/\bfor engineer\s+[`*"]?([a-zA-Z0-9_\-\.]+)[`*"]?/gi),
+      ...q.matchAll(/\bfor engineer\s+[`*"]?([a-zA-Z0-9_\-\.]+)[`*"]?/gi),
     ];
     for (const m of engineerMatches) {
       const name = m[1].replace(/[*_`]/g, '').trim();
@@ -270,7 +271,8 @@ export class SessionFactMatrixService {
     }
 
     if (Array.isArray(matrix.actionItems) && matrix.actionItems.length > 0) {
-      lines.push(`Agreed Action Items: ${matrix.actionItems.join(' | ')}`);
+      // These come from recommendations in earlier answers; nobody has agreed to them.
+      lines.push(`Suggested Actions (not agreed): ${matrix.actionItems.join(' | ')}`);
     }
 
     if (matrix.sprint) {

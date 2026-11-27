@@ -8,49 +8,60 @@ import { info, warn, error } from '../utils/logger.js';
 import { createMicroAgent, safeExecuteMCPTool, resolveMemberTarget } from './baseAgent.js';
 import { swallow, recordHandledError } from '../core/safe.js';
 
-// Dictionary of subjective/emotional terms mapped to objective behavioral anchors
-const DE_BIASING_RULES = [
-  { pattern: /\b(lazy|unmotivated|slacking)\b/gi, replacement: 'missed scheduled sprint milestone without early escalation' },
-  { pattern: /\b(careless|reckless|sloppy)\b/gi, replacement: 'merged code without completing required integration test verification' },
-  { pattern: /\b(abrasive|aggressive|rude)\b/gi, replacement: 'interrupted peers during the architecture debate' },
-  { pattern: /\b(arrogant|stubborn)\b/gi, replacement: 'declined peer review feedback without documented technical justification' },
-  { pattern: /\b(rockstar|10x|ninja)\b/gi, replacement: 'delivered high-impact modular architecture with comprehensive test coverage' },
-  { pattern: /\b(slow|lagging behind)\b/gi, replacement: 'turnaround time exceeded the 24-hour team review SLA' },
-];
+// Subjective labels are not observations. They are taken out and the manager is asked to
+// describe what they saw instead: the tool never invents the behaviour behind a label.
+const SUBJECTIVE_LABELS = /\b(lazy|unmotivated|slacking|careless|reckless|sloppy|abrasive|aggressive|rude|arrogant|stubborn|rockstar|10x|ninja|slow|lagging behind)\b/gi;
 
 function sanitizeSubjectiveDraft(rawText) {
   if (!rawText) return { text: '', eliminatedTerms: [] };
-  let sanitized = rawText;
   const eliminatedTerms = [];
-
-  for (const rule of DE_BIASING_RULES) {
-    if (rule.pattern.test(sanitized)) {
-      sanitized = sanitized.replace(rule.pattern, (matched) => {
-        eliminatedTerms.push(matched);
-        return rule.replacement;
-      });
-    }
-  }
-
-  return { text: sanitized, eliminatedTerms };
+  const text = rawText
+    .replace(SUBJECTIVE_LABELS, (matched) => {
+      eliminatedTerms.push(matched.toLowerCase());
+      return "[label removed: describe what you observed]";
+    })
+    .trim();
+  return { text, eliminatedTerms: Array.from(new Set(eliminatedTerms)) };
 }
 
-function cleanMetaPromptSituation(text, contextType) {
-  if (!text || typeof text !== 'string' || text.trim().length === 0) {
-    return `During the recent sprint release deployment (${contextType || '1on1_meeting'})`;
-  }
-  let cleaned = text.trim();
-  cleaned = cleaned.replace(/^(draft|generate|format|write|provide|create)\s+(an?\s+)?(sbi\s+)?(coaching\s+)?(feedback\s+)?(for|on|regarding|about)\s+/i, '');
-  cleaned = cleaned.replace(/^(an?\s+)?engineer\s+/i, '');
+const IMPACT_SPLIT = /,?\s*(?:which|and (?:this|that|it))?\s*\b(caused|causing|resulted in|resulting in|led to|leading to|delayed|delaying|blocked|blocking|meant|cut|reduced|improved|saved|unblocked)\b\s*/i;
+const SITUATION_LEAD = /^\s*((?:during|in|at|on|while)\s[^,.]{3,80}),\s*/i;
+const REQUEST_PREFIX = /^(?:please\s+)?(?:draft|generate|format|write|provide|create|prepare)\s+(?:an?\s+)?(?:sbi\s+)?(?:coaching\s+)?(?:feedback|note|notes)?\s*(?:(?:for|on|regarding|about|to)\s+[^:]{1,60}?:\s*|(?:for|on|regarding|about|to)\s+)/i;
 
-  if (/^unblocking\s+code\s+reviews/i.test(cleaned)) {
-    return 'During the code review turnaround and review queue unblocking cycle';
+/** Split manager notes into situation / behaviour / impact, using only the words in the notes. */
+export function splitSbiNotes(rawText = '', engineerName = null) {
+  let text = String(rawText || '').replace(REQUEST_PREFIX, '').trim();
+  let situation = null;
+  const lead = text.match(SITUATION_LEAD);
+  if (lead) {
+    situation = lead[1].trim();
+    text = text.slice(lead[0].length);
   }
-  if (!/^(during|when|in|on|at)\b/i.test(cleaned)) {
-    return `During ${cleaned.charAt(0).toLowerCase() + cleaned.slice(1)}`;
+  let behavior = text;
+  let impact = null;
+  const split = text.match(IMPACT_SPLIT);
+  if (split && split.index > 0) {
+    behavior = text.slice(0, split.index);
+    const verb = split[1].toLowerCase();
+    const rest = text.slice(split.index + split[0].length);
+    impact = /^(caused|causing|resulted in|resulting in|led to|leading to|meant)$/.test(verb) ? rest : `${verb.replace(/ing$/, 'ed')} ${rest}`;
   }
-  return cleaned;
+  const tidy = (t) => (t ? t.trim().replace(/[.\s]+$/, '') : null) || null;
+  // Notes are written about the engineer; the feedback speaks to them.
+  const first = String(engineerName || '').trim().split(/\s+/)[0];
+  const subject = first && /^[a-z][a-z'-]+$/i.test(first) ? `(?:[Hh]e|[Ss]he|[Tt]hey|${first}(?:\\s+[A-Z][a-z]+)?)` : '(?:[Hh]e|[Ss]he|[Tt]hey)';
+  behavior = behavior
+    .replace(new RegExp(`^${subject}\\s+(?:was|were)\\b`), 'you were')
+    .replace(new RegExp(`^${subject}\\s+`), 'you ');
+  return { situation: tidy(situation), behavior: tidy(behavior), impact: tidy(impact) };
 }
+
+const MISSING = {
+  situation: '_Not in your notes: say when and where this happened._',
+  behavior: '_Not in your notes: describe what the engineer did that you observed._',
+  impact: '_Not in your notes: describe the effect on the team, the customer or the delivery._',
+  action_plan: '_Not agreed yet: settle the next step together in the 1-on-1._',
+};
 
 function linkifyWorkItems(text, repo) {
   if (!text || typeof text !== 'string') return text;
@@ -205,30 +216,16 @@ export const sbiFeedbackTool = createDeterministicToolHarness({
     },
     default: async (inputArgs) => {
       const { text: cleanedDraft, eliminatedTerms } = sanitizeSubjectiveDraft(inputArgs.raw_draft || '');
+      const fromNotes = splitSbiNotes(cleanedDraft, inputArgs.engineer_id);
+      const explicit = (v) => (v ? sanitizeSubjectiveDraft(v).text : null);
 
-      let situationText = inputArgs.situation;
-      let behaviorText = inputArgs.behavior;
-      let impactText = inputArgs.impact;
-      let actionPlanText = inputArgs.action_plan;
-
-      if (!situationText) {
-        situationText = cleanMetaPromptSituation(cleanedDraft, inputArgs.context_type);
-      } else {
-        situationText = cleanMetaPromptSituation(situationText, inputArgs.context_type);
-      }
-
-      if (!behaviorText) {
-        behaviorText = cleanedDraft || 'Bypassed automated integration test verification before merging PR #402';
-      }
-      if (!impactText) {
-        impactText = inputArgs.feedback_type === 'POSITIVE_PRAISE'
-          ? 'Accelerated team delivery velocity by 25% and eliminated production regression defects'
-          : 'Triggered a 35-minute authentication outage affecting 1,200 active users and delayed release milestone';
-      }
-      if (!actionPlanText) {
-        actionPlanText = inputArgs.feedback_type === 'POSITIVE_PRAISE'
-          ? 'Lead the architecture best practices tech talk for the engineering team next sprint'
-          : 'Adhere to the emergency pairing protocol and CI checklist for all future hotfixes';
+      // Explicit fields win; otherwise only what the manager's notes say. Nothing is invented.
+      const situationText = explicit(inputArgs.situation) || fromNotes.situation;
+      const behaviorText = explicit(inputArgs.behavior) || fromNotes.behavior;
+      const impactText = explicit(inputArgs.impact) || fromNotes.impact;
+      const actionPlanText = explicit(inputArgs.action_plan) || null;
+      for (const field of [inputArgs.situation, inputArgs.behavior, inputArgs.impact]) {
+        eliminatedTerms.push(...sanitizeSubjectiveDraft(field || '').eliminatedTerms);
       }
 
       // Persist to database
@@ -285,25 +282,18 @@ export const sbiFeedbackTool = createDeterministicToolHarness({
         };
       }
       return {
-        engineer_id: inputArgs?.engineer_id || 'eng_alex',
-        situation: 'During recent sprint release cycle',
-        behavior: 'Maintained high quality PR reviews and adhered to team review SLA',
-        impact: 'Improved overall team delivery velocity and code predictability',
-        action_plan: 'Continue mentoring junior engineers during architecture pairing',
+        engineer_id: inputArgs?.engineer_id || null,
+        situation: null,
+        behavior: null,
+        impact: null,
+        action_plan: null,
         is_cached: true,
-        data_source: 'postgres_sbi_rubric_fallback',
-        synced_at: new Date().toISOString(),
+        data_source: 'postgres_sbi_records',
+        data_availability: 'no_sbi_records',
       };
-    } catch (_e) {
-      return {
-        engineer_id: inputArgs?.engineer_id || 'eng_alex',
-        situation: 'During recent sprint execution',
-        behavior: 'Adhered to team review standards',
-        impact: 'Ensured release stability',
-        action_plan: 'Continue standard development protocols',
-        is_cached: true,
-        data_source: 'static_sbi_fallback',
-      };
+    } catch (err) {
+      recordHandledError('agent.sbiAgent.dbCacheFallback', err);
+      return { engineer_id: inputArgs?.engineer_id || null, situation: null, behavior: null, impact: null, action_plan: null, is_cached: true, data_source: 'none', data_availability: 'error' };
     }
   },
   computeMath: async (sourceResults, inputArgs) => {
@@ -333,41 +323,30 @@ export const sbiFeedbackTool = createDeterministicToolHarness({
       };
     }
 
-    const rawSituation = data.situation || inputArgs.situation || inputArgs.raw_draft || `During the recent release deployment (${inputArgs.context_type || '1on1_meeting'})`;
-    const situation = cleanMetaPromptSituation(rawSituation, inputArgs.context_type);
-    
-    let defaultBehavior = 'Bypassed automated integration tests prior to merging PR #402';
-    let defaultImpact = 'Caused an unexpected 35-minute auth outage delaying the release';
-    let defaultActionPlan = 'Adhere strictly to emergency pairing protocols and CI verification checklist';
+    const situation = data.situation || null;
+    const behavior = data.behavior || null;
+    const impact = data.impact || null;
+    const actionPlan = data.action_plan || null;
+    const eliminatedTerms = Array.from(new Set(data.eliminated_terms || []));
+    const missingParts = ['situation', 'behavior', 'impact'].filter((k) => !{ situation, behavior, impact }[k]);
+    const show = (value, key) => (value ? `*${linkifyWorkItems(value)}*` : MISSING[key]);
 
-    const sitLower = situation.toLowerCase();
-    if (sitLower.includes('review') || sitLower.includes('unblock') || sitLower.includes('pr') || sitLower.includes('pull request')) {
-      defaultBehavior = 'Turnaround time on open peer pull request reviews exceeded the 24-hour team SLA, creating a review queue bottleneck';
-      defaultImpact = 'Blocked 3 downstream feature PRs from integration testing and delayed sprint release verification';
-      defaultActionPlan = 'Block a dedicated 45-minute daily focus window for peer PR reviews and triage review queue by 10 AM daily';
-    } else if (sitLower.includes('incident') || sitLower.includes('outage') || sitLower.includes('bug')) {
-      defaultBehavior = 'Deployed hotfix directly to production without completing the staging rollback verification checklist';
-      defaultImpact = 'Extended service degradation by 25 minutes during peak customer traffic';
-      defaultActionPlan = 'Follow mandatory dual-engineer verification protocols on all production emergency patches';
+    const linkedSituation = show(situation, 'situation');
+    const linkedBehavior = show(behavior, 'behavior');
+    const linkedImpact = show(impact, 'impact');
+    const linkedActionPlan = show(actionPlan, 'action_plan');
+
+    // The script only repeats what the notes say; it is not written until the behaviour is known.
+    const when = situation ? ` ${/^(during|in|at|on|while|when)\b/i.test(situation) ? smartLowerFirst(situation) : `during ${smartLowerFirst(situation)}`}` : '';
+    const effect = !impact ? '' : /^(delayed|blocked|cut|reduced|improved|saved|unblocked)\b/i.test(impact) ? `, which ${smartLowerFirst(impact)}` : `, that led to ${smartLowerFirst(impact)}`;
+    const speakable = (t) => String(t || '').replace(/^you\s+/i, '');
+    const next = actionPlan ? ` Let's agree that you ${smartLowerFirst(actionPlan)}.` : '';
+    let talkingScript = null;
+    if (behavior && eliminatedTerms.length === 0) {
+      talkingScript = feedbackType === 'POSITIVE_PRAISE'
+        ? `"${engineerId}, I want to highlight something${when}: when you ${smartLowerFirst(speakable(behavior))}${effect}. Thank you for setting that standard for the team.${next}"`
+        : `"${engineerId}, I want to talk about something${when}. When you ${smartLowerFirst(speakable(behavior))}${effect}. I'd like to hear how you saw it.${next} How can I support you with this?"`;
     }
-
-    const behavior = data.behavior || defaultBehavior;
-    const impact = data.impact || defaultImpact;
-    const actionPlan = data.action_plan || defaultActionPlan;
-    const eliminatedTerms = data.eliminated_terms || [];
-    const objectivityScore = eliminatedTerms.length > 0 ? 94 : 98;
-
-    // Formatting for table (with clickable links)
-    const linkedSituation = linkifyWorkItems(situation);
-    const linkedBehavior = linkifyWorkItems(behavior);
-    const linkedImpact = linkifyWorkItems(impact);
-    const linkedActionPlan = linkifyWorkItems(actionPlan);
-
-    const scriptSituation = situation.toLowerCase().startsWith('during ') ? situation : `during ${situation}`;
-
-    const talkingScript = feedbackType === 'POSITIVE_PRAISE'
-      ? `"${engineerId}, I want to highlight your contributions ${scriptSituation}. When you ${smartLowerFirst(behavior)}, it ${smartLowerFirst(impact)}. Thank you for setting a great standard for the team. Let's look at having you ${smartLowerFirst(actionPlan)}."`
-      : `"${engineerId}, I want to talk about what occurred ${scriptSituation}. Specifically, when you ${smartLowerFirst(behavior)}, it resulted in ${smartLowerFirst(impact)}. Moving forward, I need us to ${smartLowerFirst(actionPlan)} so we protect system reliability. How can I support you with this?"`;
 
     const ghData = sourceResults.github?.data || {};
     const jiraData = sourceResults.jira?.data || {};
@@ -392,67 +371,61 @@ export const sbiFeedbackTool = createDeterministicToolHarness({
       ? `\n\n### 🔗 Corroborating Workspace Artifacts\n${artifactLines.join('\n')}`
       : '';
 
+    const scriptText = talkingScript || (behavior
+      ? '_No script yet: replace the subjective labels above with what you observed, then ask again._'
+      : '_No script yet: add the behaviour you observed and I will draft one from your words._');
+    const labelLines = eliminatedTerms.length > 0
+      ? `- **Subjective labels taken out**: ${eliminatedTerms.map((t) => `"${t}"`).join(', ')}. Replace each with what you saw the engineer do.`
+      : '- **Subjective labels**: none found in your notes.';
+    const gapsLine = missingParts.length > 0
+      ? `- **Missing from your notes**: ${missingParts.join(', ')}. Add these before the conversation; nothing was filled in for you.`
+      : '- **Situation, behaviour and impact**: all taken from your notes.';
+    const biasRisk = eliminatedTerms.length > 0 ? 'LABELS_REMOVED' : 'NONE_FOUND';
+
     if (mode === 'DRILL_DOWN') {
       let drillSummary = '';
       if (inputArgs.target === 'TALKING_SCRIPT') {
-        drillSummary = `### 🎙️ 1-on-1 Delivery Talking Script: ${engineerId}\n\n` +
-          `> ${talkingScript}\n\n` +
-          `- **Delivery Guidance**: Maintain a blameless, curious posture. Allow ${engineerId} time to respond.\n` +
-          `- **Follow-up Protocol**: Log commitments in 1-on-1 notes and set a 30-day checkpoint.`;
+        drillSummary = `### 🎙️ 1-on-1 Talking Script: ${engineerId}\n\n> ${scriptText}\n\n` +
+          `- **Delivery Guidance**: Keep a blameless, curious posture and give ${engineerId} time to respond.\n` +
+          '- **Follow-up**: Log what you both agreed in the 1-on-1 notes.';
       } else if (inputArgs.target === 'BIAS_AUDIT') {
-        drillSummary = `### 🛡️ Objectivity & Bias Audit Breakdown (${objectivityScore}% Score)\n\n` +
-          `- **Tone Rating**: Highly Objective & Evidence-Based\n` +
-          `- **Eliminated Subjective Terms**: ${eliminatedTerms.length > 0 ? eliminatedTerms.map((t) => `\`"${t}"\``).join(', ') : 'None (Strictly factual language observed)'}\n` +
-          `- **Compliance Guarantee**: Meets SOP-07 Blameless Coaching and EM Feedback standards.`;
+        drillSummary = `### 🛡️ Bias Check: ${engineerId}\n\n${labelLines}\n${gapsLine}`;
       } else {
-        drillSummary = `### 🎯 Targeted SBI Coaching Deep Dive: ${engineerId}\n\n` +
-          `- **📍 Situation**: *${linkedSituation}*\n` +
-          `- **👀 Behavior**: *${linkedBehavior}*\n` +
-          `- **💥 Impact**: *${linkedImpact}*\n` +
-          `- **🌱 Action Plan**: *${linkedActionPlan}*\n\n` +
-          `> **1-on-1 Script**: ${talkingScript}`;
+        drillSummary = `### 🎯 SBI Coaching Deep Dive: ${engineerId}\n\n` +
+          `- **📍 Situation**: ${linkedSituation}\n- **👀 Behavior**: ${linkedBehavior}\n- **💥 Impact**: ${linkedImpact}\n- **🌱 Next step**: ${linkedActionPlan}\n\n` +
+          `> **1-on-1 Script**: ${scriptText}`;
       }
-
       return {
-        mode: 'DRILL_DOWN',
-        target: inputArgs.target || 'ALL',
-        engineer_id: engineerId,
-        feedback_type: feedbackType,
-        situation,
-        behavior,
-        impact,
-        action_plan: actionPlan,
-        summary: drillSummary,
+        mode: 'DRILL_DOWN', target: inputArgs.target || 'ALL', engineer_id: engineerId, feedback_type: feedbackType,
+        situation, behavior, impact, action_plan: actionPlan, missing_parts: missingParts, summary: drillSummary,
       };
     }
 
     const summaryText = `### 🎯 Situation-Behavior-Impact (SBI) Feedback: ${engineerId} (${role})
 
-> **Context**: ${inputArgs.context_type || '1on1_meeting'} | **Type**: ${feedbackType} | **Data Source**: PostgreSQL \`sbi_feedback_records\`
+> **Context**: ${inputArgs.context_type || '1on1_meeting'} | **Type**: ${feedbackType} | **Source**: your notes${missingParts.length > 0 ? ` (missing: ${missingParts.join(', ')})` : ''}
 
-| Dimension | Formulated Objective Coaching Content |
+| Dimension | From your notes |
 | :--- | :--- |
-| **📍 Situation** | *${linkedSituation}* |
-| **👀 Behavior** | *${linkedBehavior}* |
-| **💥 Impact** | *${linkedImpact}* |
-| **🌱 Growth Action** | *${linkedActionPlan}* |
+| **📍 Situation** | ${linkedSituation} |
+| **👀 Behavior** | ${linkedBehavior} |
+| **💥 Impact** | ${linkedImpact} |
+| **🌱 Next step** | ${linkedActionPlan} |
 
 <details>
-<summary><b>🛡️ Objectivity & Bias Audit (Score: ${objectivityScore}%)</b></summary>
+<summary><b>🛡️ Bias Check</b></summary>
 
-- **Tone Objectivity Score**: **${objectivityScore}%** (Rooted in observable facts).
-- **Bias Flagging**: **CLEAN** (${eliminatedTerms.length > 0 ? `Eliminated subjective labels: ${eliminatedTerms.join(', ')}` : 'No personality attributions or emotional bias detected'}).
-- **NVC Compliance**: Formulated strictly using Non-Violent Communication observations and actionable requests.${artifactsSection}
+${labelLines}
+${gapsLine}${artifactsSection}
 
 </details>
 
 <details>
-<summary><b>💬 1-on-1 Manager Talking Script & 30-Day Follow-Up</b></summary>
+<summary><b>💬 1-on-1 Talking Script</b></summary>
 
-> ${talkingScript}
+> ${scriptText}
 
-- **30-Day Checkpoint**: Review upcoming sprint deliverables for consistency with agreed action plan.
-- **Assigned Deliverable**: ${linkedActionPlan}.
+- **Follow-up**: Agree the next step together and review it at your next 1-on-1.
 
 </details>
 `;
@@ -471,11 +444,12 @@ export const sbiFeedbackTool = createDeterministicToolHarness({
         action_plan: actionPlan,
       },
       objectivity_audit: {
-        tone_objectivity_score: objectivityScore,
-        bias_risk: 'CLEAN',
+        tone_objectivity_score: null,
+        bias_risk: biasRisk,
         eliminated_terms: eliminatedTerms,
       },
       talking_script: talkingScript,
+      missing_parts: missingParts,
       summary: summaryText,
     };
   },

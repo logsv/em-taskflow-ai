@@ -21,7 +21,11 @@ const NON_PERSON_SECOND_WORDS = new Set([
   'Calendar', 'Tier', 'Core', 'Request', 'Requests', 'Decision', 'Record', 'Review', 'Board', 'Team', 'Sprint',
 ]);
 const NON_PERSON_FIRST_WORDS = new Set(['Engineer', 'Developer', 'Senior', 'Staff', 'Principal', 'Lead', 'Manager', 'Team', 'Sprint']);
-const NON_PERSON_WORDS = new Set(['PR', 'DORA', 'OKR', 'SBI', 'HIGH', 'LOW', 'MEDIUM', 'ELITE']);
+const NON_PERSON_WORDS = new Set([
+  'PR', 'DORA', 'OKR', 'SBI', 'HIGH', 'LOW', 'MEDIUM', 'ELITE',
+  // Words that follow "feedback for" / "for engineer" but are not names.
+  'THE', 'A', 'AN', 'MY', 'OUR', 'THIS', 'THAT', 'HIS', 'HER', 'THEIR', 'THEM', 'HIM', 'TEAM', 'EVERYONE', 'ENGINEERS',
+]);
 
 const SERVICE_PATTERN = /\b([a-z0-9]+(?:-[a-z0-9]+)*-(?:service|backend|frontend|api|gateway|web|app|worker|ui))\b/;
 const TIME_UNITS = /^(?:week|day|month|hour|year|sprint|deploy)s?$/i;

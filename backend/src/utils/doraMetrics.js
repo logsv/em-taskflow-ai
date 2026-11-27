@@ -75,7 +75,7 @@ export function identifyDoraBottlenecks({
     bottlenecks.push(`Recovery time (${mttrHours}h) exceeds the 4-hour SLA. Recommend automated rollback triggers.`);
   }
   if (bottlenecks.length === 0) {
-    bottlenecks.push('Deployment pipeline and review throughput are operating within healthy SLA bounds.');
+    bottlenecks.push('All four DORA metrics are within healthy ranges.');
   }
 
   return bottlenecks;

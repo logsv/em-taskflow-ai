@@ -8,6 +8,8 @@ import { info, warn, error } from '../utils/logger.js';
 import { createMicroAgent, safeExecuteMCPTool, resolveGithubTarget, resolveMemberTarget } from './baseAgent.js';
 import { swallow, recordHandledError } from '../core/safe.js';
 
+const hasFiniteMetric = (value) => typeof value === 'number' && Number.isFinite(value);
+
 export const deliveryBottlenecksTool = createDeterministicToolHarness({
   name: 'analyze_delivery_bottlenecks',
   description: 'Analyzes team throughput, WIP limits, blocked tickets, PR review latency, or lists raw open issues/tickets across Jira, GitHub, and Notion.',
@@ -135,9 +137,10 @@ export const deliveryBottlenecksTool = createDeterministicToolHarness({
         const res = await safeExecuteMCPTool('notion_search', { query: 'sprint goals working agreements' });
 
         if (res) {
+          // The search result is not parsed into goals, so none are claimed.
           return {
-            sprint_goals: ['Deliver Core Auth OAuth v2 migration', 'Maintain PR review turnaround <4h'],
-            working_agreements: { max_pr_lines: 400, review_sla_hours: 4, wip_limit_per_dev: 1.5 },
+            sprint_goals: null,
+            working_agreements: null,
             source: 'mcp_notion',
             synced_at: new Date().toISOString(),
           };
@@ -157,8 +160,8 @@ export const deliveryBottlenecksTool = createDeterministicToolHarness({
         wip_limit: analytics[0]?.wip_limit ?? 5,
         blocked_tickets: analytics[0]?.blocked_tickets || [],
         missed_deadline_tickets: analytics[0]?.missed_deadline_tickets || [],
-        sprint_goals: ['Deliver Core Auth OAuth v2 migration', 'Maintain PR review turnaround <4h'],
-        working_agreements: { max_pr_lines: 400, review_sla_hours: 4, wip_limit_per_dev: 1.5 },
+        sprint_goals: null,
+        working_agreements: null,
         is_cached: true,
         data_source: 'postgres_sprint_analytics',
         synced_at: new Date().toISOString(),
@@ -178,12 +181,13 @@ export const deliveryBottlenecksTool = createDeterministicToolHarness({
         state: i.state || 'open',
         repo: i.repo || defaultRepo,
         assignee: i.assignee || 'unassigned',
-        review_wait_hours: 14.5,
+        // The cache does not store review timestamps, so wait time is unknown.
+        review_wait_hours: null,
         is_stalled: false,
       }));
       return {
         open_prs: prs.length,
-        avg_pr_review_wait_hours: prs.length > 0 ? 14.5 : 0,
+        avg_pr_review_wait_hours: null,
         stalled_prs_count: 0,
         blocked_prs: prs,
         github_issues: prs,
@@ -225,7 +229,7 @@ export const deliveryBottlenecksTool = createDeterministicToolHarness({
           const prUrl = getDirectOrFormattedGithubUrl(p, defaultRepo);
           const prLink = formatMarkdownLinkOrCode(`**${prNumber}: ${p.title}**`, prUrl);
           const author = p.author || p.assignee || 'unassigned';
-          const waitTime = p.review_wait_hours ? `${p.review_wait_hours}h` : '12h';
+          const waitTime = hasFiniteMetric(p.review_wait_hours) ? `${p.review_wait_hours}h` : 'not measured';
           const status = p.is_stalled ? '🔴 Stalled (>24h)' : '🟢 Active';
           return `| ${prLink} | \`@${author}\` | ${waitTime} | ${status} | \`${p.repo || defaultRepo}\` |`;
         });
@@ -250,7 +254,7 @@ export const deliveryBottlenecksTool = createDeterministicToolHarness({
         const wipRows = wipTickets.map((t) => {
           const url = getDirectOrFormattedJiraUrl(t);
           const link = formatMarkdownLinkOrCode(`**${t.key}**`, url);
-          return `| ${link} | **${t.summary}** | \`@${t.assignee || 'unassigned'}\` | \`${t.status || 'In Progress'}\` | ${t.days || t.days_blocked || 2} days |`;
+          return `| ${link} | **${t.summary}** | \`@${t.assignee || 'unassigned'}\` | \`${t.status || 'status not recorded'}\` | ${hasFiniteMetric(t.days ?? t.days_blocked) ? `${t.days ?? t.days_blocked} days` : 'not recorded'} |`;
         });
 
         const wipSummary = wipTickets.length > 0
@@ -272,7 +276,7 @@ export const deliveryBottlenecksTool = createDeterministicToolHarness({
         const blockerRows = blockers.map((t) => {
           const keyLink = formatMarkdownLinkOrCode(`**${t.key}**`, getDirectOrFormattedJiraUrl(t));
           const blockedByLink = t.blocked_by ? formatMarkdownLinkOrCode(`**${t.blocked_by}**`, getDirectOrFormattedJiraUrl(t.blocked_by)) : '-';
-          return `| ${keyLink} | **${t.summary}** | ${blockedByLink} | \`@${t.assignee || 'unassigned'}\` | ${t.days_blocked || 2} days |`;
+          return `| ${keyLink} | **${t.summary}** | ${blockedByLink} | \`@${t.assignee || 'unassigned'}\` | ${hasFiniteMetric(t.days_blocked) ? `${t.days_blocked} days` : 'not recorded'} |`;
         });
 
         const blockerSummary = `### 🚫 Cross-Team Blocked Dependencies (${blockers.length} Tickets)
@@ -323,7 +327,6 @@ ${rows.length > 0 ? rows.join('\n') : '| *No items found* | - | - | - |'}`;
       };
     }
 
-    const hasFiniteMetric = (value) => typeof value === 'number' && Number.isFinite(value);
     const allJiraIssues = jira.jira_issues || jira.blocked_tickets || [];
     const hasDeliveryData = githubIssues.length > 0 || allJiraIssues.length > 0 || hasFiniteMetric(jira.wip_count);
 
@@ -344,17 +347,19 @@ ${rows.length > 0 ? rows.join('\n') : '| *No items found* | - | - | - |'}`;
     const wipLimit = hasFiniteMetric(jira.wip_limit) ? jira.wip_limit : 5;
     const wipCount = hasFiniteMetric(jira.wip_count) ? jira.wip_count : allJiraIssues.length;
     const wipViolations = Math.max(0, wipCount - wipLimit);
-    const avgPrWaitHours = hasFiniteMetric(gh.avg_pr_review_wait_hours) ? Number(gh.avg_pr_review_wait_hours.toFixed(1)) : 14.0;
-    const stalledPrsCount = gh.stalled_prs_count || (avgPrWaitHours > 24.0 ? 1 : 0);
+    const avgPrWaitHours = hasFiniteMetric(gh.avg_pr_review_wait_hours) ? Number(gh.avg_pr_review_wait_hours.toFixed(1)) : null;
+    const reviewMeasured = avgPrWaitHours !== null;
+    const stalledPrsCount = gh.stalled_prs_count || 0;
     const blockedTickets = jira.blocked_tickets || [];
     const missedDeadlines = jira.missed_deadline_tickets || [];
-    const cycleTimeP80Hours = Number(((avgPrWaitHours * 2.2) + (wipViolations * 6.0) + (blockedTickets.length * 4.0)).toFixed(1));
+    // Cycle time needs per-ticket start/finish times; none of the sources provide them.
+    const cycleTimeP80Hours = hasFiniteMetric(jira.cycle_time_p80_hours) ? jira.cycle_time_p80_hours : null;
 
     // Risk Index Calculation
     let riskIndex = 'LOW';
-    if (wipViolations >= 3 || avgPrWaitHours > 24.0 || blockedTickets.length >= 2) {
+    if (wipViolations >= 3 || (reviewMeasured && avgPrWaitHours > 24.0) || blockedTickets.length >= 2) {
       riskIndex = 'HIGH';
-    } else if (wipViolations > 0 || avgPrWaitHours > 12.0 || blockedTickets.length >= 1) {
+    } else if (wipViolations > 0 || (reviewMeasured && avgPrWaitHours > 12.0) || blockedTickets.length >= 1) {
       riskIndex = 'MEDIUM';
     } else {
       riskIndex = 'LOW';
@@ -367,7 +372,7 @@ ${rows.length > 0 ? rows.join('\n') : '| *No items found* | - | - | - |'}`;
       : `> ✅ **Notice**: Fresh delivery telemetry retrieved via Live MCP integration (Jira/GitHub/Notion) at \`${syncedAt}\`.`;
 
     const formatWaitTime = (hours) => {
-      if (typeof hours !== 'number' || !Number.isFinite(hours)) return '0h';
+      if (typeof hours !== 'number' || !Number.isFinite(hours)) return 'not measured';
       if (hours >= 48) {
         return `${hours.toLocaleString()} hours (~${(hours / 24).toFixed(1)}d)`;
       }
@@ -382,7 +387,7 @@ ${rows.length > 0 ? rows.join('\n') : '| *No items found* | - | - | - |'}`;
       prStallsFormatted = `- **PR Review Stalls (>24h)** (${stalledPrsCount} pull request(s) awaiting review):\n` +
         displayedStalledPrs.map((p) => {
           const url = p.html_url || `https://github.com/${p.repo || 'github_repo'}/pull/${p.number}`;
-          const waitStr = p.review_wait_hours >= 48 ? `${p.review_wait_hours}h (~${(p.review_wait_hours / 24).toFixed(1)}d)` : `${p.review_wait_hours}h`;
+          const waitStr = !hasFiniteMetric(p.review_wait_hours) ? 'an unmeasured time' : p.review_wait_hours >= 48 ? `${p.review_wait_hours}h (~${(p.review_wait_hours / 24).toFixed(1)}d)` : `${p.review_wait_hours}h`;
           return `  - [**${p.id || '#' + p.number}: ${p.title}**](${url}) — Awaiting review for **${waitStr}** | Assignee: \`@${p.assignee || 'unassigned'}\` | Repo: \`${p.repo || 'em-taskflow-ai'}\``;
         }).join('\n');
       if (stalledPrsCount > displayedStalledPrs.length) {
@@ -391,7 +396,9 @@ ${rows.length > 0 ? rows.join('\n') : '| *No items found* | - | - | - |'}`;
     } else if (stalledPrsCount > 0) {
       prStallsFormatted = `- **PR Review Stalls (>24h)**: 🔴 ${stalledPrsCount} pull request(s) awaiting review across active repositories.`;
     } else {
-      prStallsFormatted = `- **PR Review Stalls (>24h)**: 🟢 0 stalled PRs (All open PRs are within healthy review SLAs).`;
+      prStallsFormatted = reviewMeasured
+        ? `- **PR Review Stalls (>24h)**: 🟢 0 stalled PRs (All open PRs are within healthy review SLAs).`
+        : `- **PR Review Stalls (>24h)**: not measured (review wait times need live GitHub data).`;
     }
 
     let jiraIssuesFormatted = '';
@@ -427,7 +434,7 @@ ${rows.length > 0 ? rows.join('\n') : '| *No items found* | - | - | - |'}`;
           if (t.assignee) metaParts.push(`Assignee: \`@${t.assignee}\``);
           if (t.priority) metaParts.push(`Priority: \`${t.priority}\``);
           const metaStr = metaParts.length > 0 ? ` (${metaParts.join(' | ')})` : '';
-          return `  - ${ticketRef}: **${t.summary}** — Blocked by ${blockerRef} for **${t.days_blocked || 2}d**${metaStr}`;
+          return `  - ${ticketRef}: **${t.summary}** — Blocked by ${blockerRef}${hasFiniteMetric(t.days_blocked) ? ` for **${t.days_blocked}d**` : ''}${metaStr}`;
         }).join('\n');
     } else {
       blockersFormatted = `- **Cross-Team Blockers**: 🟢 No active blocked ticket dependencies.`;
@@ -443,7 +450,7 @@ ${rows.length > 0 ? rows.join('\n') : '| *No items found* | - | - | - |'}`;
           if (t.assignee) metaParts.push(`Assignee: \`@${t.assignee}\``);
           if (t.priority) metaParts.push(`Priority: \`${t.priority}\``);
           const metaStr = metaParts.length > 0 ? ` (${metaParts.join(' | ')})` : '';
-          return `  - ${ticketRef}: **${t.summary}** — Due: \`${t.due_date || 'Past Sprint'}\` (🔴 **Overdue by ${t.days_overdue || 3}d**)${metaStr}`;
+          return `  - ${ticketRef}: **${t.summary}** — Due: \`${t.due_date || 'date not recorded'}\`${hasFiniteMetric(t.days_overdue) ? ` (🔴 **Overdue by ${t.days_overdue}d**)` : ' (🔴 **Overdue**)'}${metaStr}`;
         }).join('\n');
     } else {
       missedDeadlinesFormatted = `- **Missed Milestone Deadlines**: 🟢 All active tickets on track for sprint milestone.`;
@@ -464,6 +471,17 @@ ${rows.length > 0 ? rows.join('\n') : '| *No items found* | - | - | - |'}`;
       ? `Swarm on stalled PRs (${stalledPrRef}) to clear the review queue within 2 hours.`
       : 'Swarm on stalled PRs to clear the review queue within 2 hours.';
 
+    // Only recommend what the data shows a need for.
+    const recs = [
+      stalledPrsCount > 0 ? `**Pairing Session**: ${stalledRec}` : null,
+      blockedTickets.length > 0 ? `**Unblock Critical Path**: ${blockerRec}` : null,
+      wipViolations > 0 ? `**Stop Starting, Start Finishing**: Impose a temporary intake freeze until active WIP drops below ${wipLimit}.` : null,
+      missedDeadlines.length > 0 ? `**Re-plan Missed Milestones**: Agree new dates or scope for the ${missedDeadlines.length} overdue ticket(s) with their owners.` : null,
+    ].filter(Boolean);
+    const recommendations = recs.length > 0
+      ? recs.map((r, i) => `${i + 1}. ${r}`).join('\n')
+      : '- No action needed: the available data shows no stalls, blockers or WIP overruns.';
+
     const summaryText = `### 🚨 Delivery Bottleneck Scorecard: Sprint '${inputArgs.sprint_id || 'active_sprint'}'
 
 ${provenanceNotice}
@@ -472,11 +490,11 @@ ${provenanceNotice}
 | :--- | :--- | :--- | :--- |
 | **Delivery Risk Index** | **${riskIndex}** | LOW | ${riskIndex === 'HIGH' ? '🔴 High Risk' : riskIndex === 'MEDIUM' ? '🟡 Moderate' : '🟢 Healthy'} |
 | **Active Jira Issues** | **${allJiraIssues.length} tickets** | - | ${allJiraIssues.length > 0 ? '📋 Active' : '🟢 Clear'} |
-| **PR Review Latency (Avg)** | **${formatWaitTime(avgPrWaitHours)}** | $\\le 4.0$ hours | ${avgPrWaitHours > 24.0 ? '🔴 Stalled' : avgPrWaitHours > 12.0 ? '🟡 Slow' : '🟢 Fast'} |
-| **Cycle Time (P80)** | **${formatWaitTime(cycleTimeP80Hours)}** | $\\le 48.0$ hours | ${cycleTimeP80Hours <= 48.0 ? '🟢 Rapid' : '🟡 Review Delays'} |
+| **PR Review Latency (Avg)** | **${formatWaitTime(avgPrWaitHours)}** | $\\le 4.0$ hours | ${!reviewMeasured ? '— Not measured' : avgPrWaitHours > 24.0 ? '🔴 Stalled' : avgPrWaitHours > 12.0 ? '🟡 Slow' : '🟢 Fast'} |
+| **Cycle Time (P80)** | **${formatWaitTime(cycleTimeP80Hours)}** | $\\le 48.0$ hours | ${cycleTimeP80Hours === null ? '— Not measured' : cycleTimeP80Hours <= 48.0 ? '🟢 Rapid' : '🟡 Review Delays'} |
 | **Blocked Dependency Count**| **${blockedTickets.length} tickets** | 0 tickets | ${blockedTickets.length > 0 ? '🔴 Blocked' : '🟢 None'} |
 
-> 💡 **Executive Bottom Line**: ${riskIndex === 'HIGH' ? `Delivery flow is **HIGH RISK** due to carrying **${wipViolations} excess WIP items** and **${blockedTickets.length} blocked tickets**.` : riskIndex === 'MEDIUM' ? `Delivery flow is **MODERATE RISK**; review queue latency is elevated.` : `Delivery flow is **HEALTHY**; all items within working agreements.`}
+> 💡 **Executive Bottom Line**: ${riskIndex === 'HIGH' ? `Delivery flow is **HIGH RISK** due to carrying **${wipViolations} excess WIP items** and **${blockedTickets.length} blocked tickets**.` : riskIndex === 'MEDIUM' ? `Delivery flow is **MODERATE RISK**: ${[wipViolations > 0 ? `${wipViolations} item(s) over the WIP limit` : null, blockedTickets.length > 0 ? `${blockedTickets.length} blocked ticket(s)` : null, reviewMeasured && avgPrWaitHours > 12 ? `review wait averaging ${avgPrWaitHours}h` : null].filter(Boolean).join(', ')}.` : `Delivery flow is **HEALTHY**; all items within working agreements.`}
 
 <details open>
 <summary><b>🔍 Active Work, Stalls & Jira Tickets (${allJiraIssues.length} Jira Tickets, ${displayedStalledPrs.length} PRs)</b></summary>
@@ -491,7 +509,7 @@ ${missedDeadlinesFormatted}
 <details>
 <summary><b>📋 Team Working Agreement & SLA Compliance</b></summary>
 
-- **PR Sizing & SLA**: PR review turnaround is averaging **${formatWaitTime(avgPrWaitHours)}** against the 4h target SLA.
+- **PR Sizing & SLA**: ${reviewMeasured ? `PR review turnaround is averaging **${formatWaitTime(avgPrWaitHours)}** against the 4h target SLA.` : 'PR review turnaround is not measured from cached data.'}
 - **WIP Constraint**: Team is carrying **${wipViolations} excess in-progress items**, creating context-switching overhead.
 
 </details>
@@ -499,9 +517,7 @@ ${missedDeadlinesFormatted}
 <details>
 <summary><b>🎯 Strategic De-Bottlenecking Recommendations</b></summary>
 
-1. **Pairing Session**: ${stalledRec}
-2. **Unblock Critical Path**: ${blockerRec}
-3. **Stop Starting, Start Finishing**: Impose a temporary intake freeze until active WIP drops below ${wipLimit}.
+${recommendations}
 
 </details>
 `;
@@ -525,7 +541,7 @@ ${missedDeadlinesFormatted}
       github_issues: githubIssues,
       blocked_tickets: blockedTickets,
       missed_deadline_tickets: missedDeadlines,
-      sprint_goals: notion.sprint_goals || ['Deliver Core Auth OAuth v2 migration', 'Maintain PR review turnaround <4h'],
+      sprint_goals: notion.sprint_goals || null,
       is_cached: isCached,
       synced_at: syncedAt,
       summary: summaryText,

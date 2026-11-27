@@ -55,6 +55,8 @@ describe('Distributed Session Fact-Matrix Scratchpad Service', () => {
       expect(delta.dora.tier).toBe('HIGH');
       expect(delta.bottlenecks).toContain('PR review latency avg 13.58h');
       expect(delta.actionItems.length).toBeGreaterThanOrEqual(1);
+      // "Recommendations for Engineering Manager" is not an engineer handle.
+      expect(delta.engineers).toBeUndefined();
     });
 
     it('should extract active PR numbers and engineer handles', () => {
@@ -136,7 +138,7 @@ describe('Distributed Session Fact-Matrix Scratchpad Service', () => {
       expect(formatted).toContain('DORA Baseline: Deploys: 3.73 deploys/week | LeadTime: 19.4 hours | CFR: 0% | MTTR: 0.8 hours | Rating: HIGH Tier');
       expect(formatted).toContain('Identified Bottlenecks: PR review latency avg 13.58h');
       expect(formatted).toContain('Active Engineers: @alex-dev, @sarah-c');
-      expect(formatted).toContain('Agreed Action Items: Enforce PR size < 400 lines | Parallelize CI suites');
+      expect(formatted).toContain('Suggested Actions (not agreed): Enforce PR size < 400 lines | Parallelize CI suites');
       expect(formatted).toContain('Sprint Status: Sprint 42 | Capacity: 85 pts');
 
       // Check compactness: under 600 characters (~120 tokens)

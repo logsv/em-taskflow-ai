@@ -106,4 +106,9 @@ describe('PreRouterRewriter (Tier 1 Coreference & Follow-Up Context Resolution)'
     expect(result.wasRewritten).toBe(false);
     expect(result.entities).toEqual({});
   });
+  it('does not take a determiner after "feedback for" as an engineer name', () => {
+    const history = [{ role: 'assistant', content: 'Here is the feedback for the team after Sprint 12.' }];
+    const result = preRouterRewriter.resolveQuery('What about his growth plan?', history);
+    expect(result.entities.engineer).toBeUndefined();
+  });
 });
