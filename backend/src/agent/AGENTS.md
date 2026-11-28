@@ -1,0 +1,25 @@
+# backend/src/agent/AGENTS.md
+
+10 domain micro-agents (`dora`, `delivery`, `sbi`, `people`, `sprint`, `retro`, `roadmap`, `okr`, `sop`, `critic`). The planner in `llmRouter.js` picks domains; their tools run through `src/capabilities/registry.js` and `src/pipeline/`. The LangGraph supervisor in `graph.js` only runs for integration-only plans (jira/github/notion/calendar/slack). Background: `docs/architecture/langgraph-supervisor.md`, ADR-002.
+
+## Pattern every agent follows (copy an existing agent, e.g. `criticAgent.js`)
+
+1. **One tool per agent.** Local 8B models lose tool-call accuracy with more tools. Never give a sub-agent a second tool.
+2. The tool is built with `createDeterministicToolHarness()` from `../mcp/baseToolHarness.js`:
+   - `mcpExecutors` / `directApiExecutors`: live calls only, through `safeExecuteMCPTool()` or an integration client. No SQL here.
+   - `dbCacheFallback`: PostgreSQL snapshot when live sources fail or are unconfigured. Mark it with `createProvenanceNotice()`.
+   - `computeMath`: pure logic, no network or DB. Missing data stays `null` and shows as "not measured"; never a default figure (`|| 14.5`, `|| 2` days), canned text or made-up score. Only recommend what the data shows a need for.
+3. The agent is built with `createMicroAgent()` from `baseAgent.js`. Never call `createAgent()` directly or write your own mock-LLM fallback.
+4. Prompts live in `prompts.js`, not inline.
+5. Resolve people and repos with `resolveMemberTarget()` / `resolveGithubTarget()`. Never hard-code a user, repo or ticket key.
+
+## Adding, removing or renaming a domain
+
+A domain key appears in several places that must stay in sync. Follow the `add-domain-agent` skill.
+
+## Tests
+
+After changing an agent's summary text, run `node scripts/generate-judge-fixtures.mjs` (from `backend/`) and commit the updated `services/python-ai-service/tests/fixtures/agent_outputs.json`; the DeepEval judge tests grade those real answers.
+
+Agent specs live in `backend/test/agent/`. Routing changes must be covered in `llmRouter.spec.js` or `scalableRouting.spec.js`.
+Routing or prompt changes also need `npm run eval:multi-agent` (see the `run-evaluations` skill).

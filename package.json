@@ -4,7 +4,6 @@
   "scripts": {
     "test": "cd backend && npm test",
     "start": "cd backend && npm start",
-    "dev": "cd backend && npm run dev",
     "backend:test": "cd backend && npm test",
     "backend:install": "cd backend && npm install",
     "frontend:install": "cd frontend && npm install",
