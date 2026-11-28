@@ -9,6 +9,12 @@ import { createMicroAgent, safeExecuteMCPTool, resolveGithubTarget, resolveMembe
 import { swallow, recordHandledError } from '../core/safe.js';
 
 const hasFiniteMetric = (value) => typeof value === 'number' && Number.isFinite(value);
+const toIso = (value) => {
+  const d = value ? new Date(value) : null;
+  return d && !Number.isNaN(d.getTime()) ? d.toISOString() : null;
+};
+/** Latest synced_at among cached rows, or null when none is recorded. */
+const newestSync = (rows = []) => rows.map((r) => toIso(r?.synced_at)).filter(Boolean).sort().pop() || null;
 
 export const deliveryBottlenecksTool = createDeterministicToolHarness({
   name: 'analyze_delivery_bottlenecks',
@@ -164,7 +170,7 @@ export const deliveryBottlenecksTool = createDeterministicToolHarness({
         working_agreements: null,
         is_cached: true,
         data_source: 'postgres_sprint_analytics',
-        synced_at: new Date().toISOString(),
+        synced_at: toIso(analytics[0]?.created_at || analytics[0]?.updated_at), // when the snapshot was taken, not now
         data_availability: analytics.length > 0 ? 'cached' : 'empty',
       };
     }
@@ -193,7 +199,7 @@ export const deliveryBottlenecksTool = createDeterministicToolHarness({
         github_issues: prs,
         is_cached: true,
         data_source: 'postgres_github_prs',
-        synced_at: new Date().toISOString(),
+        synced_at: newestSync(issues), // when the cache was last refreshed, not now
       };
     } catch (err) {
       return {
@@ -366,9 +372,9 @@ ${rows.length > 0 ? rows.join('\n') : '| *No items found* | - | - | - |'}`;
     }
 
     const isCached = Boolean(gh.is_cached || jira.is_cached);
-    const syncedAt = gh.synced_at || jira.synced_at || new Date().toISOString();
+    const syncedAt = gh.synced_at || jira.synced_at || null;
     const provenanceNotice = isCached
-      ? `> ⚠️ **Notice**: Displaying cached delivery telemetry from PostgreSQL database as of \`${syncedAt}\`.`
+      ? `> ⚠️ **Notice**: Displaying cached delivery telemetry from PostgreSQL database ${syncedAt ? `as of \`${syncedAt}\`` : '(snapshot time not recorded)'}.`
       : `> ✅ **Notice**: Fresh delivery telemetry retrieved via Live MCP integration (Jira/GitHub/Notion) at \`${syncedAt}\`.`;
 
     const formatWaitTime = (hours) => {

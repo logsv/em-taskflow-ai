@@ -57,8 +57,8 @@ const doraSnapshots = [
   { team_id: 'platform_team', deployment_frequency: 3.5, lead_time_hours: 19.4, change_failure_rate: 4.2, mttr_hours: 1.6, created_at: SYNCED_AT },
 ];
 const githubIssues = [
-  { number: 142, title: 'Add retry budget to payments client', state: 'open', item_type: 'pr', repo: 'acme/payments-service', assignee: 'alex-dev', html_url: 'https://github.com/acme/payments-service/pull/142' },
-  { number: 151, title: 'Migrate session store to Redis 7', state: 'open', item_type: 'pr', repo: 'acme/payments-service', assignee: 'priya-n', html_url: 'https://github.com/acme/payments-service/pull/151' },
+  { number: 142, title: 'Add retry budget to payments client', state: 'open', item_type: 'pr', repo: 'acme/payments-service', assignee: 'alex-dev', html_url: 'https://github.com/acme/payments-service/pull/142', synced_at: SYNCED_AT },
+  { number: 151, title: 'Migrate session store to Redis 7', state: 'open', item_type: 'pr', repo: 'acme/payments-service', assignee: 'priya-n', html_url: 'https://github.com/acme/payments-service/pull/151', synced_at: SYNCED_AT },
 ];
 
 Object.assign(databaseService, {
