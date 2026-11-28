@@ -1,6 +1,6 @@
 # backend/src/agent/AGENTS.md
 
-10 domain micro-agents (`dora`, `delivery`, `sbi`, `people`, `sprint`, `retro`, `roadmap`, `okr`, `sop`, `critic`) run under the LangGraph supervisor in `graph.js`. Background: `docs/architecture/langgraph-supervisor.md`, ADR-002.
+10 domain micro-agents (`dora`, `delivery`, `sbi`, `people`, `sprint`, `retro`, `roadmap`, `okr`, `sop`, `critic`). The planner in `llmRouter.js` picks domains; their tools run through `src/capabilities/registry.js` and `src/pipeline/`. The LangGraph supervisor in `graph.js` only runs for integration-only plans (jira/github/notion/calendar/slack). Background: `docs/architecture/langgraph-supervisor.md`, ADR-002.
 
 ## Pattern every agent follows (copy an existing agent, e.g. `criticAgent.js`)
 

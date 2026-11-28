@@ -9,9 +9,9 @@ Read `backend/src/mcp/AGENTS.md` first. Use the Jira files as the reference impl
 
 ## New integration
 
-1. **Client**: `backend/src/integrations/clients/<Name>Client.js` extending `BaseIntegrationClient`. Include `testConnection()` that returns the real HTTP status on failure. Export it from `backend/src/integrations/index.js`.
+1. **Client**: `backend/src/integrations/clients/<Name>Client.js` extending `BaseIntegrationClient`. Include `testConnection()` that returns the real HTTP status on failure. Callers import the client file directly.
 2. **Tools**: `backend/src/mcp/<name>.js`. Tools call the client only; no raw HTTP.
-3. **Register**: add the dynamic import and tool group in `backend/src/mcp/index.js` (follow the existing `jiraModule` / `slackModule` pattern, including the `.catch` that logs a warning).
+3. **Register**: add the dynamic import and tool group in `backend/src/mcp/index.js` (follow the existing `jiraModule` / `slackModule` pattern, including the `.catch` that logs a warning and returns `null`).
 4. **OAuth (if needed)**: `<name>OAuth.js` (flow, PKCE where the provider supports it) and `<name>OAuthProvider.js` (token storage), plus routes in `backend/src/routes/v1/index.js` (see the `/mcp/jira/oauth/*` routes).
 5. **Settings**: add the credential fields in `backend/src/services/settingsService.js`. A masked `******` value must keep the stored secret. Never log tokens.
 6. **Write actions** (posting, creating, deleting in the external system): require human approval through Temporal, like `slackPostHITLWorkflow` in `backend/src/temporal/workflows.js`.

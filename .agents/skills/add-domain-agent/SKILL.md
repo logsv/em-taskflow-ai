@@ -13,12 +13,13 @@ A domain key is listed in several files. Missing one causes `unexpected_domains`
    - One tool, built with `createDeterministicToolHarness()` (`featureFlagKey: '<name>'`).
    - Agent built with `createMicroAgent()`. Export `create<Name>Agent` and the tool.
 2. **Prompt**: add `<name>AgentPromptTemplate` to `backend/src/agent/prompts.js`.
-3. **Register the key** in every one of these (search for an existing key such as `critic` to find each spot):
-   - `backend/src/services/domainRegistry.js`: `VALID_DOMAINS`
-   - `backend/src/agent/index.js`: export
-   - `backend/src/agent/graph.js`: default domain list and the `baseAgents` array
+3. **Register the key** in every one of these (run `grep -rn "critic" backend/src` to find each spot):
+   - `backend/src/capabilities/registry.js`: add the tool to a capability (`domain`, `tool`, `input`)
+   - `backend/src/services/agentService.js`: `VALID_DOMAINS`, `domainToolNames`, keyword fallback routing
    - `backend/src/agent/llmRouter.js`: `domains` enum, router prompt description, deterministic analyzer
-   - `backend/src/services/agentService.js`: domain list, allowed-tool set, fast-path tool map
+   - `backend/src/agent/graph.js` and `backend/src/agent/index.js`: default domain list, `baseAgents`, export
+   - `backend/src/config.js`: `ENABLE_<NAME>_AGENT` feature flag
+   - `backend/src/application/chat/ChatApplicationService.js`: display label
    - `backend/src/scripts/promptfooServer.js`
 4. **Tests**: add `backend/test/agent/<name>Agent.spec.js` (tool output, DB fallback, disabled flag) and routing cases in `backend/test/agent/llmRouter.spec.js`.
 5. **Eval data**: add 8–10 items for the domain to `backend/evaluation/golden-dataset.json` (it must validate against `golden-dataset-schema.json`).

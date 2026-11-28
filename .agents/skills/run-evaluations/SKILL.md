@@ -9,7 +9,7 @@ Unit tests check code. Evaluations check model behaviour. Run the suite that mat
 
 ## Prerequisites
 
-- Ollama running at `http://localhost:11434` with `hermes3:8b` and `nomic-embed-text` pulled.
+- Ollama running at `http://localhost:11434` with the models in `backend/src/llm/models.js` pulled (`DEFAULT_CHAT_MODEL`, `DEFAULT_EMBEDDING_MODEL`).
 - Postgres up (`docker compose up -d postgres redis`). Evals use `taskflow_eval` / `taskflow_ai_eval`, never runtime databases.
 
 ## Which suite

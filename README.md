@@ -230,7 +230,7 @@ flowchart TD
    docker compose --profile observability up -d   # Langfuse (3001) + Temporal UI (8233)
    docker compose --profile tools up -d           # Adminer (8080)
    ```
-   Background workers run in the `worker` container. With `npm run dev` they run inside the API
+   Background workers run in the `worker` container. With `npm start` they run inside the API
    process (`WORKERS_IN_PROCESS=true`, the default); set it to `false` and run `npm run worker` to split them.
 
 3. **Access the applications & portals**:
@@ -255,7 +255,7 @@ flowchart TD
 ```bash
 cd backend
 npm install
-npm run dev
+npm start
 ```
 
 #### Python AI Service Setup
@@ -268,7 +268,7 @@ uv run pytest
 ```bash
 cd frontend
 npm install
-npm run dev
+npm start
 ```
 
 ---

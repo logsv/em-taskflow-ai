@@ -7,12 +7,11 @@ Keep this file short. Architecture detail lives in `docs/`; service rules live i
 
 | Path | What | Local rules |
 |---|---|---|
-| `backend/` | Node 22 ESM Express API (port 4000), LangGraph supervisor, Temporal worker | `backend/AGENTS.md` |
-| `backend/src/agent/` | 10 domain micro-agents + supervisor | `backend/src/agent/AGENTS.md` |
+| `backend/` | Node 22 ESM Express API (port 4000), planner + capability pipeline, workers | `backend/AGENTS.md` |
+| `backend/src/agent/` | 10 domain micro-agents, LLM router, LangGraph supervisor | `backend/src/agent/AGENTS.md` |
 | `backend/src/mcp/`, `backend/src/integrations/` | Jira, Notion, GitHub, Slack, Google Calendar tools | `backend/src/mcp/AGENTS.md` |
-| `services/python-ai-service/` | Python 3.12 RAG service (REST 8000, gRPC 50051) | `services/python-ai-service/AGENTS.md` |
+| `services/python-ai-service/` | Python 3.12 RAG service (REST, port 8000) | `services/python-ai-service/AGENTS.md` |
 | `frontend/` | React 18 + Vite SPA (port 3000), Admin Portal `/admin` | `frontend/AGENTS.md` |
-| `proto/ai_service.proto` | gRPC contract between backend and Python service | change both sides in one PR |
 | `docs/` | Architecture, ADRs, operations (VitePress) | read `docs/architecture/adrs.md` before changing architecture |
 
 When you work inside a folder listed above, read its `AGENTS.md` first.
@@ -21,12 +20,12 @@ When you work inside a folder listed above, read its `AGENTS.md` first.
 
 ```bash
 docker compose up -d --build                       # full stack
-cd backend && npm start                            # backend
-cd backend && npm test                             # backend unit tests (needs Postgres on 5432, uses taskflow_test)
+cd backend && npm start                            # API (npm run worker for background workers)
+cd backend && npm run lint && npm test             # lint + unit tests (TEST_DATABASE_URL also runs Postgres integration specs)
 cd backend && npm run evaluate                     # eval suite (needs Ollama)
-cd services/python-ai-service && uv run pytest     # Python tests
+cd services/python-ai-service && uv run pytest     # Python tests (uv run ruff check . for lint)
+cd frontend && npm test && npm run build           # Vitest + production build
 cd frontend && npm start                           # Vite dev server
-cd frontend && npm run build                       # production build
 ```
 
 Do not hard-code test counts anywhere. CI is the source of truth.
@@ -58,12 +57,12 @@ Tickets are often incomplete. Do not fill gaps by guessing.
 
 ## Project-wide hard rules
 
-1. **Local LLM only.** All inference goes to Ollama (`hermes3:8b`, `nomic-embed-text`). Never add cloud LLM calls or keys.
+1. **Local LLM only.** All inference goes to Ollama (default model in `backend/src/llm/models.js`). Never add cloud LLM calls or keys, or hard-code model names.
 2. **Database per service.** `taskflow_backend` = app state; `taskflow_ai` = RAG vectors only; `temporal*` = Temporal only; `langfuse_db` (port 5433) = traces only. Tests use `taskflow_test` / `taskflow_ai_test`; evals use `taskflow_eval` / `taskflow_ai_eval`. DDL and `TRUNCATE` never run against runtime databases.
 3. **Never drop, truncate or wipe `app_settings`** (live API keys). When saving settings, a masked value (`******`) keeps the stored secret. Never delete real users in `team_members` during test cleanup.
 4. **No fake fallbacks.** Fallbacks return real PostgreSQL snapshots (`github_issues`, `dora_snapshots`, `sprint_analytics`, `okr_tracker`) or a neutral "unavailable" status. Never hard-coded users, tickets, URLs or confidence scores.
 5. **Telemetry never breaks requests.** Langfuse, logging and tracing calls are non-blocking and wrapped so failures are logged, not thrown.
-6. **No silent failures.** No empty `catch {}` / bare `except: pass`. Log with the structured logger (`backend/src/utils/logger.js`, `app/telemetry/json_logger.py`). No `console.log` or `print()` in production code.
+6. **No silent failures.** No empty `catch {}` / bare `except: pass`. In the backend use `swallow` / `background` / `recordHandledError` from `backend/src/core/safe.js` (lint enforces this). Log with the structured logger (`backend/src/utils/logger.js`, `app/telemetry/json_logger.py`). No `console.log` or `print()` in production code.
 7. **Debug from evidence.** Read the full error output before forming a hypothesis. Fix causes, not symptoms.
 8. **Never commit secrets** (`.env*`, OAuth key files, tokens).
 
