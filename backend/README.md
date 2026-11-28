@@ -153,7 +153,7 @@ Configuration is managed via [`backend/.env`](.env) (templated in [`backend/.env
 ```bash
 cd backend
 npm install
-npm run dev
+npm start
 ```
 The server will start on port `4000` (or `PORT` environment variable).
 
