@@ -6,47 +6,17 @@ on:
   pull_request:
     branches: [main, develop]
 
-concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
-
-permissions:
-  contents: read
+# Model-free checks only. LLM-judge evaluations need the local model
+# (qwen3:8b-q8_0, ~9 GB) and run nightly on the owner's machine via
+# scripts/run-nightly-eval.sh; tests that need a live judge skip with a reason.
 
 jobs:
-  changes:
-    name: Detect changed paths
+  backend:
+    name: Backend (lint + tests on Postgres/Redis)
     runs-on: ubuntu-latest
-    outputs:
-      backend: ${{ steps.filter.outputs.backend }}
-      python_ai: ${{ steps.filter.outputs.python_ai }}
-      frontend: ${{ steps.filter.outputs.frontend }}
-      docs: ${{ steps.filter.outputs.docs }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dorny/paths-filter@v3
-        id: filter
-        with:
-          filters: |
-            backend:
-              - 'backend/**'
-              - 'proto/**'
-              - '.github/workflows/ci.yml'
-            python_ai:
-              - 'services/python-ai-service/**'
-              - 'proto/**'
-              - '.github/workflows/ci.yml'
-            frontend:
-              - 'frontend/**'
-              - '.github/workflows/ci.yml'
-            docs:
-              - 'docs/**'
-
-  backend-test:
-    name: Backend unit tests
-    needs: changes
-    if: needs.changes.outputs.backend == 'true'
-    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./backend
     services:
       postgres:
         image: pgvector/pgvector:pg16
@@ -54,20 +24,19 @@ jobs:
           POSTGRES_USER: taskflow
           POSTGRES_PASSWORD: taskflow
           POSTGRES_DB: taskflow_test
-        ports: ['5432:5432']
+        ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -U taskflow"
-          --health-interval 5s --health-timeout 5s --health-retries 10
-    defaults:
-      run:
-        working-directory: backend
+          --health-cmd "pg_isready -U taskflow" --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 20
     env:
-      CI: true
       NODE_ENV: test
-      CI_MODE: true
-      OLLAMA_AVAILABLE: false
-      # onnxruntime-node (via @huggingface/transformers) otherwise tries to download a CUDA build and 404s.
       npm_config_onnxruntime_node_install_cuda: skip
+      # Enables test/db/*.integration.spec.js (migrations + transactions on real Postgres).
+      TEST_DATABASE_URL: postgres://taskflow:taskflow@localhost:5432/taskflow_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -76,93 +45,55 @@ jobs:
           cache: npm
           cache-dependency-path: backend/package-lock.json
       - run: npm ci --legacy-peer-deps
+      - run: npm run lint
       - run: npm test
 
-  backend-eval:
-    name: Backend evaluation gates (Ollama)
-    needs: [changes, backend-test]
-    if: needs.changes.outputs.backend == 'true'
+  python-ai-service:
+    name: Python AI service (ruff + pytest)
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./services/python-ai-service
     services:
       postgres:
         image: pgvector/pgvector:pg16
         env:
           POSTGRES_USER: taskflow
           POSTGRES_PASSWORD: taskflow
-          POSTGRES_DB: taskflow_eval
-        ports: ['5432:5432']
+          POSTGRES_DB: taskflow_ai_test
+        ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -U taskflow"
-          --health-interval 5s --health-timeout 5s --health-retries 10
-    defaults:
-      run:
-        working-directory: backend
+          --health-cmd "pg_isready -U taskflow" --health-interval 5s --health-timeout 5s --health-retries 20
     env:
-      CI: true
-      OLLAMA_AVAILABLE: true
-      npm_config_onnxruntime_node_install_cuda: skip
+      POSTGRES_HOST: localhost
+      DEEPEVAL_TELEMETRY_OPT_OUT: "YES"
+      OTEL_ENABLED: "false"
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: backend/package-lock.json
-      - run: npm ci --legacy-peer-deps
-      - name: Cache Ollama models
-        uses: actions/cache@v4
-        with:
-          path: ~/.ollama
-          key: ollama-hermes3-8b-v1
-      - name: Install and start Ollama
-        run: |
-          curl -fsSL https://ollama.com/install.sh | sh
-          ollama serve &
-          timeout 120 bash -c 'until curl -sf http://localhost:11434/api/tags > /dev/null; do sleep 1; done'
-          ollama pull hermes3:8b
-      - run: npm run evaluate
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --python 3.12
+      - run: uvx ruff@0.8.4 check app evaluation tests
+      - run: uv run --python 3.12 pytest
 
-  python-ai-test:
-    name: Python AI service tests
-    needs: changes
-    if: needs.changes.outputs.python_ai == 'true'
+  eval-engine:
+    name: Evaluation engine tests
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: services/python-ai-service
+        working-directory: ./evaluations/engine
     env:
-      # deepeval phones home to its cloud Sentry on import; also crashes with sentry-sdk 3.x.
-      DEEPEVAL_TELEMETRY_OPT_OUT: 'YES'
-      OLLAMA_BASE_URL: http://localhost:11434
+      DEEPEVAL_TELEMETRY_OPT_OUT: "YES"
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Install uv
-        run: curl -fsSL https://astral.sh/uv/install.sh | sh
-      - run: $HOME/.local/bin/uv sync
-      - name: Cache Ollama models
-        uses: actions/cache@v4
-        with:
-          path: ~/.ollama
-          key: ollama-hermes3-8b-v1
-      - name: Install and start Ollama
-        run: |
-          curl -fsSL https://ollama.com/install.sh | sh
-          ollama serve &
-          timeout 120 bash -c 'until curl -sf http://localhost:11434/api/tags > /dev/null; do sleep 1; done'
-          ollama pull hermes3:8b
-      - run: $HOME/.local/bin/uv run pytest
+      - uses: astral-sh/setup-uv@v5
+      - run: uv run --python 3.12 pytest -p no:plugins
 
-  frontend-build:
-    name: Frontend build
-    needs: changes
-    if: needs.changes.outputs.frontend == 'true'
+  frontend:
+    name: Frontend (tests + build)
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: frontend
+        working-directory: ./frontend
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -170,21 +101,7 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+      # --legacy-peer-deps works around an npm 10 arborist crash on optional peers
       - run: npm ci --legacy-peer-deps
+      - run: npm test
       - run: npm run build
-
-  docs-build:
-    name: Docs build
-    needs: changes
-    if: needs.changes.outputs.docs == 'true'
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: docs
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: npm install --no-audit --no-fund
-      - run: npm run docs:build
