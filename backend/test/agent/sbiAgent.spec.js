@@ -33,8 +33,11 @@ describe('sbiAgent & format_sbi_feedback Tool Harness', () => {
     });
 
     expect(res.status).toBe('SUCCESS');
-    expect(res.data.objectivity_audit.tone_objectivity_score).toBeGreaterThanOrEqual(90);
-    expect(res.data.objectivity_audit.bias_risk).toBe('CLEAN');
+    // No invented objectivity score; the labels are reported and the manager is asked for facts.
+    expect(res.data.objectivity_audit.tone_objectivity_score).toBeNull();
+    expect(res.data.objectivity_audit.bias_risk).toBe('LABELS_REMOVED');
+    expect(res.data.objectivity_audit.eliminated_terms).toEqual(jasmine.arrayContaining(['lazy', 'careless', 'abrasive']));
+    expect(res.data.talking_script).toBeNull();
     // Ensure toxic adjectives are scrubbed
     expect(res.data.structured_feedback.behavior).not.toContain('lazy');
     expect(res.data.structured_feedback.behavior).not.toContain('careless');
@@ -53,6 +56,29 @@ describe('sbiAgent & format_sbi_feedback Tool Harness', () => {
     expect(res.data.talking_script).toBeDefined();
     expect(res.data.talking_script).toContain('eng_sarah');
     expect(res.data.talking_script).toContain('How can I support you');
+  });
+
+  it('splits the notes into situation, behaviour and impact without inventing any of them', async () => {
+    const res = await sbiFeedbackTool.invoke({
+      sources: ['default'],
+      engineer_id: 'Alex',
+      raw_draft: 'During the Sprint 14 release, Alex merged PR #402 without peer review signoff, which caused a 35-minute auth outage.',
+    });
+    const fb = res.data.structured_feedback;
+    expect(fb.situation).toBe('During the Sprint 14 release');
+    expect(fb.behavior).toBe('you merged PR #402 without peer review signoff');
+    expect(fb.impact).toBe('a 35-minute auth outage');
+    expect(fb.action_plan).toBeNull();
+    expect(res.data.talking_script).toContain('When you merged PR #402 without peer review signoff, that led to a 35-minute auth outage');
+  });
+
+  it('marks missing parts instead of filling them in', async () => {
+    const res = await sbiFeedbackTool.invoke({ sources: ['default'], engineer_id: 'Alex', raw_draft: 'Draft SBI feedback about missed reviews' });
+    expect(res.data.structured_feedback.behavior).toBe('missed reviews');
+    expect(res.data.structured_feedback.impact).toBeNull();
+    expect(res.data.missing_parts).toEqual(['situation', 'impact']);
+    expect(res.data.summary).toContain('Not in your notes');
+    expect(res.data.summary).not.toContain('outage');
   });
 
   it('should format positive praise feedback with tech talk or leadership growth step', async () => {
@@ -127,8 +153,11 @@ describe('sbiAgent & format_sbi_feedback Tool Harness', () => {
   });
 
   it('should fall back to PostgreSQL database profile when external MCP APIs time out', async () => {
+    spyOn(databaseService, 'getSbiRecords').and.resolveTo([]);
     const fallback = await sbiFeedbackTool.dbCacheFallback('postgres_sbi', { engineer_id: 'eng_alex' });
-    expect(fallback.situation).toBeDefined();
+    // With no stored record nothing is invented.
+    expect(fallback.situation).toBeNull();
+    expect(fallback.behavior).toBeNull();
     expect(fallback.is_cached).toBe(true);
     expect(fallback.data_source).toContain('postgres');
   });

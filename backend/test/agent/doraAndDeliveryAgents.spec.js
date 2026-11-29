@@ -1,5 +1,6 @@
 import { doraMetricsTool, createDoraAgent } from '../../src/agent/doraAgent.js';
 import { deliveryBottlenecksTool, createDeliveryAgent } from '../../src/agent/deliveryAgent.js';
+import databaseService from '../../src/db/postgres.js';
 
 describe('Phase 3 Core Analytics Agents Specs: DORA & Delivery Harnesses', () => {
   describe('doraAgent & calculate_dora_metrics Tool Harness', () => {
@@ -67,6 +68,22 @@ describe('Phase 3 Core Analytics Agents Specs: DORA & Delivery Harnesses', () =>
   });
 
   describe('deliveryAgent & analyze_delivery_bottlenecks Tool Harness', () => {
+    it('dates cached data by when the snapshot was taken, not by the current time', async () => {
+      spyOn(databaseService, 'getSprintAnalytics').and.resolveTo([{ wip_count: 3, wip_limit: 5, created_at: '2026-01-05T09:00:00.000Z' }]);
+      spyOn(databaseService, 'getGithubIssues').and.resolveTo([]);
+      const res = await deliveryBottlenecksTool.invoke({ fetch_fresh_data: false, sprint_id: 'Sprint 9' });
+      expect(res.data.synced_at).toBe('2026-01-05T09:00:00.000Z');
+      expect(res.data.summary).toContain('as of `2026-01-05T09:00:00.000Z`');
+    });
+
+    it('says the snapshot time is unknown when none is recorded', async () => {
+      spyOn(databaseService, 'getSprintAnalytics').and.resolveTo([{ wip_count: 3, wip_limit: 5 }]);
+      spyOn(databaseService, 'getGithubIssues').and.resolveTo([]);
+      const res = await deliveryBottlenecksTool.invoke({ fetch_fresh_data: false, sprint_id: 'Sprint 9' });
+      expect(res.data.synced_at).toBeNull();
+      expect(res.data.summary).toContain('snapshot time not recorded');
+    });
+
     it('should compute delivery risk and WIP metrics in ANALYZE mode with github, jira, and notion sources', async () => {
       const res = await deliveryBottlenecksTool.invoke({
         sources: ['github', 'jira', 'notion'],

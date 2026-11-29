@@ -19,6 +19,7 @@ Unit tests check code. Evaluations check model behaviour. Run the suite that mat
 | Routing, domain prompts, agent tools | `npm run eval:multi-agent` |
 | RAG retrieval, HyDE, synthesis format | `npm run eval:rag` and `cd ../services/python-ai-service && uv run pytest tests/test_rag_eval.py` |
 | Pre-LLM compression, fast-path | `npm run eval:pre-llm` |
+| An agent's answer text (DORA, delivery, sprint, retro, people, SBI) | `node scripts/generate-judge-fixtures.mjs`, then `cd ../services/python-ai-service && uv run pytest tests/test_deepeval_agent_trajectories.py` |
 | Several of the above, or before a release | `npm run evaluate` |
 
 ## Reading results
@@ -26,6 +27,10 @@ Unit tests check code. Evaluations check model behaviour. Run the suite that mat
 - The runner prints pass/fail per gate. Gate thresholds are in `backend/evaluation/run-evaluation.js`. Do not lower a threshold to make a change pass.
 - If a gate fails, compare against `main` on the same machine before concluding your change caused it. Local model runs vary.
 - Put the before/after numbers for the gates you affected in the PR description.
+
+## Judge tests
+
+`tests/test_deepeval_agent_trajectories.py` grades answers the real agent tools produced on fixed sample data, saved in `tests/fixtures/agent_outputs.json` by `backend/scripts/generate-judge-fixtures.mjs`. Never edit the fixture file by hand; regenerate it and commit the diff.
 
 ## Changing the golden dataset
 

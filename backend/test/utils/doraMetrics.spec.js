@@ -81,7 +81,7 @@ describe('doraMetrics Utility Specs', () => {
         changeFailureRatePct: 2,
         mttrHours: 0.5,
       });
-      expect(bottlenecks).toEqual(['Deployment pipeline and review throughput are operating within healthy SLA bounds.']);
+      expect(bottlenecks).toEqual(['All four DORA metrics are within healthy ranges.']);
     });
   });
 });

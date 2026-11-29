@@ -245,6 +245,18 @@ export const doraMetricsTool = createDeterministicToolHarness({
 
     const provenanceNotice = createProvenanceNotice(Boolean(ghData.is_cached), syncedAt, 'Live GitHub MCP integration');
 
+    // Only recommend what the measured metrics show a need for.
+    const doraRecs = [
+      reviewWaitTimeHours !== null && reviewWaitTimeHours > 12 ? `**PR Batch Size Guardrail**: Pull requests wait ${reviewWaitTimeHours}h for review; keep PRs under 400 lines and agree a review turnaround.` : null,
+      averageLeadTimeHours > 48 ? `**Shorten Lead Time**: Lead time is ${averageLeadTimeHours}h; find where changes wait between commit and deploy.` : null,
+      deploymentFrequencyWeeks < 1 ? `**Release More Often**: ${deploymentFrequencyWeeks} deploys/week; ship smaller changes more frequently.` : null,
+      changeFailureRatePct > 15 ? `**Pre-merge Verification**: Change failure rate is ${changeFailureRatePct}%; add automated tests or staging checks before merge.` : null,
+      mttrHours > 4 ? `**Automated Rollback**: Recovery takes ${mttrHours}h; add one-step rollbacks for failing releases.` : null,
+    ].filter(Boolean);
+    const doraRecommendations = doraRecs.length > 0
+      ? doraRecs.map((r, i) => `${i + 1}. ${r}`).join('\n')
+      : '- No action needed: all four metrics are within healthy ranges.';
+
     const summaryText = `### 📊 DORA Performance Scorecard: ${targetLabel} (${inputArgs.time_window || '30d'})
 
 ${provenanceNotice}
@@ -270,9 +282,7 @@ ${bottlenecks.map((b) => `- ${b}`).join('\n')}
 <details>
 <summary><b>🎯 Strategic Recommendations for Engineering Manager</b></summary>
 
-1. **PR Batch Size Guardrail**: Enforce PR sizing $< 400$ lines to reduce review wait time by up to 50%.
-2. **CI Parallelization**: Run unit test suites in parallel to maintain fast $(< 15\text{ mins})$ merge feedback loops.
-3. **Automated Rollback Verification**: Implement one-click rollbacks for releases showing error anomalies.
+${doraRecommendations}
 
 </details>
 `;

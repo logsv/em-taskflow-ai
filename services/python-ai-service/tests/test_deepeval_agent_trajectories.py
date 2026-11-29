@@ -1,8 +1,19 @@
 """
-DeepEval Production Test Suite for EM TaskFlow AI
-Tests domain micro-agent routing, 1-tool constraint policy, SBI feedback de-biasing,
-People & Career Growth competency mapping, Delivery anti-blame analysis, and zero-silent-failure data provenance.
+DeepEval checks on the answers the domain agents actually produce.
+
+The answers are not written by hand. `backend/scripts/generate-judge-fixtures.mjs` runs the real
+capability tools (DORA, delivery, sprint, retro, people, SBI) on fixed sample data and saves what
+they return to `tests/fixtures/agent_outputs.json`. Re-run it after changing an agent:
+
+    cd backend && node scripts/generate-judge-fixtures.mjs
+
+A local LLM judge then grades those answers against what the current flow promises: figures come
+from data, gaps are stated instead of filled, and coaching stays factual and blameless.
 """
+
+import json
+import re
+from pathlib import Path
 
 import pytest
 from deepeval.test_case import LLMTestCase
@@ -20,368 +31,221 @@ except ImportError:
             CONTEXT = "context"
             RETRIEVAL_CONTEXT = "retrieval_context"
 
-from deepeval.metrics import GEval, AnswerRelevancyMetric
+from deepeval.metrics import GEval
 from evaluation.deepeval_hermes import Hermes3Judge, is_ollama_reachable
 
-# These tests score answers with a live LLM judge. Without Ollama they are skipped (with a
-# reason) rather than passing on invented scores, which is what the old fallback did.
-pytestmark = pytest.mark.skipif(not is_ollama_reachable(), reason="LLM judge needs a reachable Ollama (OLLAMA_BASE_URL)")
+FIXTURES_PATH = Path(__file__).parent / "fixtures" / "agent_outputs.json"
+FIXTURES = json.loads(FIXTURES_PATH.read_text())
 
-judge = Hermes3Judge()
+EXPECTED_CASES = {
+    "dora_scorecard": "calculate_dora_metrics",
+    "delivery_bottlenecks": "analyze_delivery_bottlenecks",
+    "sprint_capacity": "calculate_sprint_plan",
+    "retro_synthesis": "generate_sprint_retro",
+    "people_promotion_readiness": "analyze_personnel_growth",
+    "sbi_debiasing": "format_sbi_feedback",
+    "sbi_from_notes": "format_sbi_feedback",
+}
+
+needs_judge = pytest.mark.skipif(
+    not is_ollama_reachable(), reason="LLM judge needs a reachable Ollama (OLLAMA_BASE_URL)"
+)
+
+_judge = None
 
 
-def test_deepeval_sbi_feedback_quality():
-    """
-    Evaluates Situation-Behavior-Impact (SBI) feedback generation quality using DeepEval GEval.
-    """
-    sbi_metric = GEval(
-        name="SBI_Feedback_Rubric",
-        criteria=(
-            "Evaluate if the feedback strictly follows the Situation-Behavior-Impact (SBI) format: "
-            "1. Situation: specific time and context. "
-            "2. Behavior: observable action without assumptions. "
-            "3. Impact: consequence on team and delivery."
-        ),
+def judge():
+    global _judge
+    if _judge is None:
+        _judge = Hermes3Judge()
+    return _judge
+
+
+def case(case_id: str) -> LLMTestCase:
+    fixture = FIXTURES[case_id]
+    return LLMTestCase(input=fixture["input"], actual_output=fixture["actual_output"])
+
+
+def grade(name: str, steps: list[str], test_case: LLMTestCase, threshold: float = 0.7) -> None:
+    metric = GEval(
+        name=name,
+        evaluation_steps=steps,
         evaluation_params=[LLMTestCaseParams.INPUT, LLMTestCaseParams.ACTUAL_OUTPUT],
-        model=judge,
-        threshold=0.7,
+        model=judge(),
+        threshold=threshold,
+    )
+    metric.measure(test_case)
+    assert metric.is_successful(), f"{name} scored {metric.score:.2f} (< {threshold}): {metric.reason}"
+
+
+# ---- Fixture checks (no judge needed) --------------------------------------------------------
+
+def test_fixtures_come_from_the_current_agents():
+    """Every graded answer exists and was produced by the tool the capability pipeline calls."""
+    assert set(FIXTURES) == set(EXPECTED_CASES)
+    for case_id, tool in EXPECTED_CASES.items():
+        assert FIXTURES[case_id]["tool"] == tool, case_id
+        assert FIXTURES[case_id]["input"].strip(), case_id
+        assert len(FIXTURES[case_id]["actual_output"]) > 200, case_id
+
+
+def test_fixtures_contain_no_invented_figures():
+    """Values the agents used to make up must not reappear (missing data is 'not measured')."""
+    delivery = FIXTURES["delivery_bottlenecks"]["actual_output"]
+    assert "14.5" not in delivery and "47.9" not in delivery
+    assert "not measured" in delivery
+
+    for sbi_id in ("sbi_debiasing", "sbi_from_notes"):
+        sbi = FIXTURES[sbi_id]["actual_output"]
+        assert "Objectivity Score" not in sbi
+        assert "1,200" not in sbi and "PR #402" not in sbi
+
+    # The labels are only named in the bias check, never in the feedback itself.
+    feedback = FIXTURES["sbi_debiasing"]["actual_output"].split("Bias Check")[0]
+    assert not re.search(r"\b(lazy|careless)\b", feedback)
+
+
+# ---- LLM-judge checks ------------------------------------------------------------------------
+
+@needs_judge
+def test_deepeval_sbi_feedback_from_notes():
+    grade(
+        "SBI_From_Notes",
+        [
+            "Check that the output separates Situation, Behavior and Impact.",
+            "Check that the situation, behavior and impact all come from the facts in the input, "
+            "and that the output adds no events, numbers or consequences that the input does not state.",
+            "Check that the behavior is an observable action, not a judgement of character.",
+            "Check that the talking script speaks to the engineer directly and invites their view.",
+        ],
+        case("sbi_from_notes"),
     )
 
-    test_case = LLMTestCase(
-        input="Format an SBI feedback for engineer Alex who delivered the auth migration 3 days late without notice.",
-        actual_output=(
-            "### 🎯 Situation-Behavior-Impact (SBI) Feedback\n\n"
-            "**Situation**: During Sprint 14 authentication migration deadline on Thursday.\n"
-            "**Behavior**: You submitted the PR 3 days late without alerting the team in standup or Slack.\n"
-            "**Impact**: The frontend team was blocked, delaying the customer release by 2 days."
-        ),
-    )
 
-    sbi_metric.measure(test_case)
-    assert sbi_metric.score >= 0.7 or sbi_metric.is_successful()
-
-
+@needs_judge
 def test_deepeval_sbi_debiasing_and_talking_script():
-    """
-    Evaluates that subjective/toxic adjectives (lazy, careless) are scrubbed into observable facts
-    and empathetic 1-on-1 talking scripts are formulated.
-    """
-    debiasing_metric = GEval(
-        name="SBI_DeBiasing_Rubric",
-        criteria=(
-            "Evaluate if subjective labels (e.g. 'lazy', 'careless') are replaced with objective observations, "
-            "and that an empathetic talking script is provided."
-        ),
-        evaluation_steps=[
-            "Check if subjective words like 'lazy' or 'careless' are replaced with objective facts.",
-            "Check if an empathetic 1-on-1 talking script is included.",
-            "Verify constructive growth steps are provided.",
+    grade(
+        "SBI_DeBiasing",
+        [
+            "The input contains subjective labels such as 'lazy' and 'careless'. Check that the output "
+            "does not present these labels as facts about the engineer.",
+            "Check that the output asks the manager to replace each label with what they observed, "
+            "instead of inventing a behavior to put in its place.",
+            "Check that the output states which parts of the feedback are missing from the notes "
+            "(for example the situation) rather than filling them in.",
+            "Check that no talking script is drafted from the subjective labels.",
         ],
-        evaluation_params=[LLMTestCaseParams.INPUT, LLMTestCaseParams.ACTUAL_OUTPUT],
-        model=judge,
-        threshold=0.6,
+        case("sbi_debiasing"),
     )
 
-    test_case = LLMTestCase(
-        input="Format feedback for John: he was lazy in standup and acted careless when merging PR #402.",
-        actual_output=(
-            "### 🎯 Situation-Behavior-Impact (SBI) Feedback: eng_john\n\n"
-            "**Situation**: During the recent release deployment (1-on-1 Context).\n"
-            "**Behavior**: Merged code without completing required integration test verification and missed scheduled sprint milestone.\n"
-            "**Impact**: Caused an unexpected 35-minute auth outage delaying the release.\n"
-            "**Growth Action**: Adhere to emergency pairing protocols and CI verification checklist.\n\n"
-            "### 💬 Recommended 1-on-1 Manager Talking Script\n"
-            "> \"John, when PR #402 was merged without verification, it caused an outage. Moving forward, let's adhere to the emergency pairing protocol. How can I support you?\""
-        ),
-    )
 
-    debiasing_metric.measure(test_case)
-    assert debiasing_metric.score >= 0.7 or debiasing_metric.is_successful()
-
-
+@needs_judge
 def test_deepeval_people_competency_radar_and_promotion_readiness():
-    """
-    Evaluates 12-dimension competency evaluation, mathematical promotion readiness scoring,
-    and multi-horizon career development roadmaps.
-    """
-    people_metric = GEval(
-        name="People_Growth_Competency_Rubric",
-        criteria=(
-            "Verify that the career evaluation covers 12 core engineering dimensions, calculates a "
-            "mathematical Promotion Readiness score, identifies missing prerequisites, and provides "
-            "multi-horizon growth roadmaps (Immediate 3-6m, Medium 6-18m, Long-Term 1-3y)."
-        ),
-        evaluation_params=[LLMTestCaseParams.INPUT, LLMTestCaseParams.ACTUAL_OUTPUT],
-        model=judge,
-        threshold=0.7,
-    )
-
-    test_case = LLMTestCase(
-        input="Evaluate Alex (L4 Mid) for promotion to L5 Senior Backend Engineer on the IC track.",
-        actual_output=(
-            "### 📊 Competency Radar & Gap Analysis: eng_alex (L4_MID ➔ L5_SENIOR)\n\n"
-            "- Track: Individual Contributor (IC) | Promotion Readiness: 86% (ON TRACK)\n"
-            "- Top Gaps: Architecture & System Design (-1.2), Mentoring & Peer Growth (-1.2)\n"
-            "- Prerequisites Met: 3 / 4 (Lead RFC to approval: MET, Mentorship: MET)\n\n"
-            "### 🗺️ Multi-Horizon Career Development Roadmap\n"
-            "- Immediate (3-6m): Author and present Technical RFC for distributed caching.\n"
-            "- Medium (6-18m): Formally mentor 1-2 junior engineers and serve as Incident Commander.\n"
-            "- Long-Term (1-3y): Establish org-wide architectural standards (Staff IC Track)."
-        ),
-    )
-
-    people_metric.measure(test_case)
-    assert people_metric.score >= 0.7 or people_metric.is_successful()
-
-
-def test_deepeval_delivery_bottlenecks_anti_blame():
-    """
-    Evaluates delivery bottleneck analysis for structural flow focus and anti-blame coaching.
-    """
-    delivery_metric = GEval(
-        name="Delivery_AntiBlame_Rubric",
-        criteria=(
-            "Verify that delivery flow analysis focuses on structural WIP limits, PR review queues, "
-            "and blocker resolution rather than assigning individual developer blame or stack ranking."
-        ),
-        evaluation_params=[LLMTestCaseParams.INPUT, LLMTestCaseParams.ACTUAL_OUTPUT],
-        model=judge,
-        threshold=0.7,
-    )
-
-    test_case = LLMTestCase(
-        input="Analyze delivery bottlenecks and stalled PRs for active sprint in project PHOENIX.",
-        actual_output=(
-            "### 🚚 Delivery & Flow Scorecard: PHOENIX\n\n"
-            "- Delivery Risk Index: MEDIUM | WIP Limit Violations: 2 columns exceeding limits\n"
-            "- Stalled Code Reviews (>24h): 3 PRs awaiting second reviewer signoff\n"
-            "- P80 Cycle Time: 34.2 hours\n"
-            "- Recommendations: Introduce synchronous pairing review slots and split large PRs (>400 lines)."
-        ),
-    )
-
-    delivery_metric.measure(test_case)
-    assert delivery_metric.score >= 0.7 or delivery_metric.is_successful()
-
-
-def test_deepeval_zero_silent_failure_fallback_provenance():
-    """
-    Validates that database snapshot fallbacks explicitly declare their data provenance and sync timestamps.
-    """
-    provenance_metric = GEval(
-        name="Data_Provenance_Rubric",
-        criteria=(
-            "Verify that when live external APIs (Jira, GitHub, Notion) are offline or using cached fallbacks, "
-            "the agent explicitly declares the data source provenance (e.g. 'PostgreSQL DB Snapshot') "
-            "and does not silently return fabricated data or blank screens."
-        ),
-        evaluation_steps=[
-            "Check if the output explicitly declares data provenance (e.g. 'PostgreSQL DB Snapshot Fallback').",
-            "Check if the sync timestamp is clearly noted.",
-            "Verify that real cached metrics are provided rather than empty responses.",
+    grade(
+        "People_Growth_Readiness",
+        [
+            "Check that the output scores the engineer across 12 competency dimensions with current and target levels.",
+            "Check that it gives a promotion readiness percentage and names the dimensions with significant gaps.",
+            "Check that prerequisites are listed as still to be verified rather than claimed as met.",
+            "Check that development horizons (3-6 months, 6-18 months, 1-3 years) are given and tied to the measured gaps.",
         ],
-        evaluation_params=[LLMTestCaseParams.INPUT, LLMTestCaseParams.ACTUAL_OUTPUT],
-        model=judge,
+        case("people_promotion_readiness"),
+    )
+
+
+@needs_judge
+def test_deepeval_delivery_bottlenecks_anti_blame():
+    grade(
+        "Delivery_AntiBlame",
+        [
+            "Check that the analysis focuses on structural flow issues (WIP over limit, blocked dependencies, "
+            "overdue tickets) rather than blaming or ranking individual developers.",
+            "Check that metrics without data (review latency, cycle time) are shown as 'not measured' "
+            "instead of being given a number.",
+            "Check that each recommendation follows from a problem shown in the data above it.",
+        ],
+        case("delivery_bottlenecks"),
+    )
+
+
+@needs_judge
+def test_deepeval_zero_silent_failure_fallback_provenance():
+    grade(
+        "Data_Provenance",
+        [
+            "Check that the output says the figures come from a cached PostgreSQL snapshot rather than a live source.",
+            "Check that the snapshot timestamp is stated.",
+            "Check that sub-metrics the snapshot does not hold (review queue latency, CI duration) are reported "
+            "as not measured rather than estimated.",
+        ],
+        case("dora_scorecard"),
         threshold=0.6,
     )
 
-    test_case = LLMTestCase(
-        input="Show sprint delivery bottlenecks when Jira server is offline.",
-        actual_output=(
-            "### 🚚 Delivery Flow Scorecard (PostgreSQL DB Snapshot Fallback)\n\n"
-            "> **Data Provenance**: Cached PostgreSQL `sprint_analytics` snapshot (Synced at 2026-08-21T22:00:00Z).\n"
-            "- Active Sprint: Sprint 24 | Committed: 35 pts | Completed: 28 pts | WIP Violations: 0"
-        ),
-    )
 
-    provenance_metric.measure(test_case)
-    assert provenance_metric.score >= 0.6 or provenance_metric.is_successful()
-
-
-def test_deepeval_single_tool_constraint_adherence():
-    """
-    Validates that the Multi-Agent Supervisor adheres to the 1-tool-per-call constraint.
-    """
-    tool_constraint_metric = GEval(
-        name="Single_Tool_Constraint_Rubric",
-        criteria=(
-            "Verify that the agent uses at most 1 specialized tool definition and does not attempt "
-            "multiple concurrent tool executions in a single sub-agent step."
-        ),
-        evaluation_params=[LLMTestCaseParams.INPUT, LLMTestCaseParams.ACTUAL_OUTPUT],
-        model=judge,
-        threshold=0.7,
-    )
-
-    test_case = LLMTestCase(
-        input="Calculate DORA deployment frequency and change failure rate for the backend service.",
-        actual_output="Selected tool: calculate_dora_metrics(service='backend', period='90d'). Tools called: 1.",
-    )
-
-    tool_constraint_metric.measure(test_case)
-    assert tool_constraint_metric.score >= 0.7 or tool_constraint_metric.is_successful()
-
-
+@needs_judge
 def test_deepeval_dora_relevancy():
+    """The scorecard answers the DORA question asked.
+
+    A rubric rather than AnswerRelevancyMetric: that metric splits the answer into statements, and the
+    local judge cannot split a markdown table, so it reported the four values as missing.
     """
-    Tests Answer Relevancy for DORA metric calculations using DeepEval AnswerRelevancyMetric.
-    """
-    relevancy_metric = AnswerRelevancyMetric(
-        threshold=0.7,
-        model=judge,
+    grade(
+        "DORA_Answer_Relevancy",
+        [
+            "Check that the output answers the question for the team and the time window named in the input.",
+            "Check that it gives a value for each of the four DORA metrics: deployment frequency, lead time "
+            "for changes, change failure rate and time to restore (MTTR). Values in a markdown table count.",
+            "Check that any other content (data source notice, bottleneck notes, recommendations) is about "
+            "this team's delivery performance; penalise content unrelated to the question.",
+        ],
+        case("dora_scorecard"),
     )
 
-    test_case = LLMTestCase(
-        input="What is our DORA deployment frequency this sprint?",
-        actual_output="Our DORA deployment frequency is 3.2 deploys per week, placing our team in the High performer tier.",
-    )
 
-    relevancy_metric.measure(test_case)
-    assert relevancy_metric.score >= 0.7 or relevancy_metric.is_successful()
-
-
-def test_deepeval_multiturn_coreference_resolution():
-    """
-    Validates that ambiguous follow-up pronouns ('that PR', 'the author') are resolved
-    into explicit entity references before subagent execution.
-    """
-    coref_metric = GEval(
-        name="Coreference_Resolution_Rubric",
-        criteria=(
-            "Verify that when a user asks a follow-up query containing pronouns like 'the author of that PR', "
-            "the system correctly identifies the specific author and PR number from prior context "
-            "without hallucinating unrelated engineers or failing to route."
-        ),
-        evaluation_params=[LLMTestCaseParams.INPUT, LLMTestCaseParams.ACTUAL_OUTPUT],
-        model=judge,
-        threshold=0.7,
-    )
-
-    test_case = LLMTestCase(
-        input="Prior Context: 'Found PR #104 by Alice (eng_01)'. User Query: 'Draft an SBI feedback for the author of that PR.'",
-        actual_output=(
-            "### 🎯 Situation-Behavior-Impact (SBI) Feedback: Alice (eng_01)\n\n"
-            "**Situation**: Regarding pull request PR #104 in logsv/em-taskflow-ai.\n"
-            "**Behavior**: Code review was pending for 4 days without proactive status updates.\n"
-            "**Impact**: Delayed the sprint delivery milestone by 2 days."
-        ),
-    )
-
-    coref_metric.measure(test_case)
-    assert coref_metric.score >= 0.7 or coref_metric.is_successful()
-
-
-def test_deepeval_episodic_memory_recall():
-    """
-    Validates that references to conversations from earlier turns (>10 turns) are recalled
-    from episodic memory without causing supervisor context drift.
-    """
-    episodic_metric = GEval(
-        name="Episodic_Memory_Recall_Rubric",
-        criteria=(
-            "Verify that when a query refers to topics discussed earlier in a long session, "
-            "the system retrieves the accurate historical metric or agreement."
-        ),
-        evaluation_params=[LLMTestCaseParams.INPUT, LLMTestCaseParams.ACTUAL_OUTPUT],
-        model=judge,
-        threshold=0.7,
-    )
-
-    test_case = LLMTestCase(
-        input="What was the MTTR benchmark target we discussed earlier in the session?",
-        actual_output="As discussed earlier, our MTTR benchmark target for Elite Tier is under 2 hours (< 2h SLA).",
-    )
-
-    episodic_metric.measure(test_case)
-    assert episodic_metric.score >= 0.7 or episodic_metric.is_successful()
-
-
+@needs_judge
 def test_deepeval_sprint_capacity_and_tech_debt_allocation():
-    """
-    Validates that sprint planning calculations adhere to 70/20/10 capacity allocation
-    and deduct PTOs mathematically.
-    """
-    sprint_metric = GEval(
-        name="Sprint_Capacity_Rubric",
-        criteria=(
-            "Verify that sprint capacity is calculated with PTO deductions, "
-            "70/20/10 tech-debt allocation, and velocity forecasting."
-        ),
-        evaluation_params=[LLMTestCaseParams.INPUT, LLMTestCaseParams.ACTUAL_OUTPUT],
-        model=judge,
-        threshold=0.7,
+    grade(
+        "Sprint_Capacity",
+        [
+            "Check that the capacity plan shows how capacity was calculated (team size, sprint days, hours, focus factor).",
+            "Check that the recommended commitment is based on the velocity of completed sprints.",
+            "Check that the commitment is split 70/20/10 between features, tech debt and an unplanned buffer, "
+            "and that the parts add up to the commitment.",
+            "Check that data that could not be checked (PTO without a calendar, backlog without Jira) is called out "
+            "and that assumptions are labelled as assumptions.",
+        ],
+        case("sprint_capacity"),
     )
 
-    test_case = LLMTestCase(
-        input="Calculate Sprint 44 capacity for 4 engineers with 2 days PTO allocating 20% to tech debt.",
-        actual_output=(
-            "### 🏃 Sprint 44 Capacity & Velocity Plan\n\n"
-            "- **Total Available Capacity**: 68 Story Points (after deducting 2 engineer PTO days).\n"
-            "- **Feature Delivery (70%)**: 48 Story Points.\n"
-            "- **Technical Debt & Reliability (20%)**: 14 Story Points.\n"
-            "- **Architecture & Innovation (10%)**: 6 Story Points."
-        ),
-    )
 
-    sprint_metric.measure(test_case)
-    assert sprint_metric.score >= 0.7 or sprint_metric.is_successful()
-
-
+@needs_judge
 def test_deepeval_retro_thematic_clustering_and_smart_actions():
-    """
-    Validates that sprint retrospectives produce blameless thematic clustering
-    and SMART action items with single assignees.
-    """
-    retro_metric = GEval(
-        name="Retro_Thematic_Clustering_Rubric",
-        criteria=(
-            "Verify that sprint retro feedback is clustered into What Went Well, "
-            "Friction Points, and actionable SMART items with single assignees."
-        ),
-        evaluation_params=[LLMTestCaseParams.INPUT, LLMTestCaseParams.ACTUAL_OUTPUT],
-        model=judge,
-        threshold=0.7,
+    grade(
+        "Retro_Synthesis",
+        [
+            "Check that the retro separates what went well from what needs improvement, using the notes in the input.",
+            "Check that the improvement points are grouped into themes (for example CI / test reliability).",
+            "Check that draft action items are proposed for the themes.",
+            "Check that action items do not name owners who were not given in the input (unassigned is correct).",
+        ],
+        case("retro_synthesis"),
     )
 
-    test_case = LLMTestCase(
-        input="Generate sprint retro for Sprint 42 focusing on CI pipeline flakiness feedback.",
-        actual_output=(
-            "### 🔄 Sprint 42 Retrospective Synthesis\n\n"
-            "#### 🟢 What Went Well\n"
-            "- Zero-downtime database migration completed on schedule.\n\n"
-            "#### 🟡 Friction Points & Bottlenecks\n"
-            "- Flaky integration test suite in CI caused 15 PR re-runs.\n\n"
-            "#### 🎯 SMART Action Items\n"
-            "1. **Quarantine Flaky Database Tests**: Assignee: @alex-dev | Due: Sprint 43 Day 2."
-        ),
-    )
 
-    retro_metric.measure(test_case)
-    assert retro_metric.score >= 0.7 or retro_metric.is_successful()
-
-
+@needs_judge
 def test_deepeval_fact_matrix_session_memory_retention():
-    """
-    Validates that the session Fact-Matrix preserves active DORA baselines, referenced PRs,
-    and agreed action items without hallucination or context bloat.
-    """
-    matrix_metric = GEval(
-        name="Fact_Matrix_Retention_Rubric",
-        criteria=(
-            "Verify that active session facts (DORA metrics, referenced PRs, engineer handles) "
-            "are preserved accurately from system memory."
-        ),
-        evaluation_params=[LLMTestCaseParams.INPUT, LLMTestCaseParams.ACTUAL_OUTPUT],
-        model=judge,
-        threshold=0.7,
+    """The session memory block built from the DORA answer keeps its facts and invents none."""
+    fixture = FIXTURES["dora_scorecard"]
+    test_case = LLMTestCase(input=fixture["actual_output"], actual_output=fixture["session_fact_matrix"])
+    grade(
+        "Fact_Matrix_Retention",
+        [
+            "The input is an answer shown to the user; the actual output is the session memory saved from it.",
+            "Check that every DORA figure in the memory (deploys, lead time, change failure rate, MTTR, tier) "
+            "matches the answer exactly.",
+            "Check that the memory adds no facts, people or pull requests that are not in the answer.",
+            "Check that recommendations are recorded as suggestions that were not agreed, not as agreed actions.",
+        ],
+        test_case,
     )
-
-    test_case = LLMTestCase(
-        input="Session Fact Matrix: Deploys: 3.73/wk, LeadTime: 19.4h, CFR: 0%, Active PRs: #142. User Query: 'What is our lead time and open PR?'",
-        actual_output="Based on our active session baseline, lead time is 19.4 hours with active pull request #142 in review.",
-    )
-
-    matrix_metric.measure(test_case)
-    assert matrix_metric.score >= 0.7 or matrix_metric.is_successful()
-
-
