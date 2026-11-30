@@ -7,6 +7,7 @@
 import { BaseIntegrationClient } from './BaseIntegrationClient.js';
 import settingsService from '../../services/settingsService.js';
 import { swallow } from '../../core/safe.js';
+import { getGithubOAuthAccessToken } from '../../mcp/githubOAuthProvider.js';
 
 export class GitHubClient extends BaseIntegrationClient {
   constructor() {
@@ -32,6 +33,19 @@ export class GitHubClient extends BaseIntegrationClient {
     }
 
     return { token, owner, repo, authHeader };
+  }
+
+  /**
+   * Credentials for data calls: a connected GitHub OAuth token takes precedence over the PAT,
+   * unless the caller passes an explicit token.
+   * @param {Record<string, any>} overrides
+   */
+  async resolveCredentials(overrides = {}) {
+    const creds = this.getCredentials(overrides);
+    if (overrides.token !== undefined) return creds;
+    const oauthToken = await getGithubOAuthAccessToken().catch(swallow('integrations.clients.GitHubClient.oauthToken', null));
+    if (!oauthToken) return creds;
+    return { ...creds, token: oauthToken, authHeader: `Bearer ${oauthToken}`, authMode: 'oauth' };
   }
 
   /**
@@ -90,7 +104,7 @@ export class GitHubClient extends BaseIntegrationClient {
    * @param {Record<string, any>} options
    */
   async searchIssues(query, options = {}) {
-    const { authHeader, owner, repo } = this.getCredentials(options);
+    const { authHeader, owner, repo } = await this.resolveCredentials(options);
     if (!authHeader) return { total_count: 0, items: [] };
 
     let q = query || 'is:open';
@@ -116,7 +130,7 @@ export class GitHubClient extends BaseIntegrationClient {
    * @param {Record<string, any>} options
    */
   async getPullRequests(options = {}) {
-    const { authHeader, owner, repo } = this.getCredentials(options);
+    const { authHeader, owner, repo } = await this.resolveCredentials(options);
     const targetOwner = options.owner || owner;
     const targetRepo = options.repo || repo;
 
@@ -146,7 +160,7 @@ export class GitHubClient extends BaseIntegrationClient {
    * @param {Record<string, any>} options
    */
   async getIssue(issueNumber, options = {}) {
-    const { authHeader, owner, repo } = this.getCredentials(options);
+    const { authHeader, owner, repo } = await this.resolveCredentials(options);
     const targetOwner = options.owner || owner;
     const targetRepo = options.repo || repo;
 
@@ -168,7 +182,7 @@ export class GitHubClient extends BaseIntegrationClient {
    * @param {Record<string, any>} options
    */
   async getDoraEvents(options = {}) {
-    const { authHeader, owner, repo } = this.getCredentials(options);
+    const { authHeader, owner, repo } = await this.resolveCredentials(options);
     const targetOwner = options.owner || owner;
     const targetRepo = options.repo || repo;
 
@@ -203,7 +217,7 @@ export class GitHubClient extends BaseIntegrationClient {
    * @param {Record<string, any>} options
    */
   async getContributors(options = {}) {
-    const { authHeader, owner, repo } = this.getCredentials(options);
+    const { authHeader, owner, repo } = await this.resolveCredentials(options);
     const targetOwner = options.owner || owner;
     const targetRepo = options.repo || repo;
 
@@ -227,7 +241,7 @@ export class GitHubClient extends BaseIntegrationClient {
    * @param {Record<string, any>} options
    */
   async getCommits(options = {}) {
-    const { authHeader, owner, repo } = this.getCredentials(options);
+    const { authHeader, owner, repo } = await this.resolveCredentials(options);
     const targetOwner = options.owner || owner;
     const targetRepo = options.repo || repo;
 

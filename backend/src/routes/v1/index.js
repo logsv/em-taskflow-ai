@@ -16,6 +16,20 @@ import {
   getJiraOAuthStatus,
   disconnectJiraOAuth,
 } from '../../mcp/jiraOAuth.js';
+import {
+  startGithubOAuthFlow,
+  completeGithubOAuthFlow,
+  getGithubOAuthStatus,
+  disconnectGithubOAuth,
+} from '../../mcp/githubOAuth.js';
+import {
+  startNotionOAuthFlow,
+  completeNotionOAuthFlow,
+  getNotionOAuthStatus,
+  disconnectNotionOAuth,
+} from '../../mcp/notionOAuth.js';
+import { recordHandledError } from '../../core/safe.js';
+import { warn } from '../../utils/logger.js';
 import { sendError } from '../../middleware/errorHandler.js';
 import { renderPrometheus } from '../../core/metrics.js';
 import { getReadiness } from '../../application/health/readiness.js';
@@ -32,21 +46,45 @@ router.use((req, res, next) => {
 router.use('/', healthRouter);
 router.use('/', authRouter);
 
-// The OAuth callback is a top-level redirect from Atlassian: SameSite=Strict cookies are
-// not sent on it, so it must stay public. It only accepts a one-time authorization code.
-router.get('/mcp/jira/oauth/callback', async (req, res) => {
-  const frontendBase = process.env.FRONTEND_URL || 'http://localhost:3000';
-  try {
-    const code = req.query.code;
-    if (!code) {
-      return res.status(400).send(`<h3>Error: Missing authorization code from Atlassian OAuth callback</h3><p><a href="${frontendBase}/admin?tab=settings">Back to Admin</a></p>`);
+// OAuth providers wired to /mcp/<name>/oauth/{start,callback,status,disconnect}.
+const oauthProviders = {
+  jira: { start: startJiraOAuthFlow, complete: completeJiraOAuthFlow, status: getJiraOAuthStatus, disconnect: disconnectJiraOAuth },
+  github: { start: startGithubOAuthFlow, complete: completeGithubOAuthFlow, status: getGithubOAuthStatus, disconnect: disconnectGithubOAuth },
+  notion: { start: startNotionOAuthFlow, complete: completeNotionOAuthFlow, status: getNotionOAuthStatus, disconnect: disconnectNotionOAuth },
+};
+
+/**
+ * OAuth callbacks are top-level redirects from the provider: SameSite=Strict cookies are not
+ * sent on them, so they must stay public. They only accept a one-time code plus the single-use
+ * `state` issued by /start, and always redirect back to Admin Settings with a fixed outcome.
+ */
+function oauthCallbackHandler(name, complete) {
+  return async (req, res) => {
+    const frontendBase = process.env.FRONTEND_URL || 'http://localhost:3000';
+    const back = (outcome, reason) => res.redirect(
+      `${frontendBase}/admin?tab=settings&${name}_oauth=${outcome}${reason ? `&reason=${reason}` : ''}`,
+    );
+    const { code, state, error: providerError } = req.query;
+    if (providerError) {
+      warn({ module: 'routes.v1', action: `${name}OAuthCallback`, providerError: String(providerError).slice(0, 64) }, `${name} OAuth was declined or failed at the provider`);
+      return back('error', 'denied');
     }
-    await completeJiraOAuthFlow(code);
-    res.redirect(`${frontendBase}/admin?tab=settings&jira_oauth=success`);
-  } catch (error) {
-    res.status(500).send(`<h3>Atlassian OAuth could not be completed.</h3><p><a href="${frontendBase}/admin?tab=settings">Back to Admin Settings</a></p>`);
-  }
-});
+    if (!code || typeof code !== 'string') {
+      return back('error', 'missing_code');
+    }
+    try {
+      await complete(code, typeof state === 'string' ? state : '');
+      return back('success');
+    } catch (error) {
+      recordHandledError(`routes.v1.${name}OAuthCallback`, error);
+      return back('error', error?.code === 'OAUTH_STATE_INVALID' ? 'invalid_state' : 'exchange_failed');
+    }
+  };
+}
+
+for (const [name, flow] of Object.entries(oauthProviders)) {
+  router.get(`/mcp/${name}/oauth/callback`, oauthCallbackHandler(name, flow.complete));
+}
 
 // ---- Everything below requires the owner ----
 router.use(requireOwner);
@@ -55,33 +93,35 @@ router.use('/', sessionsRouter);
 router.use('/', chatRouter);
 router.use('/', emRouter);
 
-// Atlassian Jira OAuth 2.0 (3LO) Endpoints
-router.get('/mcp/jira/oauth/start', async (req, res) => {
-  try {
-    const result = await startJiraOAuthFlow();
-    res.json({ success: true, ...result });
-  } catch (error) {
-    return sendError(req, res, error, 'index.js');
-  }
-});
+// OAuth start / status / disconnect (Jira 3LO, GitHub OAuth App, Notion public integration)
+for (const [name, flow] of Object.entries(oauthProviders)) {
+  router.get(`/mcp/${name}/oauth/start`, async (req, res) => {
+    try {
+      const result = await flow.start();
+      res.json({ success: true, ...result });
+    } catch (error) {
+      return sendError(req, res, error, `${name}OAuth.start`);
+    }
+  });
 
-router.get('/mcp/jira/oauth/status', async (req, res) => {
-  try {
-    const status = await getJiraOAuthStatus();
-    res.json({ success: true, ...status });
-  } catch (error) {
-    return sendError(req, res, error, 'index.js');
-  }
-});
+  router.get(`/mcp/${name}/oauth/status`, async (req, res) => {
+    try {
+      const status = await flow.status();
+      res.json({ success: true, ...status });
+    } catch (error) {
+      return sendError(req, res, error, `${name}OAuth.status`);
+    }
+  });
 
-router.post('/mcp/jira/oauth/disconnect', async (req, res) => {
-  try {
-    const result = await disconnectJiraOAuth();
-    res.json({ success: true, ...result });
-  } catch (error) {
-    return sendError(req, res, error, 'index.js');
-  }
-});
+  router.post(`/mcp/${name}/oauth/disconnect`, async (req, res) => {
+    try {
+      const result = await flow.disconnect();
+      res.json({ success: true, ...result });
+    } catch (error) {
+      return sendError(req, res, error, `${name}OAuth.disconnect`);
+    }
+  });
+}
 
 // Mount feature sub-routers
 // Metrics and full readiness detail (owner only)

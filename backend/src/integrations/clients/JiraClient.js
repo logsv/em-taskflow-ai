@@ -7,6 +7,7 @@
 import { BaseIntegrationClient } from './BaseIntegrationClient.js';
 import settingsService from '../../services/settingsService.js';
 import { swallow, recordHandledError } from '../../core/safe.js';
+import { getJiraOAuthAccess } from '../../mcp/jiraOAuthProvider.js';
 
 export class JiraClient extends BaseIntegrationClient {
   constructor() {
@@ -40,6 +41,26 @@ export class JiraClient extends BaseIntegrationClient {
     }
 
     return { url: cleanBaseUrl, rawUrl: url, token, email, projectKey, authHeader };
+  }
+
+  /**
+   * Credentials for data calls: a connected Atlassian OAuth token (api.atlassian.com/ex/jira/<cloudId>)
+   * takes precedence over the static API token, unless the caller passes explicit credentials.
+   * @param {Record<string, any>} overrides
+   */
+  async resolveCredentials(overrides = {}) {
+    const creds = this.getCredentials(overrides);
+    const explicit = ['url', 'apiToken', 'token'].some((k) => overrides[k] !== undefined);
+    if (explicit) return creds;
+    const access = await getJiraOAuthAccess(creds.url).catch(swallow('integrations.clients.JiraClient.oauthToken', null));
+    if (!access) return creds;
+    return {
+      ...creds,
+      url: access.baseUrl,
+      token: access.accessToken,
+      authHeader: `Bearer ${access.accessToken}`,
+      authMode: 'oauth',
+    };
   }
 
   /**
@@ -112,7 +133,7 @@ export class JiraClient extends BaseIntegrationClient {
    * @param {Record<string, any>} options
    */
   async searchJql(jql, options = {}) {
-    const { url, authHeader, projectKey } = this.getCredentials(options);
+    const { url, authHeader, projectKey } = await this.resolveCredentials(options);
     if (!url || !authHeader) return { issues: [], total: 0 };
 
     let effectiveJql = jql || 'order by created DESC';
@@ -159,7 +180,7 @@ export class JiraClient extends BaseIntegrationClient {
    * @param {Record<string, any>} options
    */
   async getIssue(issueKey, options = {}) {
-    const { url, authHeader } = this.getCredentials(options);
+    const { url, authHeader } = await this.resolveCredentials(options);
     if (!url || !authHeader || !issueKey) return null;
 
     const http = this.createAxiosInstance({
@@ -188,7 +209,7 @@ export class JiraClient extends BaseIntegrationClient {
    * @param {Record<string, any>} options
    */
   async searchUsers(query = '', options = {}) {
-    const { url, authHeader } = this.getCredentials(options);
+    const { url, authHeader } = await this.resolveCredentials(options);
     if (!url || !authHeader) return [];
 
     const http = this.createAxiosInstance({

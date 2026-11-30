@@ -7,6 +7,7 @@
 import { BaseIntegrationClient } from './BaseIntegrationClient.js';
 import settingsService from '../../services/settingsService.js';
 import { swallow } from '../../core/safe.js';
+import { getNotionOAuthAccessToken } from '../../mcp/notionOAuthProvider.js';
 
 export class NotionClient extends BaseIntegrationClient {
   constructor() {
@@ -26,6 +27,19 @@ export class NotionClient extends BaseIntegrationClient {
     const authHeader = cleanToken ? `Bearer ${cleanToken}` : '';
 
     return { apiKey: cleanToken, authHeader };
+  }
+
+  /**
+   * Credentials for data calls: a connected Notion OAuth token takes precedence over the
+   * integration secret, unless the caller passes an explicit key.
+   * @param {Record<string, any>} overrides
+   */
+  async resolveCredentials(overrides = {}) {
+    const creds = this.getCredentials(overrides);
+    if (overrides.apiKey !== undefined || overrides.token !== undefined) return creds;
+    const oauthToken = await getNotionOAuthAccessToken().catch(swallow('integrations.clients.NotionClient.oauthToken', null));
+    if (!oauthToken) return creds;
+    return { apiKey: oauthToken, authHeader: `Bearer ${oauthToken}`, authMode: 'oauth' };
   }
 
   /**
@@ -79,7 +93,7 @@ export class NotionClient extends BaseIntegrationClient {
    * @param {Record<string, any>} options
    */
   async search(query, options = {}) {
-    const { authHeader } = this.getCredentials(options);
+    const { authHeader } = await this.resolveCredentials(options);
     if (!authHeader) return { results: [] };
 
     const http = this.createAxiosInstance({
@@ -107,7 +121,7 @@ export class NotionClient extends BaseIntegrationClient {
    * @param {Record<string, any>} options
    */
   async getPageContent(pageId, options = {}) {
-    const { authHeader } = this.getCredentials(options);
+    const { authHeader } = await this.resolveCredentials(options);
     if (!authHeader || !pageId) return null;
 
     const cleanPageId = pageId.replace(/-/g, '');
@@ -143,7 +157,7 @@ export class NotionClient extends BaseIntegrationClient {
    * @param {Record<string, any>} options
    */
   async queryDatabase(databaseId, options = {}) {
-    const { authHeader } = this.getCredentials(options);
+    const { authHeader } = await this.resolveCredentials(options);
     if (!authHeader || !databaseId) return { results: [] };
 
     const cleanDbId = databaseId.replace(/-/g, '');
@@ -169,7 +183,7 @@ export class NotionClient extends BaseIntegrationClient {
    * @param {Record<string, any>} options
    */
   async listUsers(options = {}) {
-    const { authHeader } = this.getCredentials(options);
+    const { authHeader } = await this.resolveCredentials(options);
     if (!authHeader) return [];
 
     const http = this.createAxiosInstance({
