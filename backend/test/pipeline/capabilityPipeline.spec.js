@@ -3,6 +3,8 @@ import { detectTarget, isListQuery } from '../../src/capabilities/targets.js';
 import { runCapabilityPipeline, executeCapabilities } from '../../src/pipeline/capabilityPipeline.js';
 import { doraMetricsTool } from '../../src/agent/doraAgent.js';
 import { deliveryBottlenecksTool } from '../../src/agent/deliveryAgent.js';
+import { sbiFeedbackTool } from '../../src/agent/sbiAgent.js';
+import { auditReportTool } from '../../src/agent/criticAgent.js';
 import { getCounter, resetMetrics } from '../../src/core/metrics.js';
 
 const decision = () => ({ toolsUsed: [], provenance: [], reasons: [] });
@@ -67,6 +69,20 @@ describe('Capability pipeline', () => {
     const spy = spyOn(deliveryBottlenecksTool, 'invoke').and.resolveTo({ status: 'SUCCESS', data: { summary: 'ok' } });
     await executeCapabilities('list all blocked tickets', ['delivery']);
     expect(spy.calls.mostRecent().args[0]).toEqual(jasmine.objectContaining({ mode: 'LIST_RAW', target: 'BLOCKERS', sources: ['github', 'jira'] }));
+  });
+
+  it('passes a detected target only to tools whose schema accepts it', async () => {
+    const query = 'Evaluate overall engineering health: calculate team DORA metrics, check active delivery bottlenecks, and draft an SBI coaching feedback for the on-call lead';
+    expect(detectTarget(query)).toBe('CHECKS');
+    const tools = [doraMetricsTool, deliveryBottlenecksTool, sbiFeedbackTool, auditReportTool];
+    const spies = tools.map((t) => spyOn(t, 'invoke').and.resolveTo({ status: 'SUCCESS', data: { summary: 'ok' } }));
+    const runs = await executeCapabilities(query, ['dora', 'delivery', 'sbi', 'critic']);
+    expect(runs.every((r) => r.status === 'SUCCESS')).toBeTrue();
+    const args = spies.map((s) => s.calls.mostRecent().args[0]);
+    tools.forEach((t, i) => expect(t.schema.safeParse(args[i]).success).withContext(t.name).toBeTrue());
+    expect(args.slice(0, 3).every((a) => !('target' in a))).toBeTrue();
+    expect(tools.slice(0, 3).map((t, i) => t.schema.parse(args[i]).target)).toEqual(['ALL', 'ALL', 'ALL']);
+    expect(args[3].target).toBe('CHECKS');
   });
 });
 
