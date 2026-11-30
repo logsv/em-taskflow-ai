@@ -40,11 +40,11 @@ export async function executeCapabilities(query, domains, ctx = {}) {
     try {
       const input = (await p.input?.(query, ctx)) || {};
       const args = {
-        target,
+        ...(acceptsValue(p.tool, 'target', target) ? { target } : {}),
         fetch_fresh_data: true,
         ...(timeWindow && acceptsTimeWindow(p.tool) ? { time_window: timeWindow.window } : {}),
         ...input,
-        ...(mode ? { mode } : {}),
+        ...(mode && acceptsValue(p.tool, 'mode', mode) ? { mode } : {}),
       };
       const result = await withTimeout(Promise.resolve(p.tool.invoke(args)), timeoutMs, p.tool.name);
       const status = result?.status || 'UNKNOWN';
@@ -69,10 +69,23 @@ export async function executeCapabilities(query, domains, ctx = {}) {
   }));
 }
 
+function schemaShape(tool) {
+  return tool?.schema?.shape || tool?.schema?._def?.shape?.();
+}
+
 /** True when the tool's input schema has a `time_window` field (zod object shape). */
 export function acceptsTimeWindow(tool) {
-  const shape = tool?.schema?.shape || tool?.schema?._def?.shape?.();
+  const shape = schemaShape(tool);
   return !!shape && Object.prototype.hasOwnProperty.call(shape, 'time_window');
+}
+
+/**
+ * True when the tool's own schema field accepts `value`. Each tool has its own `target` / `mode`
+ * enum; a query-derived value outside it is left out so the schema default ('ALL') applies.
+ */
+export function acceptsValue(tool, field, value) {
+  const fieldSchema = schemaShape(tool)?.[field];
+  return typeof fieldSchema?.safeParse === 'function' && fieldSchema.safeParse(value).success;
 }
 
 /** A run counts as grounded when it succeeded and produced something to show. */
