@@ -1,12 +1,15 @@
 import { JiraOAuthProvider, getJiraMcpUrl } from './jiraOAuthProvider.js';
 import { closeJiraMcp, getJiraTools } from './jira.js';
+import { consumeOAuthState, getPendingOAuthState } from './oauthShared.js';
 import { getMcpConfig } from '../config.js';
+import settingsService from '../services/settingsService.js';
 import { warn } from '../utils/logger.js';
+import { recordHandledError } from '../core/safe.js';
 
 export async function startJiraOAuthFlow() {
   const provider = new JiraOAuthProvider();
-  const tokens = await provider.tokens();
-  if (tokens?.access_token) {
+  const { status } = await provider.resolveTokens();
+  if (status === 'connected') {
     return {
       status: 'authorized',
       authorizationUrl: null,
@@ -20,13 +23,14 @@ export async function startJiraOAuthFlow() {
   };
 }
 
-export async function completeJiraOAuthFlow(code) {
+export async function completeJiraOAuthFlow(code, state) {
   if (!code) {
     throw new Error('Missing authorization code');
   }
 
+  const pending = await consumeOAuthState('jira', state);
   const provider = new JiraOAuthProvider();
-  const tokens = await provider.exchangeCodeForTokens(code);
+  await provider.exchangeCodeForTokens(code, pending.codeVerifier);
   await closeJiraMcp();
   const tools = await getJiraTools();
 
@@ -36,7 +40,7 @@ export async function completeJiraOAuthFlow(code) {
       await mcpModule.reconnectMCP();
     }
   } catch (error) {
-    warn({ module: 'jiraOAuth', action: 'reconnectMcp', err: error }, 'Failed to reconnect MCP after Jira OAuth');
+    warn({ module: 'jiraOAuth', action: 'reconnectMcp', err: error?.message }, 'Failed to reconnect MCP after Jira OAuth');
   }
 
   return {
@@ -48,27 +52,32 @@ export async function completeJiraOAuthFlow(code) {
 
 export async function getJiraOAuthStatus() {
   const provider = new JiraOAuthProvider();
-  const tokens = await provider.tokens();
+  const { status: oauthStatus } = await provider.resolveTokens();
   const jiraConfig = getMcpConfig().jira || {};
-  const hasStaticToken = !!(jiraConfig.apiToken || process.env.JIRA_API_TOKEN);
+  const cachedJira = settingsService.getCachedSettings()?.mcp?.jira || {};
+  const hasStaticToken = !!(cachedJira.apiToken || jiraConfig.apiToken || process.env.JIRA_API_TOKEN);
   const resources = await provider.getAccessibleResources();
+  const pending = await getPendingOAuthState('jira');
+  const oauthConnected = oauthStatus === 'connected';
 
   let jiraToolCount = 0;
-  if (tokens?.access_token || hasStaticToken) {
+  if (oauthConnected || hasStaticToken) {
     try {
       const tools = await getJiraTools();
       jiraToolCount = tools.length;
-    } catch {
-      jiraToolCount = 0;
+    } catch (error) {
+      recordHandledError('mcp.jiraOAuth.status', error);
     }
   }
 
   return {
-    authorized: !!(tokens?.access_token || (hasStaticToken && jiraToolCount > 0)),
-    mode: tokens?.access_token ? 'oauth_mcp' : (hasStaticToken ? 'static_api_token' : 'offline_snapshot'),
+    authorized: oauthConnected || (hasStaticToken && jiraToolCount > 0),
+    oauthStatus,
+    mode: oauthConnected ? 'oauth_mcp' : (hasStaticToken ? 'static_api_token' : 'offline_snapshot'),
     mcpUrl: getJiraMcpUrl(),
     resources: Array.isArray(resources) ? resources : [],
     toolCount: jiraToolCount,
+    pendingAuthorizationUrl: pending?.url || null,
   };
 }
 

@@ -22,6 +22,133 @@ function formatUptime(totalSeconds) {
   return parts.join(' ');
 }
 
+const OAUTH_PROVIDERS = ['jira', 'github', 'notion'];
+const OAUTH_PANEL_STYLE = {
+  marginTop: 'var(--space-3)',
+  padding: 'var(--space-3)',
+  background: 'var(--ah-bg-subtle)',
+  borderRadius: 'var(--ah-radius-md)',
+  border: '1px solid var(--ah-border-subtle)',
+};
+const OAUTH_PANEL_HEADER_STYLE = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-2)' };
+const OAUTH_PANEL_FIELDS_STYLE = { marginTop: 'var(--space-2)', display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' };
+const OAUTH_LABELS = { jira: 'Atlassian Jira', github: 'GitHub', notion: 'Notion' };
+const OAUTH_FAILURE_REASONS = {
+  denied: 'authorization was declined at the provider',
+  missing_code: 'the provider did not return an authorization code',
+  invalid_state: 'the request expired or did not match. Start the connection again',
+  exchange_failed: 'the token exchange failed. Check the Client ID, Client Secret and Callback URL',
+};
+
+/**
+ * Reads `?<provider>_oauth=success|error&reason=...` set by the backend OAuth callback.
+ * @returns {{ provider: string, success: boolean, message: string } | null}
+ */
+export function readOAuthResult(search) {
+  const params = new URLSearchParams(search || '');
+  const provider = OAUTH_PROVIDERS.find((name) => params.has(`${name}_oauth`));
+  if (!provider) return null;
+  const label = OAUTH_LABELS[provider];
+  if (params.get(`${provider}_oauth`) === 'success') {
+    return { provider, success: true, message: `${label} connected via OAuth.` };
+  }
+  const reason = OAUTH_FAILURE_REASONS[params.get('reason')] || 'the connection could not be completed';
+  return { provider, success: false, message: `${label} OAuth failed: ${reason}.` };
+}
+
+/** Connect / disconnect panel for one OAuth provider, plus its OAuth App credentials. */
+export function OAuthConnectPanel({
+  provider,
+  title,
+  description,
+  status,
+  connecting,
+  oauthSettings,
+  showSecret,
+  onToggleSecret,
+  onFieldChange,
+  onConnect,
+  onDisconnect,
+  connectedDetail,
+  setupHint,
+}) {
+  const oauthStatus = status?.oauthStatus || 'disconnected';
+  const connected = oauthStatus === 'connected';
+  const expired = oauthStatus === 'expired';
+  const label = OAUTH_LABELS[provider];
+
+  return (
+    <div className="oauth-integration-panel" data-testid={`oauth-panel-${provider}`} style={OAUTH_PANEL_STYLE}>
+      <div className="oauth-panel-header" style={OAUTH_PANEL_HEADER_STYLE}>
+        <div>
+          <strong>🔐 {title}</strong>
+          {description && <div className="input-hint">{description}</div>}
+        </div>
+        <div>
+          {connected || expired ? (
+            <button type="button" className="test-conn-btn oauth-disconnect-btn" onClick={onDisconnect}>
+              Disconnect OAuth
+            </button>
+          ) : (
+            <button type="button" className="test-conn-btn oauth-connect-btn" onClick={onConnect} disabled={connecting}>
+              {connecting ? 'Connecting...' : `🔗 Connect with ${label}`}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {connected && (
+        <div className="conn-status-badge badge-online">
+          ✅ Connected via {label} OAuth{connectedDetail ? ` (${connectedDetail})` : ''}
+        </div>
+      )}
+      {expired && (
+        <div className="conn-status-badge badge-offline">
+          ⚠️ {label} OAuth token expired and could not be refreshed. Disconnect and connect again.
+        </div>
+      )}
+      {!connected && (
+        <div className="oauth-panel-fields" style={OAUTH_PANEL_FIELDS_STYLE}>
+          <div className="form-row">
+            <div className="form-group flex-2">
+              <label htmlFor={`${provider}-oauth-client-id`}>{label} OAuth Client ID</label>
+              <input
+                id={`${provider}-oauth-client-id`}
+                type="text"
+                className="settings-input"
+                value={oauthSettings?.clientId || ''}
+                onChange={(e) => onFieldChange('clientId', e.target.value)}
+                placeholder="Paste Client ID"
+              />
+            </div>
+            <div className="form-group flex-2">
+              <label htmlFor={`${provider}-oauth-client-secret`}>{label} OAuth Client Secret</label>
+              <div className="input-secret-wrapper">
+                <input
+                  id={`${provider}-oauth-client-secret`}
+                  type={showSecret ? 'text' : 'password'}
+                  className="settings-input"
+                  value={oauthSettings?.clientSecret || ''}
+                  onChange={(e) => onFieldChange('clientSecret', e.target.value)}
+                  placeholder="Paste Client Secret"
+                />
+                <button type="button" className="toggle-secret-btn" onClick={onToggleSecret}>
+                  {showSecret ? '👁️' : '🔒'}
+                </button>
+              </div>
+            </div>
+          </div>
+          <div className="input-hint">
+            {setupHint}
+            <br />
+            <em>Save settings after entering the Client ID and Secret, then click Connect. Without OAuth, the token configured above is used.</em>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function AdminPage({ onBackToChat }) {
   const [systemStatus, setSystemStatus] = useState(null);
   const [documents, setDocuments] = useState([]);
@@ -50,11 +177,14 @@ function AdminPage({ onBackToChat }) {
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsSaveMsg, setSettingsSaveMsg] = useState('');
   const [connTestStatus, setConnTestStatus] = useState({});
-  const [jiraOAuthStatus, setJiraOAuthStatus] = useState(null);
-  const [isConnectingJiraOAuth, setIsConnectingJiraOAuth] = useState(false);
+  const [oauthStatuses, setOauthStatuses] = useState({});
+  const [connectingOAuth, setConnectingOAuth] = useState(null);
+  const [oauthResult, setOauthResult] = useState(() => readOAuthResult(window.location.search));
   const [showSecrets, setShowSecrets] = useState({
     jiraToken: false,
     jiraOAuthSecret: false,
+    githubOAuthSecret: false,
+    notionOAuthSecret: false,
     githubToken: false,
     notionKey: false,
     openaiKey: false,
@@ -145,7 +275,7 @@ function AdminPage({ onBackToChat }) {
     fetchBenchmarkStatus();
     fetchReplayStatus();
     fetchAdminSettings();
-    fetchJiraOAuthStatus();
+    fetchAllOAuthStatuses();
     fetchTeamMembers();
     fetchAuditStatus();
 
@@ -153,7 +283,7 @@ function AdminPage({ onBackToChat }) {
       fetchSystemStatus();
       fetchDocuments();
       fetchDoraMetrics();
-      fetchJiraOAuthStatus();
+      fetchAllOAuthStatuses();
       fetchTeamMembers();
       fetchAuditStatus();
     }, 10000);
@@ -459,51 +589,78 @@ function AdminPage({ onBackToChat }) {
     }
   };
 
-  const fetchJiraOAuthStatus = async () => {
+  const fetchOAuthStatus = async (provider) => {
     try {
-      const res = await fetch(apiUrl('/mcp/jira/oauth/status'));
+      const res = await fetch(apiUrl(`/mcp/${provider}/oauth/status`));
       const data = await res.json();
       if (data.success) {
-        setJiraOAuthStatus(data);
+        setOauthStatuses((prev) => ({ ...prev, [provider]: data }));
       }
     } catch (err) {
-      logger.warn('Failed to fetch Jira OAuth status', { err: err.message });
+      logger.warn(`Failed to fetch ${provider} OAuth status`, { err: err.message });
     }
   };
 
-  const handleStartJiraOAuth = async () => {
-    setIsConnectingJiraOAuth(true);
+  const fetchAllOAuthStatuses = () => Promise.all(OAUTH_PROVIDERS.map((provider) => fetchOAuthStatus(provider)));
+
+  const handleStartOAuth = async (provider) => {
+    setConnectingOAuth(provider);
     try {
-      const res = await fetch(apiUrl('/mcp/jira/oauth/start'));
+      const res = await fetch(apiUrl(`/mcp/${provider}/oauth/start`));
       const data = await res.json();
       if (data.authorizationUrl) {
         window.location.href = data.authorizationUrl;
       } else if (data.status === 'authorized') {
-        await fetchJiraOAuthStatus();
-        alert('Atlassian Jira OAuth is already authorized!');
+        await fetchOAuthStatus(provider);
+        setOauthResult({ provider, success: true, message: `${OAUTH_LABELS[provider]} OAuth is already connected.` });
       } else {
-        alert(data.error || 'Failed to initialize Atlassian OAuth flow');
+        setOauthResult({ provider, success: false, message: data.error || `Failed to start ${OAUTH_LABELS[provider]} OAuth.` });
       }
     } catch (err) {
-      alert(`OAuth Error: ${err.message}`);
+      setOauthResult({ provider, success: false, message: `OAuth Error: ${err.message}` });
     } finally {
-      setIsConnectingJiraOAuth(false);
+      setConnectingOAuth(null);
     }
   };
 
-  const handleDisconnectJiraOAuth = async () => {
-    if (!window.confirm('Disconnect Atlassian Jira OAuth and return to API Token mode?')) return;
+  const handleDisconnectOAuth = async (provider) => {
+    if (!window.confirm(`Disconnect ${OAUTH_LABELS[provider]} OAuth and return to token mode?`)) return;
     try {
-      const res = await fetch(apiUrl('/mcp/jira/oauth/disconnect'), { method: 'POST' });
+      const res = await fetch(apiUrl(`/mcp/${provider}/oauth/disconnect`), { method: 'POST' });
       const data = await res.json();
       if (data.success) {
-        await fetchJiraOAuthStatus();
+        await fetchOAuthStatus(provider);
         await fetchSystemStatus();
       }
     } catch (err) {
-      logger.error('Failed to disconnect Jira OAuth', { err: err.message });
+      logger.error(`Failed to disconnect ${provider} OAuth`, { err: err.message });
     }
   };
+
+  // Drop the one-time ?<provider>_oauth=... callback params so a reload does not repeat the notice.
+  useEffect(() => {
+    if (!readOAuthResult(window.location.search)) return;
+    const params = new URLSearchParams(window.location.search);
+    OAUTH_PROVIDERS.forEach((provider) => params.delete(`${provider}_oauth`));
+    params.delete('reason');
+    const query = params.toString();
+    window.history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
+  }, []);
+
+  const renderOAuthPanel = (provider, props) => (
+    <OAuthConnectPanel
+      provider={provider}
+      status={oauthStatuses[provider]}
+      connecting={connectingOAuth === provider}
+      oauthSettings={adminSettings?.mcp?.[provider]?.oauth}
+      showSecret={showSecrets[`${provider}OAuthSecret`]}
+      onToggleSecret={() => setShowSecrets((prev) => ({ ...prev, [`${provider}OAuthSecret`]: !prev[`${provider}OAuthSecret`] }))}
+      onFieldChange={(field, value) => updateNestedMcpField(provider, 'oauth', field, value)}
+      onConnect={() => handleStartOAuth(provider)}
+      onDisconnect={() => handleDisconnectOAuth(provider)}
+      {...props}
+    />
+  );
 
   const handleSaveSettings = async () => {
     if (!adminSettings) return;
@@ -1554,6 +1711,16 @@ function AdminPage({ onBackToChat }) {
         {/* TAB 2: MODEL & TOOLS / MCP SETUP */}
         {activeTab === 'settings' && (
           <section className="admin-section settings-section">
+          {oauthResult && (
+            <div
+              role="status"
+              className={`conn-status-badge ${oauthResult.success ? 'badge-online' : 'badge-offline'}`}
+              data-testid="oauth-result"
+            >
+              {oauthResult.success ? '✅ ' : '❌ '}
+              {oauthResult.message}
+            </div>
+          )}
           <div className="section-header">
             <div>
               <h2>⚙️ Model Selection & Tools / MCP Setup</h2>
@@ -1806,84 +1973,17 @@ function AdminPage({ onBackToChat }) {
                       </div>
                     </div>
 
-                    {/* Atlassian OAuth 2.0 (3LO) Integration Section */}
-                    <div className="oauth-integration-panel" style={{ marginTop: '12px', padding: '14px', background: 'rgba(255,255,255,0.03)', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                        <div>
-                          <strong>🔐 Atlassian OAuth 2.0 (3LO) & Remote MCP</strong>
-                          <div style={{ fontSize: '0.8rem', color: '#94a3b8' }}>
-                            One-click authorization for Atlassian Rovo Remote MCP (<code>mcp.atlassian.com/v1/mcp/authv2</code>).
-                          </div>
-                        </div>
-                        <div>
-                          {jiraOAuthStatus?.authorized && jiraOAuthStatus?.mode === 'oauth_mcp' ? (
-                            <button
-                              type="button"
-                              className="test-conn-btn"
-                              style={{ background: '#dc2626', color: '#fff', borderColor: '#b91c1c' }}
-                              onClick={handleDisconnectJiraOAuth}
-                            >
-                              Disconnect OAuth
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              className="test-conn-btn"
-                              style={{ background: '#2563eb', color: '#fff', borderColor: '#1d4ed8' }}
-                              onClick={handleStartJiraOAuth}
-                              disabled={isConnectingJiraOAuth}
-                            >
-                              {isConnectingJiraOAuth ? 'Connecting...' : '🔗 Connect with Atlassian'}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
-                      {jiraOAuthStatus?.authorized && jiraOAuthStatus?.mode === 'oauth_mcp' ? (
-                        <div className="conn-status-badge badge-online" style={{ marginTop: '6px' }}>
-                          ✅ Connected via Atlassian OAuth ({jiraOAuthStatus.resources?.[0]?.name || 'Atlassian Cloud'} - {jiraOAuthStatus.resources?.[0]?.url || 'mcp.atlassian.com'})
-                        </div>
-                      ) : (
-                        <div style={{ marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                          <div className="form-row">
-                            <div className="form-group flex-2">
-                              <label style={{ fontSize: '0.75rem', color: '#cbd5e1' }}>Atlassian OAuth Client ID</label>
-                              <input
-                                type="text"
-                                className="settings-input"
-                                value={adminSettings?.mcp?.jira?.oauth?.clientId || ''}
-                                onChange={(e) => updateNestedMcpField('jira', 'oauth', 'clientId', e.target.value)}
-                                placeholder="Paste Client ID from Atlassian Dev Console"
-                              />
-                            </div>
-                            <div className="form-group flex-2">
-                              <label style={{ fontSize: '0.75rem', color: '#cbd5e1' }}>Atlassian OAuth Client Secret</label>
-                              <div className="input-secret-wrapper">
-                                <input
-                                  type={showSecrets.jiraOAuthSecret ? 'text' : 'password'}
-                                  className="settings-input"
-                                  value={adminSettings?.mcp?.jira?.oauth?.clientSecret || ''}
-                                  onChange={(e) => updateNestedMcpField('jira', 'oauth', 'clientSecret', e.target.value)}
-                                  placeholder="Paste Client Secret"
-                                />
-                                <button
-                                  type="button"
-                                  className="toggle-secret-btn"
-                                  onClick={() => setShowSecrets((prev) => ({ ...prev, jiraOAuthSecret: !prev.jiraOAuthSecret }))}
-                                >
-                                  {showSecrets.jiraOAuthSecret ? '👁️' : '🔒'}
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                          <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
-                            ℹ️ Create a 3LO App at <a href="https://developer.atlassian.com/console/myapps" target="_blank" rel="noopener noreferrer" style={{ color: '#60a5fa', textDecoration: 'underline' }}>developer.atlassian.com/console/myapps</a> with Callback URL <code>http://localhost:4000/api/mcp/jira/oauth/callback</code>.
-                            <br />
-                            <em>Note: If you don't have an OAuth App, direct Jira Cloud connection is active using your API Token above.</em>
-                          </div>
-                        </div>
-                      )}
-                    </div>
+                    {/* Atlassian OAuth 2.0 (3LO) */}
+                    {renderOAuthPanel('jira', {
+                      title: 'Atlassian OAuth 2.0 (3LO)',
+                      description: 'Jira tools call api.atlassian.com with the OAuth token instead of the API token above.',
+                      connectedDetail: [oauthStatuses.jira?.resources?.[0]?.name, oauthStatuses.jira?.resources?.[0]?.url].filter(Boolean).join(' - '),
+                      setupHint: (
+                        <>
+                          ℹ️ Create a 3LO App at <a href="https://developer.atlassian.com/console/myapps" target="_blank" rel="noopener noreferrer">developer.atlassian.com/console/myapps</a> with Callback URL <code>{adminSettings?.mcp?.jira?.oauth?.redirectUrl || 'http://localhost:4000/api/mcp/jira/oauth/callback'}</code>.
+                        </>
+                      ),
+                    })}
 
                     {connTestStatus.jira && (
                       <div className={`conn-status-badge ${connTestStatus.jira.success ? 'badge-online' : 'badge-offline'}`}>
@@ -1955,6 +2055,16 @@ function AdminPage({ onBackToChat }) {
                         ℹ️ All DORA metrics, pull request review queue checks, and release tracking will target this repository.
                       </span>
                     </div>
+
+                    {renderOAuthPanel('github', {
+                      title: 'GitHub OAuth App',
+                      description: 'GitHub tools use your OAuth user token instead of the PAT above.',
+                      setupHint: (
+                        <>
+                          ℹ️ Register an OAuth App at <a href="https://github.com/settings/developers" target="_blank" rel="noopener noreferrer">github.com/settings/developers</a> with Authorization callback URL <code>{adminSettings?.mcp?.github?.oauth?.redirectUrl || 'http://localhost:4000/api/mcp/github/oauth/callback'}</code>.
+                        </>
+                      ),
+                    })}
 
                     {connTestStatus.github && (
                       <div className={`conn-status-badge ${connTestStatus.github.success ? 'badge-online' : 'badge-offline'}`}>
@@ -2049,6 +2159,17 @@ function AdminPage({ onBackToChat }) {
                     <span className="input-hint" style={{ marginTop: '2px', display: 'block', fontSize: '0.75rem', color: '#94a3b8' }}>
                       ℹ️ Link your team's specific Notion document/database IDs or leave blank to search across your workspace automatically.
                     </span>
+
+                    {renderOAuthPanel('notion', {
+                      title: 'Notion public integration OAuth',
+                      description: 'Notion tools use the OAuth token instead of the integration secret above.',
+                      connectedDetail: oauthStatuses.notion?.workspaceName || '',
+                      setupHint: (
+                        <>
+                          ℹ️ Create a public integration at <a href="https://www.notion.so/profile/integrations" target="_blank" rel="noopener noreferrer">notion.so/profile/integrations</a> with Redirect URI <code>{adminSettings?.mcp?.notion?.oauth?.redirectUrl || 'http://localhost:4000/api/mcp/notion/oauth/callback'}</code>.
+                        </>
+                      ),
+                    })}
 
                     {connTestStatus.notion && (
                       <div className={`conn-status-badge ${connTestStatus.notion.success ? 'badge-online' : 'badge-offline'}`}>

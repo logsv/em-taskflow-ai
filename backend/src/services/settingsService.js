@@ -49,6 +49,20 @@ export function isMasked(value) {
   return value.includes('******') || value.includes('••••') || value.includes('•');
 }
 
+const GITHUB_OAUTH_DEFAULT_REDIRECT = 'http://localhost:4000/api/mcp/github/oauth/callback';
+const NOTION_OAUTH_DEFAULT_REDIRECT = 'http://localhost:4000/api/mcp/notion/oauth/callback';
+
+/** Merges an OAuth client block; a masked client secret keeps the stored one. */
+function mergeOAuthClient(incoming = {}, current = {}, defaultRedirect = '') {
+  return {
+    clientId: incoming?.clientId ?? current?.clientId ?? '',
+    clientSecret: isMasked(incoming?.clientSecret)
+      ? (current?.clientSecret ?? '')
+      : (incoming?.clientSecret ?? current?.clientSecret ?? ''),
+    redirectUrl: incoming?.redirectUrl || current?.redirectUrl || defaultRedirect,
+  };
+}
+
 class SettingsService {
   constructor() {
     this.cachedRawSettings = null;
@@ -331,6 +345,11 @@ class SettingsService {
           token: process.env.GITHUB_TOKEN || '',
           owner: process.env.GITHUB_OWNER || '',
           repo: process.env.GITHUB_REPO || '',
+          oauth: {
+            clientId: process.env.GITHUB_OAUTH_CLIENT_ID || '',
+            clientSecret: process.env.GITHUB_OAUTH_CLIENT_SECRET || '',
+            redirectUrl: process.env.GITHUB_OAUTH_REDIRECT_URL || GITHUB_OAUTH_DEFAULT_REDIRECT,
+          },
           enabled: true,
         },
         notion: {
@@ -341,6 +360,11 @@ class SettingsService {
           sopPageId: process.env.NOTION_SOP_PAGE_ID || '',
           careerPageId: process.env.NOTION_CAREER_PAGE_ID || '',
           sprintGoalsPageId: process.env.NOTION_SPRINT_GOALS_PAGE_ID || '',
+          oauth: {
+            clientId: process.env.NOTION_OAUTH_CLIENT_ID || '',
+            clientSecret: process.env.NOTION_OAUTH_CLIENT_SECRET || '',
+            redirectUrl: process.env.NOTION_OAUTH_REDIRECT_URL || NOTION_OAUTH_DEFAULT_REDIRECT,
+          },
           enabled: true,
         },
         googleCalendar: {
@@ -492,6 +516,11 @@ class SettingsService {
           token: maskSecret(raw.mcp.github?.token),
           owner: raw.mcp.github?.owner || '',
           repo: raw.mcp.github?.repo || '',
+          oauth: {
+            clientId: raw.mcp.github?.oauth?.clientId || '',
+            clientSecret: maskSecret(raw.mcp.github?.oauth?.clientSecret),
+            redirectUrl: raw.mcp.github?.oauth?.redirectUrl || GITHUB_OAUTH_DEFAULT_REDIRECT,
+          },
           enabled: raw.mcp.github?.enabled ?? true,
         },
         notion: {
@@ -502,6 +531,11 @@ class SettingsService {
           sopPageId: raw.mcp.notion?.sopPageId || '',
           careerPageId: raw.mcp.notion?.careerPageId || '',
           sprintGoalsPageId: raw.mcp.notion?.sprintGoalsPageId || '',
+          oauth: {
+            clientId: raw.mcp.notion?.oauth?.clientId || '',
+            clientSecret: maskSecret(raw.mcp.notion?.oauth?.clientSecret),
+            redirectUrl: raw.mcp.notion?.oauth?.redirectUrl || NOTION_OAUTH_DEFAULT_REDIRECT,
+          },
           enabled: raw.mcp.notion?.enabled ?? true,
         },
         googleCalendar: {
@@ -580,6 +614,7 @@ class SettingsService {
         token: isMasked(incoming.mcp?.github?.token) ? current.mcp.github?.token : incoming.mcp?.github?.token ?? current.mcp.github?.token,
         owner: incoming.mcp?.github?.owner ?? current.mcp.github?.owner ?? '',
         repo: incoming.mcp?.github?.repo ?? current.mcp.github?.repo ?? '',
+        oauth: mergeOAuthClient(incoming.mcp?.github?.oauth, current.mcp.github?.oauth, GITHUB_OAUTH_DEFAULT_REDIRECT),
         enabled: incoming.mcp?.github?.enabled ?? current.mcp.github?.enabled ?? true,
       },
       notion: {
@@ -590,6 +625,7 @@ class SettingsService {
         sopPageId: incoming.mcp?.notion?.sopPageId ?? current.mcp.notion?.sopPageId ?? '',
         careerPageId: incoming.mcp?.notion?.careerPageId ?? current.mcp.notion?.careerPageId ?? '',
         sprintGoalsPageId: incoming.mcp?.notion?.sprintGoalsPageId ?? current.mcp.notion?.sprintGoalsPageId ?? '',
+        oauth: mergeOAuthClient(incoming.mcp?.notion?.oauth, current.mcp.notion?.oauth, NOTION_OAUTH_DEFAULT_REDIRECT),
         enabled: incoming.mcp?.notion?.enabled ?? current.mcp.notion?.enabled ?? true,
       },
       googleCalendar: {

@@ -1,47 +1,44 @@
-import { getMcpConfig } from '../config.js';
+import axios from 'axios';
+import { AppError } from '../core/errors.js';
 import legacyPreferenceRepository from '../persistence/legacy/LegacyPreferenceRepository.js';
-import { info } from '../utils/logger.js';
+import settingsService from '../services/settingsService.js';
+import {
+  issueOAuthState,
+  clearPendingOAuthState,
+  withExpiry,
+  resolveOAuthTokens,
+} from './oauthShared.js';
 
 const TOKENS_KEY = 'mcp.notion.oauth.tokens';
-const CLIENT_INFO_KEY = 'mcp.notion.oauth.clientInfo';
-const CODE_VERIFIER_KEY = 'mcp.notion.oauth.codeVerifier';
-const AUTH_URL_KEY = 'mcp.notion.oauth.authorizationUrl';
+const AUTHORIZE_URL = 'https://api.notion.com/v1/oauth/authorize';
+const TOKEN_URL = 'https://api.notion.com/v1/oauth/token';
+const NOTION_VERSION = '2022-06-28';
+const DEFAULT_REDIRECT_URL = 'http://localhost:4000/api/mcp/notion/oauth/callback';
 
-export function getNotionMcpUrl() {
-  const mcpConfig = getMcpConfig();
-  return process.env.NOTION_MCP_URL || mcpConfig.notion.url || 'https://mcp.notion.com/mcp';
-}
-
+/**
+ * Notion public-integration OAuth. The resulting token works against api.notion.com, which is
+ * what NotionClient calls. Notion does not support PKCE; the single-use `state` is the CSRF guard.
+ */
 export class NotionOAuthProvider {
-  constructor() {
-    const mcpConfig = getMcpConfig();
-    this.oauthConfig = mcpConfig.notion.oauth;
+  get oauthConfig() {
+    const cached = settingsService.getCachedSettings()?.mcp?.notion?.oauth || {};
+    return {
+      clientId: cached.clientId || process.env.NOTION_OAUTH_CLIENT_ID || '',
+      clientSecret: cached.clientSecret || process.env.NOTION_OAUTH_CLIENT_SECRET || '',
+      redirectUrl: cached.redirectUrl || process.env.NOTION_OAUTH_REDIRECT_URL || DEFAULT_REDIRECT_URL,
+    };
   }
 
   get redirectUrl() {
-    return this.oauthConfig.redirectUrl;
+    return this.oauthConfig.redirectUrl || DEFAULT_REDIRECT_URL;
   }
 
-  get clientMetadata() {
-    const metadata = {
-      redirect_uris: [this.oauthConfig.redirectUrl],
-      client_name: this.oauthConfig.clientName,
-      grant_types: ['authorization_code', 'refresh_token'],
-      response_types: ['code'],
-      token_endpoint_auth_method: 'none',
-    };
-    if (this.oauthConfig.scope) {
-      metadata.scope = this.oauthConfig.scope;
+  clientCredentials() {
+    const { clientId, clientSecret } = this.oauthConfig;
+    if (!clientId || !clientSecret) {
+      throw new AppError('VALIDATION', 'Missing Notion OAuth Client ID or Client Secret. Configure them in Admin Settings → Notion.');
     }
-    return metadata;
-  }
-
-  async clientInformation() {
-    return legacyPreferenceRepository.get(CLIENT_INFO_KEY);
-  }
-
-  async saveClientInformation(clientInformation) {
-    await legacyPreferenceRepository.set(CLIENT_INFO_KEY, clientInformation);
+    return { clientId, clientSecret };
   }
 
   async tokens() {
@@ -49,63 +46,71 @@ export class NotionOAuthProvider {
   }
 
   async saveTokens(tokens) {
-    await legacyPreferenceRepository.set(TOKENS_KEY, tokens);
-    if (tokens?.access_token) {
-      await legacyPreferenceRepository.set(CODE_VERIFIER_KEY, null);
-      await legacyPreferenceRepository.set(AUTH_URL_KEY, null);
-    }
+    await legacyPreferenceRepository.set(TOKENS_KEY, withExpiry(tokens));
   }
 
-  async redirectToAuthorization(authorizationUrl) {
-    const existing = await legacyPreferenceRepository.get(AUTH_URL_KEY);
-    if (existing?.url) {
-      return;
-    }
-    const url = authorizationUrl.toString();
-    await legacyPreferenceRepository.set(AUTH_URL_KEY, {
-      url,
-      createdAt: new Date().toISOString(),
+  async createAuthorizationUrl() {
+    const { clientId } = this.clientCredentials();
+    const { url } = await issueOAuthState('notion', (state) => {
+      const authUrl = new URL(AUTHORIZE_URL);
+      authUrl.searchParams.set('client_id', clientId);
+      authUrl.searchParams.set('response_type', 'code');
+      authUrl.searchParams.set('owner', 'user');
+      authUrl.searchParams.set('redirect_uri', this.redirectUrl);
+      authUrl.searchParams.set('state', state);
+      return authUrl.toString();
     });
-    info({ module: 'notionOAuthProvider', action: 'redirectToAuthorization', url }, 'Notion OAuth authorization required. Open authorization URL');
+    return url;
   }
 
-  async saveCodeVerifier(codeVerifier) {
-    const existing = await legacyPreferenceRepository.get(CODE_VERIFIER_KEY);
-    if (existing) {
-      return;
+  async requestToken(body) {
+    const { clientId, clientSecret } = this.clientCredentials();
+    const basic = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
+    const res = await axios.post(TOKEN_URL, body, {
+      headers: {
+        Authorization: `Basic ${basic}`,
+        'Content-Type': 'application/json',
+        'Notion-Version': NOTION_VERSION,
+      },
+      timeout: 8000,
+    });
+    if (!res.data?.access_token) {
+      throw new Error('Notion OAuth token request returned invalid payload');
     }
-    await legacyPreferenceRepository.set(CODE_VERIFIER_KEY, codeVerifier);
+    return res.data;
   }
 
-  async codeVerifier() {
-    const verifier = await legacyPreferenceRepository.get(CODE_VERIFIER_KEY);
-    if (!verifier) {
-      throw new Error('No Notion OAuth code verifier found. Start OAuth flow first.');
-    }
-    return verifier;
+  async exchangeCodeForTokens(code) {
+    const tokens = await this.requestToken({
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: this.redirectUrl,
+    });
+    await this.saveTokens(tokens);
+    return tokens;
   }
 
-  async invalidateCredentials(scope) {
-    if (scope === 'all' || scope === 'tokens') {
-      await legacyPreferenceRepository.set(TOKENS_KEY, null);
-    }
-    if (scope === 'all' || scope === 'client') {
-      await legacyPreferenceRepository.set(CLIENT_INFO_KEY, null);
-    }
-    if (scope === 'all' || scope === 'verifier') {
-      await legacyPreferenceRepository.set(CODE_VERIFIER_KEY, null);
-    }
-    if (scope === 'all') {
-      await legacyPreferenceRepository.set(AUTH_URL_KEY, null);
-    }
+  async refreshTokens(refreshToken) {
+    const tokens = await this.requestToken({
+      grant_type: 'refresh_token',
+      refresh_token: refreshToken,
+    });
+    await this.saveTokens({ refresh_token: refreshToken, ...tokens });
+    return this.tokens();
   }
 
-  async getPendingAuthorization() {
-    return legacyPreferenceRepository.get(AUTH_URL_KEY);
+  async resolveTokens() {
+    return resolveOAuthTokens('notion', this);
   }
 
-  async hasCodeVerifier() {
-    const verifier = await legacyPreferenceRepository.get(CODE_VERIFIER_KEY);
-    return !!verifier;
+  async invalidateCredentials() {
+    await legacyPreferenceRepository.set(TOKENS_KEY, null);
+    await clearPendingOAuthState('notion');
   }
+}
+
+/** OAuth access token for NotionClient, or null when Notion OAuth is not connected. */
+export async function getNotionOAuthAccessToken() {
+  const { status, tokens } = await new NotionOAuthProvider().resolveTokens();
+  return status === 'connected' ? tokens.access_token : null;
 }

@@ -1,16 +1,24 @@
 import axios from 'axios';
-import crypto from 'crypto';
 import { getMcpConfig } from '../config.js';
+import { AppError } from '../core/errors.js';
 import legacyPreferenceRepository from '../persistence/legacy/LegacyPreferenceRepository.js';
 import settingsService from '../services/settingsService.js';
 import { info, warn } from '../utils/logger.js';
-import { swallow, recordHandledError } from '../core/safe.js';
+import {
+  issueOAuthState,
+  clearPendingOAuthState,
+  generateCodeVerifier,
+  generateCodeChallenge,
+  withExpiry,
+  resolveOAuthTokens,
+} from './oauthShared.js';
 
 const TOKENS_KEY = 'mcp.jira.oauth.tokens';
 const CLIENT_INFO_KEY = 'mcp.jira.oauth.clientInfo';
-const CODE_VERIFIER_KEY = 'mcp.jira.oauth.codeVerifier';
-const AUTH_URL_KEY = 'mcp.jira.oauth.authorizationUrl';
 const ACCESSIBLE_RESOURCES_KEY = 'mcp.jira.oauth.accessibleResources';
+const TOKEN_URL = 'https://auth.atlassian.com/oauth/token';
+const DEFAULT_REDIRECT_URL = 'http://localhost:4000/api/mcp/jira/oauth/callback';
+const DEFAULT_SCOPE = 'read:jira-work read:jira-user offline_access';
 
 export function getJiraMcpUrl() {
   const mcpConfig = getMcpConfig();
@@ -24,21 +32,13 @@ export class JiraOAuthProvider {
     return {
       clientId: cached.clientId || process.env.JIRA_OAUTH_CLIENT_ID || mcpConfig.clientId || '',
       clientSecret: cached.clientSecret || process.env.JIRA_OAUTH_CLIENT_SECRET || mcpConfig.clientSecret || '',
-      redirectUrl: cached.redirectUrl || process.env.JIRA_OAUTH_REDIRECT_URL || mcpConfig.redirectUrl || 'http://localhost:4000/api/mcp/jira/oauth/callback',
-      scope: cached.scope || mcpConfig.scope || 'read:jira-work read:jira-user offline_access',
+      redirectUrl: cached.redirectUrl || process.env.JIRA_OAUTH_REDIRECT_URL || mcpConfig.redirectUrl || DEFAULT_REDIRECT_URL,
+      scope: cached.scope || mcpConfig.scope || DEFAULT_SCOPE,
     };
   }
 
   get redirectUrl() {
-    return this.oauthConfig.redirectUrl || 'http://localhost:4000/api/mcp/jira/oauth/callback';
-  }
-
-  generateCodeVerifier() {
-    return crypto.randomBytes(32).toString('base64url');
-  }
-
-  generateCodeChallenge(verifier) {
-    return crypto.createHash('sha256').update(verifier).digest('base64url');
+    return this.oauthConfig.redirectUrl || DEFAULT_REDIRECT_URL;
   }
 
   async clientInformation() {
@@ -59,21 +59,14 @@ export class JiraOAuthProvider {
     return null;
   }
 
-  async saveClientInformation(clientInformation) {
-    await legacyPreferenceRepository.set(CLIENT_INFO_KEY, clientInformation);
-  }
-
   async tokens() {
     return legacyPreferenceRepository.get(TOKENS_KEY);
   }
 
-  async saveTokens(tokens) {
-    await legacyPreferenceRepository.set(TOKENS_KEY, tokens);
-    if (tokens?.access_token) {
-      await legacyPreferenceRepository.set(CODE_VERIFIER_KEY, null);
-      await legacyPreferenceRepository.set(AUTH_URL_KEY, null);
-      // Fetch accessible resources (Jira Cloud ID and domain)
-      await this.fetchAndSaveAccessibleResources(tokens.access_token).catch(swallow('mcp.jiraOAuthProvider.saveTokens'));
+  async saveTokens(tokens, { fetchResources = true } = {}) {
+    await legacyPreferenceRepository.set(TOKENS_KEY, withExpiry(tokens));
+    if (tokens?.access_token && fetchResources) {
+      await this.fetchAndSaveAccessibleResources(tokens.access_token);
     }
   }
 
@@ -94,7 +87,7 @@ export class JiraOAuthProvider {
       }
       return resources;
     } catch (err) {
-      warn({ module: 'jiraOAuthProvider', action: 'fetchAndSaveAccessibleResourcesFallback', err }, 'Failed to fetch Atlassian accessible resources');
+      warn({ module: 'jiraOAuthProvider', action: 'fetchAndSaveAccessibleResourcesFallback', statusCode: err?.response?.status, err: err?.message }, 'Failed to fetch Atlassian accessible resources');
       return [];
     }
   }
@@ -107,50 +100,48 @@ export class JiraOAuthProvider {
     const clientInfo = await this.clientInformation();
     const clientId = clientInfo?.client_id || this.oauthConfig.clientId;
     if (!clientId) {
-      throw new Error('Missing Atlassian OAuth Client ID. Configure JIRA_OAUTH_CLIENT_ID in settings or environment.');
+      throw new AppError('VALIDATION', 'Missing Atlassian OAuth Client ID. Configure JIRA_OAUTH_CLIENT_ID in settings or environment.');
     }
 
-    const verifier = this.generateCodeVerifier();
-    const challenge = this.generateCodeChallenge(verifier);
-    await legacyPreferenceRepository.set(CODE_VERIFIER_KEY, verifier);
-
-    const state = crypto.randomBytes(16).toString('hex');
-    const authUrl = new URL('https://auth.atlassian.com/authorize');
-    authUrl.searchParams.set('audience', 'api.atlassian.com');
-    authUrl.searchParams.set('client_id', clientId);
-    authUrl.searchParams.set('scope', this.oauthConfig.scope || 'read:jira-work read:jira-user offline_access');
-    authUrl.searchParams.set('redirect_uri', this.redirectUrl);
-    authUrl.searchParams.set('state', state);
-    authUrl.searchParams.set('response_type', 'code');
-    authUrl.searchParams.set('prompt', 'consent');
-    authUrl.searchParams.set('code_challenge', challenge);
-    authUrl.searchParams.set('code_challenge_method', 'S256');
-
-    const urlString = authUrl.toString();
-    await legacyPreferenceRepository.set(AUTH_URL_KEY, { url: urlString, state, createdAt: new Date().toISOString() });
-    return urlString;
+    const codeVerifier = generateCodeVerifier();
+    const { url } = await issueOAuthState('jira', (state) => {
+      const authUrl = new URL('https://auth.atlassian.com/authorize');
+      authUrl.searchParams.set('audience', 'api.atlassian.com');
+      authUrl.searchParams.set('client_id', clientId);
+      authUrl.searchParams.set('scope', this.oauthConfig.scope || DEFAULT_SCOPE);
+      authUrl.searchParams.set('redirect_uri', this.redirectUrl);
+      authUrl.searchParams.set('state', state);
+      authUrl.searchParams.set('response_type', 'code');
+      authUrl.searchParams.set('prompt', 'consent');
+      authUrl.searchParams.set('code_challenge', generateCodeChallenge(codeVerifier));
+      authUrl.searchParams.set('code_challenge_method', 'S256');
+      return authUrl.toString();
+    }, { codeVerifier });
+    return url;
   }
 
-  async exchangeCodeForTokens(code) {
+  async clientCredentials() {
     const clientInfo = await this.clientInformation();
     const clientId = clientInfo?.client_id || this.oauthConfig.clientId;
     const clientSecret = clientInfo?.client_secret || this.oauthConfig.clientSecret;
-    const verifier = await legacyPreferenceRepository.get(CODE_VERIFIER_KEY);
-
     if (!clientId) {
       throw new Error('Missing Atlassian OAuth Client ID');
     }
+    return { clientId, clientSecret };
+  }
 
+  async exchangeCodeForTokens(code, codeVerifier) {
+    const { clientId, clientSecret } = await this.clientCredentials();
     const payload = {
       grant_type: 'authorization_code',
       client_id: clientId,
       code,
       redirect_uri: this.redirectUrl,
       ...(clientSecret ? { client_secret: clientSecret } : {}),
-      ...(verifier ? { code_verifier: verifier } : {}),
+      ...(codeVerifier ? { code_verifier: codeVerifier } : {}),
     };
 
-    const res = await axios.post('https://auth.atlassian.com/oauth/token', payload, {
+    const res = await axios.post(TOKEN_URL, payload, {
       headers: { 'Content-Type': 'application/json' },
       timeout: 8000,
     });
@@ -164,14 +155,58 @@ export class JiraOAuthProvider {
     return tokens;
   }
 
-  async getPendingAuthorization() {
-    return legacyPreferenceRepository.get(AUTH_URL_KEY);
+  /** Atlassian rotates refresh tokens: the response carries the new one. */
+  async refreshTokens(refreshToken) {
+    const { clientId, clientSecret } = await this.clientCredentials();
+    const res = await axios.post(TOKEN_URL, {
+      grant_type: 'refresh_token',
+      client_id: clientId,
+      ...(clientSecret ? { client_secret: clientSecret } : {}),
+      refresh_token: refreshToken,
+    }, {
+      headers: { 'Content-Type': 'application/json' },
+      timeout: 8000,
+    });
+
+    if (!res.data?.access_token) {
+      throw new Error('Atlassian OAuth refresh returned invalid payload');
+    }
+    const tokens = { refresh_token: refreshToken, ...res.data };
+    await this.saveTokens(tokens, { fetchResources: false });
+    return this.tokens();
+  }
+
+  /** Usable tokens (refreshed if needed) and their status. */
+  async resolveTokens() {
+    return resolveOAuthTokens('jira', this);
   }
 
   async invalidateCredentials() {
     await legacyPreferenceRepository.set(TOKENS_KEY, null);
-    await legacyPreferenceRepository.set(CODE_VERIFIER_KEY, null);
-    await legacyPreferenceRepository.set(AUTH_URL_KEY, null);
     await legacyPreferenceRepository.set(ACCESSIBLE_RESOURCES_KEY, null);
+    await clearPendingOAuthState('jira');
   }
+}
+
+/**
+ * OAuth access for JiraClient: Bearer token plus the api.atlassian.com base URL of the
+ * connected site. Returns null when Jira OAuth is not connected (static API token is used).
+ * @param {string} [preferredSiteUrl] the configured Jira site, used to pick among several sites
+ */
+export async function getJiraOAuthAccess(preferredSiteUrl = '') {
+  const provider = new JiraOAuthProvider();
+  const { status, tokens } = await provider.resolveTokens();
+  if (status !== 'connected') return null;
+
+  const resources = await provider.getAccessibleResources();
+  if (!Array.isArray(resources) || resources.length === 0) return null;
+  const normalize = (u) => String(u || '').replace(/\/$/, '').toLowerCase();
+  const site = resources.find((r) => preferredSiteUrl && normalize(r.url) === normalize(preferredSiteUrl)) || resources[0];
+  if (!site?.id) return null;
+
+  return {
+    accessToken: tokens.access_token,
+    baseUrl: `https://api.atlassian.com/ex/jira/${site.id}`,
+    siteUrl: site.url,
+  };
 }

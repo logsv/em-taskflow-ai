@@ -24,18 +24,20 @@ Under **Authorization**, set the callback URL:
 http://localhost:4000/api/mcp/jira/oauth/callback
 ```
 
-### 4. Configure Backend Environment
-Add your Atlassian App Client ID and Secret to [`backend/.env`](file:///Users/logsv/Documents/agent-dev/em-taskflow-ai/backend/.env):
+### 4. Configure the OAuth App credentials
+Enter the Client ID and Client Secret in **Admin → Settings → Jira → Atlassian OAuth 2.0 (3LO)** and save. Or set them in `backend/.env`:
 ```bash
-JIRA_CLIENT_ID=your_atlassian_client_id
-JIRA_CLIENT_SECRET=your_atlassian_client_secret
-JIRA_REDIRECT_URI=http://localhost:4000/api/mcp/jira/oauth/callback
+JIRA_OAUTH_CLIENT_ID=your_atlassian_client_id
+JIRA_OAUTH_CLIENT_SECRET=your_atlassian_client_secret
+JIRA_OAUTH_REDIRECT_URL=http://localhost:4000/api/mcp/jira/oauth/callback
 ```
 
 ### 5. Authorize Connection
-1. Open the Admin Portal at `http://localhost:3000/admin`.
-2. Navigate to **Settings** $\rightarrow$ **Jira Connection**.
-3. Click **Connect Jira** to complete the OAuth authorization.
+1. Open the Admin Portal at `http://localhost:3000/admin?tab=settings`.
+2. Click **Connect with Atlassian Jira** and approve the consent screen.
+3. You return to Admin Settings with a success or failure notice, and the panel shows **Connected via Atlassian Jira OAuth**.
+
+Once connected, Jira tools call `https://api.atlassian.com/ex/jira/<cloudId>` with the OAuth token instead of the API token. If you can access several sites, the one matching the configured Jira URL is used. Access tokens are refreshed automatically with Atlassian's rotating refresh token (needs the `offline_access` scope). If a refresh fails, the panel shows **expired**: disconnect and connect again.
 
 ---
 

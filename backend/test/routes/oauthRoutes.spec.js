@@ -1,0 +1,112 @@
+import express from 'express';
+import supertest from 'supertest';
+import sinon from 'sinon';
+import axios from 'axios';
+import v1Router from '../../src/routes/v1/index.js';
+import apiRouter from '../../src/routes/api.js';
+import legacyPreferenceRepository from '../../src/persistence/legacy/LegacyPreferenceRepository.js';
+import settingsService from '../../src/services/settingsService.js';
+
+describe('MCP OAuth routes (/mcp/<provider>/oauth/*)', () => {
+  let request;
+  let store;
+  let settings;
+  let savedEnv;
+
+  beforeEach(() => {
+    savedEnv = { ...process.env };
+    process.env.FRONTEND_URL = 'http://localhost:3000';
+    delete process.env.JIRA_API_TOKEN;
+    delete process.env.GITHUB_TOKEN;
+    delete process.env.NOTION_API_KEY;
+    const app = express();
+    app.use(express.json());
+    app.use('/api/v1', v1Router);
+    app.use('/api', apiRouter);
+    request = supertest(app);
+
+    store = new Map();
+    settings = {
+      llm: {},
+      mcp: {
+        jira: { oauth: { clientId: 'jira-id', clientSecret: 'jira-secret' } },
+        github: { oauth: { clientId: 'gh-id', clientSecret: 'gh-secret' } },
+        notion: { oauth: { clientId: 'nt-id', clientSecret: 'nt-secret' } },
+      },
+    };
+    sinon.stub(legacyPreferenceRepository, 'get').callsFake(async (key) => store.get(key) ?? null);
+    sinon.stub(legacyPreferenceRepository, 'set').callsFake(async (key, value) => { store.set(key, value); });
+    sinon.stub(settingsService, 'getCachedSettings').callsFake(() => settings);
+  });
+
+  afterEach(() => {
+    sinon.restore();
+    process.env = savedEnv;
+  });
+
+  for (const provider of ['jira', 'github', 'notion']) {
+    describe(provider, () => {
+      it('start returns an authorization URL with a state', async () => {
+        const res = await request.get(`/api/v1/mcp/${provider}/oauth/start`);
+        expect(res.status).toBe(200);
+        expect(res.body.status).toBe('redirect_required');
+        expect(new URL(res.body.authorizationUrl).searchParams.get('state')).toMatch(/^[0-9a-f]{32}$/);
+      });
+
+      it('callback with a valid state stores tokens and redirects to Admin Settings with success', async () => {
+        const start = await request.get(`/api/mcp/${provider}/oauth/start`);
+        const state = new URL(start.body.authorizationUrl).searchParams.get('state');
+        sinon.stub(axios, 'post').resolves({ data: { access_token: `${provider}-token` } });
+        sinon.stub(axios, 'get').resolves({ data: [{ id: 'cloud-1', url: 'https://acme.atlassian.net' }] });
+
+        const res = await request.get(`/api/mcp/${provider}/oauth/callback`).query({ code: 'abc', state });
+        expect(res.status).toBe(302);
+        expect(res.headers.location).toBe(`http://localhost:3000/admin?tab=settings&${provider}_oauth=success`);
+        expect(store.get(`mcp.${provider}.oauth.tokens`).access_token).toBe(`${provider}-token`);
+
+        const status = await request.get(`/api/v1/mcp/${provider}/oauth/status`);
+        expect(status.body.authorized).toBeTrue();
+        expect(status.body.oauthStatus).toBe('connected');
+      });
+
+      it('callback with a forged state redirects with invalid_state and stores nothing', async () => {
+        await request.get(`/api/v1/mcp/${provider}/oauth/start`);
+        const post = sinon.stub(axios, 'post');
+        const res = await request.get(`/api/v1/mcp/${provider}/oauth/callback`).query({ code: 'abc', state: 'forged' });
+        expect(res.headers.location).toBe(`http://localhost:3000/admin?tab=settings&${provider}_oauth=error&reason=invalid_state`);
+        expect(post.called).toBeFalse();
+        expect(store.get(`mcp.${provider}.oauth.tokens`)).toBeUndefined();
+      });
+
+      it('callback when the token exchange fails redirects with exchange_failed', async () => {
+        const start = await request.get(`/api/v1/mcp/${provider}/oauth/start`);
+        const state = new URL(start.body.authorizationUrl).searchParams.get('state');
+        sinon.stub(axios, 'post').rejects(Object.assign(new Error('Request failed with status code 401'), { response: { status: 401 } }));
+        const res = await request.get(`/api/v1/mcp/${provider}/oauth/callback`).query({ code: 'abc', state });
+        expect(res.headers.location).toBe(`http://localhost:3000/admin?tab=settings&${provider}_oauth=error&reason=exchange_failed`);
+      });
+
+      it('callback reports a declined consent and a missing code without reflecting input', async () => {
+        const denied = await request.get(`/api/v1/mcp/${provider}/oauth/callback`).query({ error: '<script>x</script>' });
+        expect(denied.headers.location).toBe(`http://localhost:3000/admin?tab=settings&${provider}_oauth=error&reason=denied`);
+        const missing = await request.get(`/api/v1/mcp/${provider}/oauth/callback`);
+        expect(missing.headers.location).toBe(`http://localhost:3000/admin?tab=settings&${provider}_oauth=error&reason=missing_code`);
+      });
+
+      it('disconnect clears the stored token', async () => {
+        store.set(`mcp.${provider}.oauth.tokens`, { access_token: 'x' });
+        const res = await request.post(`/api/v1/mcp/${provider}/oauth/disconnect`);
+        expect(res.status).toBe(200);
+        expect(res.body.authorized).toBeFalse();
+        expect(store.get(`mcp.${provider}.oauth.tokens`)).toBeNull();
+      });
+    });
+  }
+
+  it('start returns 400 with the setup message when the GitHub OAuth App is not configured', async () => {
+    settings.mcp.github.oauth = { clientId: '', clientSecret: '' };
+    const res = await request.get('/api/v1/mcp/github/oauth/start');
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain('Missing GitHub OAuth App Client ID');
+  });
+});

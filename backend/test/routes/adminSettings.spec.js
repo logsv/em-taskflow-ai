@@ -129,6 +129,34 @@ describe('SettingsService & Admin Settings Management', () => {
       expect(settingsService.cachedRawSettings.mcp.github.token).toBe('ghp_OriginalSecretValue9999');
     });
 
+    it('should store, mask and preserve GitHub and Notion OAuth client secrets', async () => {
+      await settingsService.updateSettings({
+        mcp: {
+          github: { oauth: { clientId: 'gh-client', clientSecret: 'gh-oauth-secret-123456' } },
+          notion: { oauth: { clientId: 'nt-client', clientSecret: 'nt-oauth-secret-123456' } },
+        },
+      });
+
+      const masked = await settingsService.getMaskedSettings();
+      expect(masked.mcp.github.oauth.clientId).toBe('gh-client');
+      expect(masked.mcp.github.oauth.clientSecret).toContain('******');
+      expect(masked.mcp.notion.oauth.clientSecret).toContain('******');
+      expect(masked.mcp.github.oauth.redirectUrl).toBe('http://localhost:4000/api/mcp/github/oauth/callback');
+      expect(masked.mcp.notion.oauth.redirectUrl).toBe('http://localhost:4000/api/mcp/notion/oauth/callback');
+
+      await settingsService.updateSettings({
+        mcp: {
+          github: { oauth: { clientId: 'gh-client-2', clientSecret: masked.mcp.github.oauth.clientSecret } },
+          notion: { oauth: masked.mcp.notion.oauth },
+        },
+      });
+
+      const raw = settingsService.cachedRawSettings.mcp;
+      expect(raw.github.oauth.clientId).toBe('gh-client-2');
+      expect(raw.github.oauth.clientSecret).toBe('gh-oauth-secret-123456');
+      expect(raw.notion.oauth.clientSecret).toBe('nt-oauth-secret-123456');
+    });
+
     it('should reset settings to .env defaults', async () => {
       // Customize first
       await settingsService.updateSettings({

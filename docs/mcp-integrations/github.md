@@ -20,6 +20,14 @@ GITHUB_TOKEN=ghp_your_github_token
 MCP_GITHUB_ENABLED=true
 ```
 
+### Alternative: OAuth App (user token instead of a PAT)
+1. Go to **GitHub → Settings → Developer settings → OAuth Apps → New OAuth App**.
+2. Set **Authorization callback URL** to `http://localhost:4000/api/mcp/github/oauth/callback`.
+3. Generate a client secret. Enter the Client ID and Secret in **Admin → Settings → GitHub → GitHub OAuth App** and save. Or set `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET` and optionally `GITHUB_OAUTH_REDIRECT_URL` / `GITHUB_OAUTH_SCOPE` (default `repo read:org read:user`).
+4. Click **Connect with GitHub**. The flow uses a single-use `state` and PKCE.
+
+When connected, GitHub tools send the OAuth token (`Bearer`) instead of the PAT. Disconnecting falls back to the PAT.
+
 ---
 
 ## 🔧 Available GitHub Tools

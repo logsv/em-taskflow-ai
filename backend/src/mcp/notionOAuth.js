@@ -1,57 +1,34 @@
-import { auth } from '@modelcontextprotocol/sdk/client/auth.js';
-import { NotionOAuthProvider, getNotionMcpUrl } from './notionOAuthProvider.js';
+import { NotionOAuthProvider } from './notionOAuthProvider.js';
 import { closeNotionMcp, getNotionTools } from './notion.js';
+import { consumeOAuthState, getPendingOAuthState } from './oauthShared.js';
+import settingsService from '../services/settingsService.js';
 import { warn } from '../utils/logger.js';
 
 export async function startNotionOAuthFlow() {
   const provider = new NotionOAuthProvider();
-  const tokens = await provider.tokens();
-  if (tokens?.access_token) {
+  const { status } = await provider.resolveTokens();
+  if (status === 'connected') {
     return {
       status: 'authorized',
       authorizationUrl: null,
     };
   }
 
-  const pending = await provider.getPendingAuthorization();
-  const hasVerifier = await provider.hasCodeVerifier();
-  if (pending?.url && hasVerifier) {
-    return {
-      status: 'redirect_required',
-      authorizationUrl: pending.url,
-    };
-  }
-
-  const serverUrl = getNotionMcpUrl();
-  const result = await auth(provider, { serverUrl });
-  if (result === 'AUTHORIZED') {
-    return {
-      status: 'authorized',
-      authorizationUrl: null,
-    };
-  }
-
-  const updatedPending = await provider.getPendingAuthorization();
+  const authorizationUrl = await provider.createAuthorizationUrl();
   return {
     status: 'redirect_required',
-    authorizationUrl: updatedPending?.url || null,
+    authorizationUrl,
   };
 }
 
-export async function completeNotionOAuthFlow(code) {
+export async function completeNotionOAuthFlow(code, state) {
   if (!code) {
     throw new Error('Missing authorization code');
   }
 
+  await consumeOAuthState('notion', state);
   const provider = new NotionOAuthProvider();
-  const serverUrl = getNotionMcpUrl();
-  const result = await auth(provider, {
-    serverUrl,
-    authorizationCode: code,
-  });
-  if (result !== 'AUTHORIZED') {
-    throw new Error('Notion OAuth authorization did not complete');
-  }
+  const tokens = await provider.exchangeCodeForTokens(code);
 
   // Force re-init with fresh tokens and verify tools can be loaded.
   await closeNotionMcp();
@@ -62,38 +39,40 @@ export async function completeNotionOAuthFlow(code) {
       await mcpModule.reconnectMCP();
     }
   } catch (error) {
-    warn({ module: 'notionOAuth', action: 'reconnectMcp', err: error }, 'Failed to reconnect MCP after Notion OAuth');
+    warn({ module: 'notionOAuth', action: 'reconnectMcp', err: error?.message }, 'Failed to reconnect MCP after Notion OAuth');
   }
   return {
     status: 'authorized',
     toolCount: tools.length,
+    workspaceName: tokens.workspace_name || null,
   };
 }
 
 export async function getNotionOAuthStatus() {
   const provider = new NotionOAuthProvider();
-  const pending = await provider.getPendingAuthorization();
-  const tokens = await provider.tokens();
-  let notionToolCount = 0;
-  if (tokens?.access_token) {
-    try {
-      const tools = await getNotionTools();
-      notionToolCount = tools.length;
-    } catch (error) {
-      notionToolCount = 0;
-    }
-  }
+  const { status: oauthStatus, tokens } = await provider.resolveTokens();
+  const pending = await getPendingOAuthState('notion');
+  const cachedNotion = settingsService.getCachedSettings()?.mcp?.notion || {};
+  const hasStaticToken = !!(cachedNotion.apiKey || process.env.NOTION_API_KEY);
+  const oauthConnected = oauthStatus === 'connected';
+
   return {
-    authorized: !!tokens?.access_token,
+    authorized: oauthConnected || hasStaticToken,
+    oauthStatus,
+    mode: oauthConnected ? 'oauth' : (hasStaticToken ? 'static_token' : 'not_configured'),
+    workspaceName: oauthConnected ? (tokens.workspace_name || null) : null,
     hasRefreshToken: !!tokens?.refresh_token,
-    notionToolCount,
+    notionToolCount: oauthConnected || hasStaticToken ? (await getNotionTools()).length : 0,
     pendingAuthorizationUrl: pending?.url || null,
   };
 }
 
-export async function resetNotionOAuthState() {
+export async function disconnectNotionOAuth() {
   const provider = new NotionOAuthProvider();
-  await provider.invalidateCredentials('all');
+  await provider.invalidateCredentials();
   await closeNotionMcp();
-  return { reset: true };
+  return {
+    status: 'disconnected',
+    authorized: false,
+  };
 }
