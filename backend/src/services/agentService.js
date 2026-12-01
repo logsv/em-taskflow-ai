@@ -9,7 +9,7 @@ import { buildEmResponse } from "../utils/responseFormatter.js";
 import { runCapabilityPipeline } from "../pipeline/capabilityPipeline.js";
 import { listCapabilities } from "../capabilities/registry.js";
 import { applyFigureCheck, evidenceTextsFromDocs } from "../pipeline/verifier.js";
-import { getTracerCallbacks, createEndToEndTrace, createSpan } from "../utils/tracer.js";
+import { getTracerCallbacks, createEndToEndTrace, createSpan, flushTracerCallbacks } from "../utils/tracer.js";
 import { info, warn, error } from "../utils/logger.js";
 import { hasKeyword } from "../utils/keywords.js";
 import { swallow, recordHandledError } from '../core/safe.js';
@@ -257,14 +257,7 @@ export class LangGraphAgentService {
       } catch (_err) { recordHandledError('services.agentService.processQuery', _err); }
     }
 
-    const tracerCallbacks = getTracerCallbacks(options);
-    if (Array.isArray(tracerCallbacks)) {
-      for (const cb of tracerCallbacks) {
-        if (typeof cb.flushAsync === "function") {
-          cb.flushAsync().catch(swallow('services.agentService.processQuery'));
-        }
-      }
-    }
+    flushTracerCallbacks(getTracerCallbacks(options)).catch(swallow('services.agentService.processQuery'));
 
     info("Agent query execution completed", {
       threadId: options.threadId || null,

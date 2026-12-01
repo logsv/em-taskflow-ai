@@ -1,5 +1,6 @@
 import sinon from 'sinon';
 import { FeedbackApplicationService } from '../../src/application/feedback/FeedbackApplicationService.js';
+import { resetLangfuseHealth } from '../../src/utils/tracer.js';
 
 describe('FeedbackApplicationService', () => {
   let sandbox;
@@ -110,5 +111,54 @@ describe('FeedbackApplicationService', () => {
 
     expect(res.status).toBe('success');
     expect(res.feedbackId).toBe('fb_123');
+  });
+
+  describe('Langfuse score export', () => {
+    let originalSecret;
+    let originalHost;
+
+    beforeEach(() => {
+      originalSecret = process.env.LANGFUSE_SECRET_KEY;
+      originalHost = process.env.LANGFUSE_HOST;
+      process.env.LANGFUSE_PUBLIC_KEY = 'pk-test';
+      process.env.LANGFUSE_SECRET_KEY = 'sk-test';
+      process.env.LANGFUSE_HOST = 'http://langfuse:3000';
+      resetLangfuseHealth();
+    });
+
+    afterEach(() => {
+      resetLangfuseHealth();
+      for (const [key, value] of [['LANGFUSE_SECRET_KEY', originalSecret], ['LANGFUSE_HOST', originalHost]]) {
+        if (value !== undefined) process.env[key] = value;
+        else delete process.env[key];
+      }
+    });
+
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+    const ingestionCalls = (fetchStub) => fetchStub.getCalls().filter((c) => String(c.args[0]).includes('/api/public/ingestion'));
+
+    it('skips the Langfuse export and still succeeds when Langfuse is unreachable', async () => {
+      const fetchStub = sandbox.stub(globalThis, 'fetch').rejects(
+        Object.assign(new TypeError('fetch failed'), { cause: new Error('getaddrinfo ENOTFOUND langfuse') }),
+      );
+      const service = new FeedbackApplicationService({ dbService: { createFeedback: () => ({ id: 'fb_1' }) } });
+
+      const res = await service.submitFeedback({ payload: { traceId: 'trace_x', score: 'thumbs_up' } });
+      await settle();
+
+      expect(res.status).toBe('success');
+      expect(fetchStub.calledWith('http://langfuse:3000/api/public/health')).toBeTrue();
+      expect(ingestionCalls(fetchStub).length).toBe(0);
+    });
+
+    it('exports the score to Langfuse when it is reachable', async () => {
+      const fetchStub = sandbox.stub(globalThis, 'fetch').callsFake(async () => new Response('{}', { status: 200 }));
+      const service = new FeedbackApplicationService({ dbService: { createFeedback: () => ({ id: 'fb_2' }) } });
+
+      await service.submitFeedback({ payload: { traceId: 'trace_y', score: 'thumbs_down' } });
+      await settle();
+
+      expect(ingestionCalls(fetchStub).length).toBeGreaterThan(0);
+    });
   });
 });

@@ -2,7 +2,7 @@ import fs from 'fs';
 import { Langfuse } from 'langfuse';
 import { CallbackHandler as LangfuseCallbackHandler } from 'langfuse-langchain';
 import { trace as otelTrace, context as otelContext } from '@opentelemetry/api';
-import { warn } from './logger.js';
+import { info, warn } from './logger.js';
 import { swallow, recordHandledError } from '../core/safe.js';
 
 let langfuseClientInstance = null;
@@ -33,12 +33,110 @@ export function resolveLangfuseBaseUrl() {
   return baseUrl;
 }
 
+// Langfuse reachability. Langfuse runs only under the optional `observability` compose profile,
+// so keys can be set while the host is absent. The SDK prints every failed flush to the console
+// as a raw stack trace, so we probe the host and skip tracing/flushing while it is unreachable.
+const LANGFUSE_HEALTH_RECHECK_MS = 60_000;
+const LANGFUSE_HEALTH_TIMEOUT_MS = 2_000;
+const langfuseHealth = { baseUrl: null, reachable: null, checkedAt: 0, inFlight: null };
+
+/** Test hook: forget the cached reachability state. */
+export function resetLangfuseHealth() {
+  langfuseHealth.baseUrl = null;
+  langfuseHealth.reachable = null;
+  langfuseHealth.checkedAt = 0;
+  langfuseHealth.inFlight = null;
+}
+
 /**
- * Returns a singleton instance of the native Langfuse JS SDK client if configured.
+ * Probes `<baseUrl>/api/public/health` (cached for 60s, one probe in flight at a time).
+ * Logs one structured warning when Langfuse becomes unreachable and one info when it is back.
+ * Never rejects.
+ * @returns {Promise<boolean>}
+ */
+export function checkLangfuseReachable() {
+  const baseUrl = resolveLangfuseBaseUrl();
+  if (langfuseHealth.baseUrl !== baseUrl) {
+    resetLangfuseHealth();
+    langfuseHealth.baseUrl = baseUrl;
+  }
+  const fresh = Date.now() - langfuseHealth.checkedAt < LANGFUSE_HEALTH_RECHECK_MS;
+  if (langfuseHealth.reachable !== null && fresh) {
+    return Promise.resolve(langfuseHealth.reachable);
+  }
+  if (langfuseHealth.inFlight) {
+    return langfuseHealth.inFlight;
+  }
+  const probe = (async () => {
+    let reachable = false;
+    let failure = null;
+    try {
+      const res = await fetch(`${baseUrl}/api/public/health`, { signal: AbortSignal.timeout(LANGFUSE_HEALTH_TIMEOUT_MS) });
+      reachable = res.ok;
+      if (!reachable) failure = new Error(`HTTP ${res.status}`);
+    } catch (err) {
+      failure = err;
+    }
+    const previous = langfuseHealth.reachable;
+    if (langfuseHealth.baseUrl === baseUrl) {
+      langfuseHealth.reachable = reachable;
+      langfuseHealth.checkedAt = Date.now();
+    }
+    if (!reachable && previous !== false) {
+      recordHandledError('utils.tracer.langfuseHealth', failure);
+      warn(
+        { module: 'tracer', action: 'langfuseUnreachable', baseUrl, err: failure?.cause?.message || failure?.message },
+        'Langfuse is unreachable; tracing is paused until it responds (start it with `docker compose --profile observability up -d` or unset LANGFUSE_PUBLIC_KEY)',
+      );
+    } else if (reachable && previous === false) {
+      info({ module: 'tracer', action: 'langfuseReachable', baseUrl }, 'Langfuse is reachable again; tracing resumed');
+    }
+    return reachable;
+  })();
+  langfuseHealth.inFlight = probe;
+  probe.finally(() => {
+    if (langfuseHealth.inFlight === probe) langfuseHealth.inFlight = null;
+  });
+  return probe;
+}
+
+/**
+ * True when the last probe found Langfuse unreachable. Starts a background re-probe when the
+ * cached state is unknown or stale, so tracing resumes once Langfuse comes up.
+ * @returns {boolean}
+ */
+function isLangfuseUnavailable() {
+  checkLangfuseReachable();
+  return langfuseHealth.reachable === false;
+}
+
+/**
+ * Flushes tracer callbacks only when Langfuse is reachable, so an absent Langfuse never makes
+ * the SDK print network stack traces. Never rejects.
+ * @param {Array|undefined} callbacks
+ * @returns {Promise<boolean>} whether a flush was started
+ */
+export async function flushTracerCallbacks(callbacks) {
+  if (!Array.isArray(callbacks) || callbacks.length === 0) {
+    return false;
+  }
+  if (!(await checkLangfuseReachable())) {
+    return false;
+  }
+  for (const cb of callbacks) {
+    if (typeof cb.flushAsync === 'function') {
+      cb.flushAsync().catch(swallow('utils.tracer.flushTracerCallbacks'));
+    }
+  }
+  return true;
+}
+
+/**
+ * Returns a singleton instance of the native Langfuse JS SDK client if configured and reachable.
  * @returns {Langfuse|null}
  */
 export function getLangfuseClient() {
-  if (!process.env.LANGFUSE_PUBLIC_KEY) {
+  if (!process.env.LANGFUSE_PUBLIC_KEY || isLangfuseUnavailable()) {
     return null;
   }
   if (!langfuseClientInstance) {
@@ -144,7 +242,7 @@ export function getTracerCallbacks(options = {}) {
   const callbacks = [];
   try {
     const langfuseKey = process.env.LANGFUSE_PUBLIC_KEY;
-    if (langfuseKey) {
+    if (langfuseKey && !isLangfuseUnavailable()) {
       const baseUrl = resolveLangfuseBaseUrl();
       const sessionId = options.sessionId || options.threadId || (options.options && options.options.threadId) || undefined;
       callbacks.push(new LangfuseCallbackHandler({
