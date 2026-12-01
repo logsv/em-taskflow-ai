@@ -1,5 +1,5 @@
 import feedbackRepository from '../../persistence/feedback/FeedbackRepository.js';
-import { resolveLangfuseBaseUrl } from '../../utils/tracer.js';
+import { resolveLangfuseBaseUrl, checkLangfuseReachable } from '../../utils/tracer.js';
 import { info, warn } from '../../utils/logger.js';
 
 export class FeedbackApplicationService {
@@ -24,8 +24,11 @@ export class FeedbackApplicationService {
     });
 
     if (targetTraceId && process.env.LANGFUSE_PUBLIC_KEY) {
-      // Non-blocking telemetry as mandated by AGENTS.md Rule of Zero-Downtime Telemetry
-      import('langfuse').then(({ Langfuse }) => {
+      // Non-blocking telemetry as mandated by AGENTS.md Rule of Zero-Downtime Telemetry.
+      // Skipped while Langfuse is unreachable, so the SDK never prints network stack traces.
+      checkLangfuseReachable().then(async (reachable) => {
+        if (!reachable) return;
+        const { Langfuse } = await import('langfuse');
         const baseUrl = resolveLangfuseBaseUrl();
         const langfuse = new Langfuse({
           publicKey: process.env.LANGFUSE_PUBLIC_KEY,
