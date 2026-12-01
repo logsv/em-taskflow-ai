@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { sprintAgentPromptTemplate } from './prompts.js';
-import { createDeterministicToolHarness } from '../mcp/baseToolHarness.js';
+import { createDeterministicToolHarness, newestSnapshotTime } from '../mcp/baseToolHarness.js';
 import databaseService from '../db/postgres.js';
 import identityService from '../services/identityService.js';
 import settingsService from '../services/settingsService.js';
@@ -131,6 +131,7 @@ export const sprintPlanTool = createDeterministicToolHarness({
       is_cached: true,
       data_source: 'postgres_sprint_analytics',
       data_availability: velocities.length > 0 ? 'ok' : 'no_completed_sprints',
+      synced_at: newestSnapshotTime(analytics, ['created_at']), // when the snapshot rows were stored, not now
     };
   },
   computeMath: async (sourceResults, inputArgs) => {

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { okrAgentPromptTemplate } from './prompts.js';
-import { createDeterministicToolHarness } from '../mcp/baseToolHarness.js';
+import { createDeterministicToolHarness, newestSnapshotTime } from '../mcp/baseToolHarness.js';
 import databaseService from '../db/postgres.js';
 import settingsService from '../services/settingsService.js';
 import { info, warn, error } from '../utils/logger.js';
@@ -115,7 +115,7 @@ export const okrProgressTool = createDeterministicToolHarness({
       })),
       source: 'postgres_okr_tracker',
       staleDataWarning: true,
-      synced_at: new Date().toISOString(),
+      synced_at: newestSnapshotTime(records, ['created_at']), // when the snapshot rows were stored, not now
     };
   },
   // Tier 3: Deterministic Mathematical Modeling & Strategic OKR Analytics

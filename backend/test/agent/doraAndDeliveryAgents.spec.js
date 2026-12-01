@@ -73,7 +73,7 @@ describe('Phase 3 Core Analytics Agents Specs: DORA & Delivery Harnesses', () =>
       spyOn(databaseService, 'getGithubIssues').and.resolveTo([]);
       const res = await deliveryBottlenecksTool.invoke({ fetch_fresh_data: false, sprint_id: 'Sprint 9' });
       expect(res.data.synced_at).toBe('2026-01-05T09:00:00.000Z');
-      expect(res.data.summary).toContain('as of `2026-01-05T09:00:00.000Z`');
+      expect(res.data.summary).toContain('From the snapshot of 2026-01-05 09:00 UTC');
     });
 
     it('says the snapshot time is unknown when none is recorded', async () => {
@@ -81,7 +81,7 @@ describe('Phase 3 Core Analytics Agents Specs: DORA & Delivery Harnesses', () =>
       spyOn(databaseService, 'getGithubIssues').and.resolveTo([]);
       const res = await deliveryBottlenecksTool.invoke({ fetch_fresh_data: false, sprint_id: 'Sprint 9' });
       expect(res.data.synced_at).toBeNull();
-      expect(res.data.summary).toContain('snapshot time not recorded');
+      expect(res.data.summary).toContain('snapshot time unknown');
     });
 
     it('should compute delivery risk and WIP metrics in ANALYZE mode with github, jira, and notion sources', async () => {

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { roadmapAgentPromptTemplate } from './prompts.js';
-import { createDeterministicToolHarness } from '../mcp/baseToolHarness.js';
+import { createDeterministicToolHarness, newestSnapshotTime } from '../mcp/baseToolHarness.js';
 import databaseService from '../db/postgres.js';
 import identityService from '../services/identityService.js';
 import { getDirectOrFormattedJiraUrl, formatMarkdownLinkOrCode } from '../utils/urlHelper.js';
@@ -99,7 +99,7 @@ export const roadmapAlignmentTool = createDeterministicToolHarness({
       data_availability: 'no_roadmap_data',
       source: 'postgres_okr_snapshot',
       staleDataWarning: true,
-      synced_at: new Date().toISOString(),
+      synced_at: newestSnapshotTime(okrs, ['created_at']), // when the snapshot rows were stored, not now
     };
   },
   // Tier 3: Deterministic Mathematical Modeling & Strategic Reporting

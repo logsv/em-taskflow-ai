@@ -44,7 +44,7 @@ export class FeedbackApplicationService {
           id: targetTraceId,
           name: 'user_conversation_feedback',
           sessionId: sessionContext?.sessionId || threadId || undefined,
-          userId: sessionContext?.userId || 'default_user',
+          userId: sessionContext?.userId || undefined,
           metadata: {
             messageId,
             threadId,

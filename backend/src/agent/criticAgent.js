@@ -55,21 +55,10 @@ export const auditReportTool = createDeterministicToolHarness({
       };
     },
   },
-  // Tier 2: Resilient Heuristic Fallback
+  // Tier 2: the same local scan of the draft (no stored or canned results: a fallback never passes a draft it did not read).
   dbCacheFallback: async (_source, inputArgs) => {
-    const text = inputArgs.draft_response || '';
-    return {
-      draft_length: text.length || 100,
-      hasVanityMetrics: false,
-      hasFakeHandles: false,
-      hasAccusatoryLanguage: false,
-      invalidPercentages: false,
-      hasNumbers: true,
-      markdownLinksCount: 1,
-      brokenLinkBrackets: false,
-      source: 'static_heuristic_guardrails',
-      synced_at: new Date().toISOString(),
-    };
+    const scanned = await auditReportTool.directApiExecutors.default(inputArgs);
+    return { ...scanned, source: 'local_draft_scan' };
   },
   // Tier 3: Quality Audit Decision & Sanitization Engine
   computeMath: async (sourceResults, inputArgs) => {

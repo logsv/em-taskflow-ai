@@ -28,11 +28,23 @@ describe('attachSessionContext middleware', () => {
       sessionId: 'sess_new',
       threadId: 'th_new',
       created: true,
+      signedInUser: null,
     });
     expect(setHeader.calledOnce).toBe(true);
     expect(setHeader.firstCall.args[0]).toBe('Set-Cookie');
     expect(setHeader.firstCall.args[1]).toContain('sid=sess_new');
     expect(next.calledOnceWithExactly()).toBe(true);
+  });
+
+  it('carries the signed-in owner (set by requireOwner) into the session context', async () => {
+    sinon.stub(db, 'getSession').resolves(null);
+    sinon.stub(db, 'createSession').resolves({ id: 'sess_owner' });
+    sinon.stub(db, 'getOrCreateActiveThread').resolves({ id: 'th_owner' });
+
+    const req = { headers: {}, ip: '127.0.0.1', protocol: 'http', socket: {}, auth: { owner: true, method: 'cookie' } };
+    await attachSessionContext(req, { setHeader: sinon.stub() }, sinon.stub());
+
+    expect(req.sessionContext.signedInUser).toEqual({ owner: true, method: 'cookie' });
   });
 
   it('reuses x-session-id, touches the session, and skips recreating it', async () => {
@@ -56,6 +68,7 @@ describe('attachSessionContext middleware', () => {
       sessionId: 'sess_existing',
       threadId: 'th_existing',
       created: false,
+      signedInUser: null,
     });
     expect(touchSessionStub.calledOnceWithExactly('sess_existing')).toBe(true);
     expect(setHeader.calledOnce).toBe(true);
@@ -84,6 +97,7 @@ describe('attachSessionContext middleware', () => {
       sessionId: 'sess_cookie',
       threadId: 'th_cookie',
       created: false,
+      signedInUser: null,
     });
     expect(setHeader.called).toBe(false);
     expect(next.calledOnceWithExactly()).toBe(true);
