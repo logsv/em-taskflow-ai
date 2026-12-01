@@ -53,7 +53,7 @@ describe('ChatApplicationService', () => {
     expect(agent.processQuery).toHaveBeenCalledWith('Hello', jasmine.objectContaining({
       threadId: 'th_123',
       sessionId: 'sess_123',
-      userId: 'default_user',
+      userId: null, // no dummy user when the session has none
       ragMode: 'baseline',
     }));
     expect(dbService.saveMessage.calls.count()).toBe(2);

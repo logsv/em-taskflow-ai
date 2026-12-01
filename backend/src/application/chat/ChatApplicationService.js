@@ -96,7 +96,8 @@ export class ChatApplicationService {
     const result = await this.agentService.processQuery(queryToProcess, {
       threadId: ensuredThread.id,
       sessionId: sessionContext?.sessionId || null,
-      userId: sessionContext?.userId || 'default_user',
+      userId: sessionContext?.userId || null,
+      signedInUser: sessionContext?.signedInUser || null,
       ragMode,
       attachments: normalizedAttachments,
       history: historyContext,

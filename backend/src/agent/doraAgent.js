@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { doraAgentPromptTemplate } from './prompts.js';
-import { createDeterministicToolHarness } from '../mcp/baseToolHarness.js';
+import { createDeterministicToolHarness, toSnapshotIso } from '../mcp/baseToolHarness.js';
 import databaseService from '../db/postgres.js';
 import settingsService from '../services/settingsService.js';
 import { evaluateDoraTier, identifyDoraBottlenecks } from '../utils/doraMetrics.js';
@@ -99,7 +99,7 @@ export const doraMetricsTool = createDeterministicToolHarness({
         ci_build_time_hours: null,
         active_issues: activeIssues,
         is_cached: true,
-        synced_at: snap.created_at || new Date().toISOString(),
+        synced_at: toSnapshotIso(snap.created_at), // when the snapshot was taken, not now
         data_source: 'postgres_dora_snapshots',
       };
     }
@@ -152,7 +152,7 @@ export const doraMetricsTool = createDeterministicToolHarness({
     const reviewWaitText = reviewWaitTimeHours === null ? 'not measured' : `${reviewWaitTimeHours} hours`;
     const ciBuildText = ciBuildTimeHours === null ? 'not measured' : `~${Math.round(ciBuildTimeHours * 60)} minutes`;
     const dataSource = ghData.data_source || (ghData.is_cached ? 'postgres_dora_snapshots' : 'github_live_mcp');
-    const syncedAt = ghData.synced_at || new Date().toISOString();
+    const syncedAt = ghData.synced_at || null;
 
     // Industry Benchmark 4-Tier Evaluation
     const rating = evaluateDoraTier({

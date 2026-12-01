@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { deliveryAgentPromptTemplate } from './prompts.js';
-import { createDeterministicToolHarness } from '../mcp/baseToolHarness.js';
+import { createDeterministicToolHarness, snapshotLabel } from '../mcp/baseToolHarness.js';
 import databaseService from '../db/postgres.js';
 import settingsService from '../services/settingsService.js';
 import { getDirectOrFormattedGithubUrl, getDirectOrFormattedJiraUrl, formatMarkdownLinkOrCode } from '../utils/urlHelper.js';
@@ -374,7 +374,7 @@ ${rows.length > 0 ? rows.join('\n') : '| *No items found* | - | - | - |'}`;
     const isCached = Boolean(gh.is_cached || jira.is_cached);
     const syncedAt = gh.synced_at || jira.synced_at || null;
     const provenanceNotice = isCached
-      ? `> ⚠️ **Notice**: Displaying cached delivery telemetry from PostgreSQL database ${syncedAt ? `as of \`${syncedAt}\`` : '(snapshot time not recorded)'}.`
+      ? `> ⚠️ **Notice**: Live delivery sources unavailable. ${snapshotLabel(syncedAt)} stored in PostgreSQL.`
       : `> ✅ **Notice**: Fresh delivery telemetry retrieved via Live MCP integration (Jira/GitHub/Notion) at \`${syncedAt}\`.`;
 
     const formatWaitTime = (hours) => {

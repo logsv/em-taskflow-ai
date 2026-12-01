@@ -14,6 +14,8 @@ export async function attachSessionContext(req, res, next) {
       sessionId: sessionContext.sessionId,
       threadId: sessionContext.threadId,
       created: sessionContext.created,
+      // Set by requireOwner when the request carries the owner's credentials; null when no one is signed in.
+      signedInUser: req.auth?.owner ? { owner: true, method: req.auth.method } : null,
     };
 
     if (sessionContext.cookieValue) {

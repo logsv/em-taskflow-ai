@@ -109,6 +109,38 @@ class IdentityService {
   }
 
   /**
+   * The roster profile of the deployment owner (the only user who can sign in), matched exactly on the
+   * owner's configured identity: PRIMARY_ADMIN_EMAIL, the Google Calendar / Jira account email, or the
+   * GitHub owner. Returns null when none of them is configured or none is on the roster (never a guess).
+   * @returns {Promise<object|null>}
+   */
+  async getOwnerMember() {
+    const raw = settingsService.cachedRawSettings || settingsService.getCachedSettings?.() || {};
+    const emails = [
+      process.env.PRIMARY_ADMIN_EMAIL,
+      raw.mcp?.googleCalendar?.calendarId,
+      process.env.GOOGLE_CALENDAR_ID,
+      raw.mcp?.jira?.email,
+      process.env.JIRA_USER_EMAIL,
+    ].filter((v) => typeof v === 'string' && v.includes('@')).map((v) => v.trim().toLowerCase());
+    const githubOwners = [process.env.GITHUB_OWNER, raw.mcp?.github?.owner]
+      .filter((v) => typeof v === 'string' && v.trim()).map((v) => v.trim().toLowerCase());
+    if (emails.length === 0 && githubOwners.length === 0) return null;
+
+    const members = await this.getAllMembers();
+    const lower = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : null);
+    for (const email of emails) {
+      const m = members.find((x) => [x.email, x.jiraEmail, x.gcalEmail].some((v) => lower(v) === email));
+      if (m) return m;
+    }
+    for (const owner of githubOwners) {
+      const m = members.find((x) => lower(x.githubUsername) === owner);
+      if (m) return m;
+    }
+    return null;
+  }
+
+  /**
    * Retrieves default Engineering Manager / Lead profile from DB.
    */
   async getDefaultManagerOrAdmin() {

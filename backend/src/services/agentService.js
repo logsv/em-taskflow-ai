@@ -26,6 +26,14 @@ function toArray(value) {
   return Array.isArray(value) ? value : [];
 }
 
+// The asker as the subject of the question ("my career growth", "feedback for me"), not "my team" / "my report".
+const SELF_REFERENCE_RE = /\b(me|myself)\b|\bmy\b(?!\s+(team|teams|org|organization|direct|reports?|engineers?|squad|group|devs?|developers?|people|staff)\b)/i;
+
+/** True when the text refers to the person asking (the signed-in owner). */
+export function isSelfReference(text) {
+  return SELF_REFERENCE_RE.test(String(text || ''));
+}
+
 function stableHash(input) {
   const text = String(input || "");
   let hash = 2166136261;
@@ -110,7 +118,7 @@ export class LangGraphAgentService {
       name: `Chat Request: "${(userQuery || '').slice(0, 40)}"`,
       query: userQuery,
       sessionId: options.sessionId || options.threadId || "default_session",
-      userId: options.userId || "default_user",
+      userId: options.userId || undefined,
       tags: options.tags || ["em-taskflow", "chat-api"],
     });
     if (trace) {
@@ -437,8 +445,17 @@ export class LangGraphAgentService {
 
   /** Resolve the engineer a query is about (roster match or extracted entity); never the raw query. */
   async resolveEngineerInput(query, options = {}) {
-    const entity = options?.entities?.engineer || options?.entities?.person || null;
+    const rawEntity = options?.entities?.engineer || options?.entities?.person || null;
+    // "me" is never looked up on the roster as a name (it would substring-match "James").
+    const entity = rawEntity && !isSelfReference(String(rawEntity)) ? rawEntity : null;
     try {
+      if (isSelfReference(query)) {
+        // "me" / "my" is the signed-in owner. When no one else is named and no one is signed in (or the
+        // owner has no roster profile), return no engineer so the tool asks who is meant; never a default person.
+        const owner = options?.signedInUser ? await identityService.getOwnerMember() : null;
+        const named = await identityService.findMemberCandidates(String(entity || query || ''));
+        if (named.every((c) => c.id === owner?.id)) return owner?.id ? { engineer_id: owner.id } : {};
+      }
       const exact = entity ? await identityService.resolveMember(entity) : null;
       if (exact?.id) return { engineer_id: exact.id };
       const candidates = await identityService.findMemberCandidates(String(entity || query || ''));

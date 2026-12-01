@@ -9,6 +9,9 @@ import { getChatModel } from '../llm/index.js';
 import settingsService from '../services/settingsService.js';
 import identityService from '../services/identityService.js';
 import { info, warn, debug } from '../utils/logger.js';
+import { recordHandledError } from '../core/safe.js';
+import { AppError } from '../core/errors.js';
+import { snapshotLabel, formatSnapshotTime } from '../mcp/baseToolHarness.js';
 
 /**
  * GoF Factory Method: Instantiates and compiles a LangGraph domain micro-agent
@@ -28,7 +31,8 @@ export function createMicroAgent({ name, defaultTool, promptTemplate, customTool
     try {
       llm = getChatModel();
     } catch (e) {
-      llm = { invoke: async () => ({ content: 'Mock LLM Response' }), bindTools: () => llm };
+      recordHandledError(`agent.baseAgent.createMicroAgent.${name}`, e);
+      llm = createUnavailableModel(e);
     }
   }
 
@@ -42,6 +46,19 @@ export function createMicroAgent({ name, defaultTool, promptTemplate, customTool
   });
 
   return agent.graph;
+}
+
+/**
+ * Stand-in for a chat model that could not be created. It never answers: every call fails with
+ * LLM_UNAVAILABLE, which the error middleware turns into a neutral 503 ("language model unavailable").
+ * @param {unknown} cause
+ */
+export function createUnavailableModel(cause) {
+  const fail = async () => {
+    throw new AppError('LLM_UNAVAILABLE', undefined, { cause });
+  };
+  const model = { invoke: fail, stream: fail, batch: fail, bindTools: () => model, withConfig: () => model };
+  return model;
 }
 
 /**
@@ -140,8 +157,8 @@ export async function resolveMemberTarget(identifier, toolType = null) {
  */
 export function createProvenanceNotice(isCached, syncedAt, liveSourceName = 'Live MCP integration') {
   return isCached
-    ? `> ⚠️ **Notice**: Displaying cached operational telemetry from PostgreSQL database as of \`${syncedAt}\`.`
-    : `> ✅ **Notice**: Fresh operational telemetry retrieved via ${liveSourceName} at \`${syncedAt}\`.`;
+    ? `> ⚠️ **Notice**: Live source unavailable. ${snapshotLabel(syncedAt)} stored in PostgreSQL.`
+    : `> ✅ **Notice**: Fresh operational telemetry retrieved via ${liveSourceName} at \`${formatSnapshotTime(syncedAt) || 'an unrecorded time'}\`.`;
 }
 
 export default {

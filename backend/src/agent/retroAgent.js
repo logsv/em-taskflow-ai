@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { retroAgentPromptTemplate } from './prompts.js';
-import { createDeterministicToolHarness } from '../mcp/baseToolHarness.js';
+import { createDeterministicToolHarness, newestSnapshotTime } from '../mcp/baseToolHarness.js';
 import databaseService from '../db/postgres.js';
 import identityService from '../services/identityService.js';
 import settingsService from '../services/settingsService.js';
@@ -138,7 +138,7 @@ export const sprintRetroTool = createDeterministicToolHarness({
         past_retro_items: pastRetros.flatMap((r) => r.retro_action_items || []),
         is_cached: true,
         data_source: 'postgres_sprint_analytics',
-        synced_at: new Date().toISOString(),
+        synced_at: newestSnapshotTime(pastRetros, ['created_at']), // when the snapshot rows were stored, not now
       };
     } catch (_e) {
       return {

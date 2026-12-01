@@ -15,6 +15,78 @@ export const commonHarnessSchema = z.object({
 });
 
 /**
+ * ISO string for a stored row timestamp (Date, string or number), or null when it is missing or invalid.
+ * Snapshot fallbacks use this for `synced_at` so answers show when the snapshot was taken, never "now".
+ * @param {unknown} value
+ * @returns {string|null}
+ */
+export function toSnapshotIso(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const d = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+/**
+ * Newest timestamp among rows, taking the first field each row has (e.g. ['created_at', 'updated_at']).
+ * @param {Array<Record<string, unknown>>} rows
+ * @param {string[]} fields
+ * @returns {string|null}
+ */
+export function newestSnapshotTime(rows = [], fields = ['created_at']) {
+  const times = (Array.isArray(rows) ? rows : [])
+    .map((r) => toSnapshotIso(fields.map((f) => r?.[f]).find((v) => v !== null && v !== undefined && v !== '')))
+    .filter(Boolean)
+    .sort();
+  return times.pop() || null;
+}
+
+/**
+ * "2026-11-28 14:02 UTC" for a timestamp, or null when it is unknown.
+ * @param {unknown} value
+ * @returns {string|null}
+ */
+export function formatSnapshotTime(value) {
+  const iso = toSnapshotIso(value);
+  return iso ? `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC` : null;
+}
+
+/**
+ * Reader-facing label for a PostgreSQL snapshot: "From the snapshot of 2026-11-28 14:02 UTC",
+ * or "From a stored snapshot (snapshot time unknown)" when the row has no timestamp.
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function snapshotLabel(value) {
+  const when = formatSnapshotTime(value);
+  return when ? `From the snapshot of ${when}` : 'From a stored snapshot (snapshot time unknown)';
+}
+
+const SNAPSHOT_LABEL_RE = /From the snapshot of |snapshot time unknown/;
+
+/** A source answered from a PostgreSQL snapshot row (not live, not a built-in baseline, not empty). */
+function isPostgresSnapshot(p) {
+  return p.mode === 'snapshot' && String(p.dataSource || '').startsWith('postgres_');
+}
+
+/**
+ * Adds snapshotAt / snapshotLabel to provenance entries served from PostgreSQL snapshots and,
+ * when the tool's summary does not already say so, appends the snapshot time to it.
+ * @returns {unknown} the summary to show
+ */
+export function labelSnapshots(provenance, summary) {
+  const notes = [];
+  for (const p of provenance) {
+    if (!isPostgresSnapshot(p)) continue;
+    p.snapshotAt = toSnapshotIso(p.asOf);
+    p.snapshotLabel = snapshotLabel(p.asOf);
+    const note = `${p.snapshotLabel} (${p.dataSource}).`;
+    if (!notes.includes(note)) notes.push(note);
+  }
+  if (typeof summary !== 'string' || notes.length === 0 || SNAPSHOT_LABEL_RE.test(summary)) return summary;
+  return `${summary}\n\n${notes.map((n) => `> 🕒 ${n}`).join('\n')}`;
+}
+
+/**
  * Creates a 3-tier deterministic tool harness with feature flag checks and multi-source parallel execution.
  */
 export function createDeterministicToolHarness({
@@ -134,6 +206,10 @@ export function createDeterministicToolHarness({
 
       // 4. Provenance: where each source's data came from and how fresh it is.
       const provenance = Object.entries(sourceResults).map(([src, r]) => provenanceFor(src, r.tierUsed, r.data));
+      const labelledSummary = labelSnapshots(provenance, finalPayload?.summary);
+      if (!computeFailed && finalPayload && typeof finalPayload === 'object' && labelledSummary !== finalPayload.summary) {
+        finalPayload.summary = labelledSummary;
+      }
       const outcome = outcomeFrom(provenance, computeFailed);
       provenance.forEach((p) => {
         if (p.mode !== 'live') incCounter('tool_fallback_total', { tool: name, source: p.source, mode: p.mode }, 1, 'Tool sources served from snapshot or with no data');
