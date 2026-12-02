@@ -8,13 +8,18 @@ import { currentQuarter } from '../../utils/quarter.js';
 
 const router = express.Router();
 
-// GET /api/v1/em/dora - DORA metrics from stored snapshots (measured values only)
+/**
+ * DORA, sprint and OKR snapshots are no longer stored (ADR-010): agents read Jira, GitHub, Notion
+ * and Google Calendar live, and keep the last live result in Redis for at most 5 minutes.
+ * These endpoints answer "not measured" instead of serving old database rows.
+ */
+const NOT_STORED_MESSAGE = 'Not stored: this data is read live from the integrations. Ask in chat for current figures.';
+
+// GET /api/v1/em/dora - DORA metrics are not stored; every value is "not measured"
 router.get('/em/dora', async (req, res) => {
   try {
     const teamId = req.query.team_id || null;
-    // A database failure is an error, not "no data".
-    const snapshots = await databaseService.getDoraSnapshots(teamId);
-    res.json({ ...buildDoraResponse(snapshots, teamId), requestId: req.requestId });
+    res.json({ ...buildDoraResponse([], teamId), data_availability: 'not_stored', message: NOT_STORED_MESSAGE, requestId: req.requestId });
   } catch (error) {
     return sendError(req, res, error, 'em.js');
   }
@@ -37,51 +42,34 @@ router.get('/em/sbi', async (req, res) => {
   }
 });
 
-// GET /api/v1/em/sprints - Stored sprint analytics (latest first, or ?sprint_id=)
-router.get('/em/sprints', async (req, res) => {
-  try {
-    const sprintId = req.query.sprint_id || null;
-    const sprints = await databaseService.getSprintAnalytics(sprintId);
-    const active = Array.isArray(sprints) ? sprints[0] || null : (sprints?.sprint_id ? sprints : null);
-    const committed = Number.isFinite(Number(active?.total_points)) ? Number(active.total_points) : null;
-    const completed = Number.isFinite(Number(active?.completed_points)) ? Number(active.completed_points) : null;
-    const wip = Number.isFinite(Number(active?.wip_violations)) ? Number(active.wip_violations) : null;
-    res.json({
-      measured: !!active,
-      active_sprint: active?.sprint_id || null,
-      committed_points: committed,
-      completed_points: completed,
-      wip_violations: wip,
-      velocity_completion_pct: committed && completed !== null ? Math.round((completed / committed) * 100) : null,
-      health: !active ? null : wip > 0 ? 'AT_RISK' : 'ON_TRACK',
-      retro_action_items: Array.isArray(active?.retro_action_items) ? active.retro_action_items : [],
-      ...(active ? {} : { message: 'No sprint analytics stored yet. Run a team sync with Jira connected.' }),
-      requestId: req.requestId,
-    });
-  } catch (error) {
-    return sendError(req, res, error, 'em.js');
-  }
+// GET /api/v1/em/sprints - Sprint analytics are not stored
+router.get('/em/sprints', (req, res) => {
+  res.json({
+    measured: false,
+    active_sprint: null,
+    committed_points: null,
+    completed_points: null,
+    wip_violations: null,
+    velocity_completion_pct: null,
+    health: null,
+    retro_action_items: [],
+    data_availability: 'not_stored',
+    message: NOT_STORED_MESSAGE,
+    requestId: req.requestId,
+  });
 });
 
-// GET /api/v1/em/okrs - Stored OKR records for a quarter (?quarter=Q3, default: current quarter)
-router.get('/em/okrs', async (req, res) => {
-  try {
-    const quarter = req.query.quarter || currentQuarter();
-    const okrs = await databaseService.getOkrRecords(quarter);
-    const progress = okrs
-      .map((o) => (Number(o.target_value) > 0 ? Math.min(100, (Number(o.current_value) / Number(o.target_value)) * 100) : null))
-      .filter((v) => v !== null && Number.isFinite(v));
-    res.json({
-      quarter,
-      measured: okrs.length > 0,
-      overall_completion_pct: progress.length ? Math.round(progress.reduce((a, v) => a + v, 0) / progress.length) : null,
-      objectives: okrs,
-      ...(okrs.length ? {} : { message: `No OKRs stored for ${quarter}. Add them in the Admin portal or via the OKR capability.` }),
-      requestId: req.requestId,
-    });
-  } catch (error) {
-    return sendError(req, res, error, 'em.js');
-  }
+// GET /api/v1/em/okrs - OKRs are not stored (?quarter=Q3, default: current quarter)
+router.get('/em/okrs', (req, res) => {
+  res.json({
+    quarter: req.query.quarter || currentQuarter(),
+    measured: false,
+    overall_completion_pct: null,
+    objectives: [],
+    data_availability: 'not_stored',
+    message: NOT_STORED_MESSAGE,
+    requestId: req.requestId,
+  });
 });
 
 export default router;

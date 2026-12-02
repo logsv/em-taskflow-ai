@@ -441,7 +441,8 @@ export async function harvestDoraAndDeliveryActivity(params = {}) {
 
     let openPrs = [];
     let stalledPrsCount = 0;
-    let avgWaitHours = 14.2;
+    // Not measured until open PRs are read; never a default figure.
+    let avgWaitHours = null;
 
     if (hasUsableAuth(creds) && creds.owner && creds.repo) {
       const prList = await githubClient.getPullRequests({ ...overrides, state: 'open', perPage: 20 })
@@ -468,34 +469,10 @@ export async function harvestDoraAndDeliveryActivity(params = {}) {
       }
     }
 
-    if (openPrs.length === 0) {
-      const cachedIssues = databaseService.getGithubIssues ? await databaseService.getGithubIssues({ state: 'open' }).catch(swallow('temporal.activities.harvestDoraAndDeliveryActivity', [])) : [];
-      const now = Date.now();
-      let totalWait = 0;
-      openPrs = cachedIssues
-        .filter((i) => i.is_pull_request || (i.html_url && i.html_url.includes('/pull/')))
-        .map((pr) => {
-          const created = pr.created_at ? new Date(pr.created_at).getTime() : now;
-          const waitHours = Number(Math.max(1, (now - created) / 3600000).toFixed(1));
-          totalWait += waitHours;
-          const isStalled = waitHours > 24.0;
-          if (isStalled) stalledPrsCount++;
-          return {
-            id: `#${pr.number || pr.id || ''}`,
-            title: pr.title,
-            author: pr.user || pr.author || 'engineer',
-            waitHours,
-            isStalled,
-            url: pr.html_url || null,
-          };
-        });
-      if (openPrs.length > 0) avgWaitHours = Number((totalWait / openPrs.length).toFixed(1));
-    }
-
-    const doraSnapshotsList = databaseService.getDoraSnapshots ? await databaseService.getDoraSnapshots().catch(swallow('temporal.activities.harvestDoraAndDeliveryActivity', [])) : [];
-    // Rows are snake_case (deployment_frequency, ...). Reading camelCase used to yield 0 for every
-    // metric with a default 'Elite' tier. Missing values are null, the tier is computed or null.
-    const dora = buildDoraResponse(Array.isArray(doraSnapshotsList) ? doraSnapshotsList : [doraSnapshotsList].filter(Boolean));
+    // ADR-010: no PostgreSQL snapshots. Without a live GitHub answer there are no PRs to report,
+    // DORA metrics are not measured here (the DORA agent reads them live), and blocked tickets are
+    // not read from the sprint_analytics snapshot.
+    const dora = buildDoraResponse([]);
     const doraSummary = {
       measured: dora.measured,
       tier: dora.rating,
@@ -504,16 +481,7 @@ export async function harvestDoraAndDeliveryActivity(params = {}) {
       changeFailureRate: dora.change_failure_rate_pct,
       mttrHours: dora.mttr_hours,
     };
-
-    const sprintAnalyticsList = databaseService.getSprintAnalytics ? await databaseService.getSprintAnalytics().catch(swallow('temporal.activities.harvestDoraAndDeliveryActivity', [])) : [];
-    const blockedTickets = Array.isArray(sprintAnalyticsList) && sprintAnalyticsList[0]?.blocked_tickets
-      ? sprintAnalyticsList[0].blocked_tickets.map((t) => ({
-          key: t.key,
-          summary: t.summary || 'Blocked ticket',
-          assignee: t.assignee || 'unassigned',
-          daysBlocked: t.days_blocked || t.daysBlocked || 1,
-        }))
-      : [];
+    const blockedTickets = [];
 
     return {
       source: 'dora_and_delivery',
@@ -593,21 +561,15 @@ export async function harvestPeopleAndCadenceActivity(params = {}) {
  */
 export async function harvestSprintAndOkrActivity(params = {}) {
   try {
-    const sprintAnalyticsList = databaseService.getSprintAnalytics ? await databaseService.getSprintAnalytics().catch(swallow('temporal.activities.harvestSprintAndOkrActivity', [])) : [];
-    const sprintAnalytics = Array.isArray(sprintAnalyticsList) ? (sprintAnalyticsList[0] || null) : sprintAnalyticsList;
-    const num = (...vals) => {
-      for (const v of vals) if (v !== null && v !== undefined && Number.isFinite(Number(v))) return Number(v);
-      return null;
-    };
-    // No sprint snapshot -> every sprint figure is null (shown as n/a), never 0 SP or 100%.
-    const totalPoints = sprintAnalytics ? num(sprintAnalytics.totalPoints, sprintAnalytics.total_points) : null;
-    const completedPoints = sprintAnalytics ? num(sprintAnalytics.completedPoints, sprintAnalytics.completed_points) : null;
-    const wipViolations = sprintAnalytics ? num(sprintAnalytics.wipViolations, sprintAnalytics.wip_violations) : null;
-    const sprintPacingPct = totalPoints > 0 && completedPoints !== null ? Math.round((completedPoints / totalPoints) * 100) : null;
-
-    const okrs = databaseService.getOkrRecords ? await databaseService.getOkrRecords().catch(swallow('temporal.activities.harvestSprintAndOkrActivity', [])) : [];
-    const okrsList = Array.isArray(okrs) ? okrs : [];
-    const atRiskOkrs = okrsList.filter((o) => o.status === 'AT_RISK' || o.status === 'OFF_TRACK');
+    // ADR-010: sprint analytics and OKRs are no longer stored as PostgreSQL snapshots. Every figure
+    // is null (shown as n/a) until they are read live from Jira / Notion.
+    const sprintAnalytics = null;
+    const totalPoints = null;
+    const completedPoints = null;
+    const wipViolations = null;
+    const sprintPacingPct = null;
+    const okrsList = [];
+    const atRiskOkrs = [];
 
     return {
       source: 'sprint_and_okr',
@@ -616,7 +578,7 @@ export async function harvestSprintAndOkrActivity(params = {}) {
       completedPoints,
       sprintPacingPct,
       wipViolations,
-      totalOkrs: okrsList.length,
+      totalOkrs: null,
       onTrackOkrs: okrsList.length ? okrsList.length - atRiskOkrs.length : null,
       atRiskOkrs,
     };

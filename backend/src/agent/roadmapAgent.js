@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { roadmapAgentPromptTemplate } from './prompts.js';
-import { createDeterministicToolHarness, newestSnapshotTime } from '../mcp/baseToolHarness.js';
-import databaseService from '../db/postgres.js';
+import { createDeterministicToolHarness } from '../mcp/baseToolHarness.js';
 import identityService from '../services/identityService.js';
 import { getDirectOrFormattedJiraUrl, formatMarkdownLinkOrCode } from '../utils/urlHelper.js';
 import { info, warn, error } from '../utils/logger.js';
@@ -70,38 +69,31 @@ export const roadmapAlignmentTool = createDeterministicToolHarness({
     linear: async (_inputArgs) => {
       return null;
     },
+    // Team size is app state (team roster). The OKR count came from the okr_tracker snapshot,
+    // which ADR-010 removed: it is not reported.
     default: async (inputArgs) => {
       const q = inputArgs.quarter || 'Q4';
-      const okrs = (databaseService.getOkrsByQuarter ? await databaseService.getOkrsByQuarter(q).catch(swallow('agent.roadmapAgent.default', [])) : await databaseService.getOkrRecords(q).catch(swallow('agent.roadmapAgent.default', []))) || [];
       const members = await identityService.getTeamMembers().catch(swallow('agent.roadmapAgent.default', []));
 
       return {
         initiative_id: inputArgs.initiative_id || 'q4_roadmap',
         quarter: q,
-        okrs_count: okrs.length,
+        okrs_count: null,
         team_size: members.length,
         synced_at: new Date().toISOString(),
       };
     },
   },
-  // Tier 2: PostgreSQL Database Snapshot Fallback
-  dbCacheFallback: async (source, inputArgs) => {
-    const quarter = inputArgs.quarter || 'Q4';
-    const okrs = (databaseService.getOkrsByQuarter ? await databaseService.getOkrsByQuarter(quarter).catch(swallow('agent.roadmapAgent.dbCacheFallback', [])) : await databaseService.getOkrRecords(quarter).catch(swallow('agent.roadmapAgent.dbCacheFallback', []))) || [];
-    
-    return {
-      initiative_id: inputArgs.initiative_id || 'q4_roadmap',
-      quarter,
-      // Roadmap epics come from Jira only; there is no roadmap snapshot table to fall back to.
-      epics: [],
-      okr_count: okrs.length,
-      drift_days: null,
-      data_availability: 'no_roadmap_data',
-      source: 'postgres_okr_snapshot',
-      staleDataWarning: true,
-      synced_at: newestSnapshotTime(okrs, ['created_at']), // when the snapshot rows were stored, not now
-    };
-  },
+  // Live data only (ADR-010): roadmap epics come from Jira; past the cached live result there is no data.
+  dbCacheFallback: async (source, inputArgs) => ({
+    initiative_id: inputArgs.initiative_id || 'q4_roadmap',
+    quarter: inputArgs.quarter || 'Q4',
+    epics: [],
+    okr_count: null,
+    drift_days: null,
+    data_source: 'none',
+    data_availability: 'no_roadmap_data',
+  }),
   // Tier 3: Deterministic Mathematical Modeling & Strategic Reporting
   computeMath: async (sourceResults, inputArgs) => {
     const jiraData = sourceResults.jira?.data;

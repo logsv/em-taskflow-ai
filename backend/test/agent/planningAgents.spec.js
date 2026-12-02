@@ -108,14 +108,14 @@ describe('Phase 5 Planning & Strategy Agents Specs: Sprint, Retro, Roadmap, OKR'
       expect(res.data.data_availability).toBe('no_jira_data');
     });
 
-    it('DB fallback reports no history rather than default velocities', async () => {
-      spyOn(databaseService, 'getSprintAnalytics').and.resolveTo([]);
-      spyOn(databaseService, 'getTeamMembers').and.resolveTo([]);
+    it('fallback reports no history rather than default velocities, and reads no snapshot table', async () => {
+      const analytics = spyOn(databaseService, 'getSprintAnalytics').and.resolveTo([{ completed_points: 30 }]);
       const fallback = await sprintPlanTool.dbCacheFallback('default', { sprint_id: 'sprint_fallback' });
       expect(fallback.historical_velocities).toEqual([]);
       expect(fallback.rolling_avg_velocity).toBeNull();
-      expect(fallback.data_availability).toBe('no_completed_sprints');
-      expect(fallback.is_cached).toBe(true);
+      expect(fallback.data_availability).toBe('live_data_unavailable');
+      expect(fallback.data_source).toBe('none');
+      expect(analytics).not.toHaveBeenCalled();
     });
 
     it('should create sprintAgent safely', () => {
@@ -158,8 +158,7 @@ describe('Phase 5 Planning & Strategy Agents Specs: Sprint, Retro, Roadmap, OKR'
     });
 
     it('marks a pattern as recurring only when a past action item matches', async () => {
-      spyOn(databaseService, 'getSprintAnalytics').and.resolveTo([{ retro_action_items: ['Fix flaky CI pipeline tests'] }]);
-      spyOn(databaseService, 'getTeamMembers').and.resolveTo([]);
+      spyOn(sprintRetroTool.mcpExecutors, 'default').and.resolveTo({ team_members: [], past_retro_items: ['Fix flaky CI pipeline tests'] });
       const res = await sprintRetroTool.invoke({ sprint_id: 'sprint_104', retro_notes: NOTES, mode: 'DRILL_DOWN', target: 'PATTERNS' });
       expect(res.data.mode).toBe('DRILL_DOWN');
       expect(res.data.recurring_patterns.length).toBe(1);
@@ -173,12 +172,14 @@ describe('Phase 5 Planning & Strategy Agents Specs: Sprint, Retro, Roadmap, OKR'
       expect(res.data.total_items).toBeGreaterThanOrEqual(2);
     });
 
-    it('should fall back to PostgreSQL database when external MCPs time out', async () => {
+    it('reports live data unavailable (no PostgreSQL snapshot) when external MCPs time out', async () => {
+      const analytics = spyOn(databaseService, 'getSprintAnalytics').and.resolveTo([{ retro_action_items: ['old item'] }]);
       const fallback = await sprintRetroTool.dbCacheFallback('postgres_retro', { sprint_id: 'sprint_fallback' });
       expect(fallback.sprint_id).toBe('sprint_fallback');
-      expect(Array.isArray(fallback.past_retro_items)).toBe(true);
-      expect(fallback.is_cached).toBe(true);
-      expect(fallback.data_source).toBe('postgres_sprint_analytics');
+      expect(fallback.past_retro_items).toEqual([]);
+      expect(fallback.data_source).toBe('none');
+      expect(fallback.data_availability).toBe('live_data_unavailable');
+      expect(analytics).not.toHaveBeenCalled();
     });
 
     it('should create retroAgent safely', () => {
@@ -262,16 +263,21 @@ describe('Phase 5 Planning & Strategy Agents Specs: Sprint, Retro, Roadmap, OKR'
       { id: 2, objective: 'O2: Delivery', key_result: 'KR2: PR review turnaround under 12 hours', target_value: '12', current_value: '20', status: 'ON_TRACK', quarter: 'Q4' },
     ];
 
+    // Key results reach the maths through the live `default` source (no okr_tracker snapshot, ADR-010).
+    const asKrs = (rows) => rows.map((r) => ({ id: r.id, objective: r.objective, kr: r.key_result, target_value: Number(r.target_value), current_value: Number(r.current_value), status: r.status, quarter: r.quarter }));
+
     beforeEach(() => {
-      spyOn(databaseService, 'getOkrRecords').and.resolveTo(RECORDS);
+      spyOn(okrProgressTool.mcpExecutors, 'default').and.callFake(async (args) => ({ quarter: args.quarter, okrs: asKrs(RECORDS) }));
     });
 
-    it('reports missing OKRs and never seeds invented ones into the database', async () => {
-      databaseService.getOkrRecords.and.resolveTo([]);
+    it('reports missing OKRs, reads no snapshot and never seeds invented ones into the database', async () => {
+      okrProgressTool.mcpExecutors.default.and.callThrough();
+      const read = spyOn(databaseService, 'getOkrRecords').and.resolveTo(RECORDS);
       const save = spyOn(databaseService, 'saveOkrRecord').and.resolveTo(null);
       const res = await okrProgressTool.invoke({ quarter: 'Q1', mode: 'ANALYZE', sources: ['default'] });
       expect(res.data.data_availability).toBe('no_okrs');
-      expect(res.data.summary).toContain('No OKRs are recorded');
+      expect(res.data.summary).toContain('No key results are available');
+      expect(read).not.toHaveBeenCalled();
       expect(save).not.toHaveBeenCalled();
     });
 

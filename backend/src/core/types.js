@@ -60,15 +60,21 @@ export const EvidenceSchema = z.object({
 });
 
 const SNAPSHOT_TIER = 'TIER_3_DB_CACHE';
+/** Harness tier for a live result read back from the Redis tool result cache (at most 5 minutes old). */
+export const REDIS_CACHE_TIER = 'TIER_3_REDIS_CACHE';
 
 /**
  * Build provenance for one harness source from its tier and returned data.
+ * @param {{ cachedAt?: string }} [opts] cachedAt: when a Redis-cached live result was stored
  * @returns {Provenance}
  */
-export function provenanceFor(source, tierUsed, data) {
+export function provenanceFor(source, tierUsed, data, { cachedAt } = {}) {
   const d = data && typeof data === 'object' ? data : {};
   const availability = d.data_availability || null;
   const empty = !data || d.data_source === 'none' || d.data_source === 'empty' || (availability && availability !== 'ok');
+  if (tierUsed === REDIS_CACHE_TIER) {
+    return { source, mode: empty ? 'none' : 'snapshot', asOf: cachedAt || null, dataSource: 'redis_cache', dataAvailability: availability };
+  }
   let mode = 'live';
   if (tierUsed === SNAPSHOT_TIER) mode = empty ? 'none' : 'snapshot';
   else if (tierUsed === 'NONE' || !data) mode = 'none';
