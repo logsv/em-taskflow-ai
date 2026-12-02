@@ -1,21 +1,21 @@
 import axios from 'axios';
 import { getMcpConfig } from '../config.js';
 import { AppError } from '../core/errors.js';
-import legacyPreferenceRepository from '../persistence/legacy/LegacyPreferenceRepository.js';
 import settingsService from '../services/settingsService.js';
 import { info, warn } from '../utils/logger.js';
+import oauthStore from './oauthStore.js';
 import {
   issueOAuthState,
-  clearPendingOAuthState,
   generateCodeVerifier,
   generateCodeChallenge,
   withExpiry,
   resolveOAuthTokens,
 } from './oauthShared.js';
 
-const TOKENS_KEY = 'mcp.jira.oauth.tokens';
-const CLIENT_INFO_KEY = 'mcp.jira.oauth.clientInfo';
-const ACCESSIBLE_RESOURCES_KEY = 'mcp.jira.oauth.accessibleResources';
+const PROVIDER = 'jira';
+export const NO_ACCESSIBLE_RESOURCES = 'no_accessible_resources';
+const RESOURCE_RETRY_MS = 5 * 60 * 1000;
+let lastResourceRetryAt = 0;
 const TOKEN_URL = 'https://auth.atlassian.com/oauth/token';
 const DEFAULT_REDIRECT_URL = 'http://localhost:4000/api/mcp/jira/oauth/callback';
 const DEFAULT_SCOPE = 'read:jira-work read:jira-user offline_access';
@@ -42,11 +42,6 @@ export class JiraOAuthProvider {
   }
 
   async clientInformation() {
-    const stored = await legacyPreferenceRepository.get(CLIENT_INFO_KEY);
-    if (stored?.client_id) {
-      return stored;
-    }
-
     if (this.oauthConfig.clientId) {
       return {
         client_id: this.oauthConfig.clientId,
@@ -60,17 +55,11 @@ export class JiraOAuthProvider {
   }
 
   async tokens() {
-    return legacyPreferenceRepository.get(TOKENS_KEY);
+    return oauthStore.getTokens(PROVIDER);
   }
 
-  async saveTokens(tokens, { fetchResources = true } = {}) {
-    await legacyPreferenceRepository.set(TOKENS_KEY, withExpiry(tokens));
-    if (tokens?.access_token && fetchResources) {
-      await this.fetchAndSaveAccessibleResources(tokens.access_token);
-    }
-  }
-
-  async fetchAndSaveAccessibleResources(accessToken) {
+  /** Atlassian sites this token can reach; [] when the request fails (the failure is logged). */
+  async fetchAccessibleResources(accessToken) {
     try {
       const res = await axios.get('https://api.atlassian.com/oauth/token/accessible-resources', {
         headers: {
@@ -79,21 +68,34 @@ export class JiraOAuthProvider {
         },
         timeout: 5000,
       });
-
       const resources = Array.isArray(res.data) ? res.data : [];
-      if (resources.length > 0) {
-        await legacyPreferenceRepository.set(ACCESSIBLE_RESOURCES_KEY, resources);
-        info({ module: 'jiraOAuthProvider', action: 'fetchAndSaveAccessibleResources', resourceCount: resources.length }, `Atlassian OAuth: Resolved ${resources.length} accessible Cloud resource(s)`);
-      }
+      info({ module: 'jiraOAuthProvider', action: 'fetchAccessibleResources', resourceCount: resources.length }, `Atlassian OAuth: Resolved ${resources.length} accessible Cloud resource(s)`);
       return resources;
     } catch (err) {
-      warn({ module: 'jiraOAuthProvider', action: 'fetchAndSaveAccessibleResourcesFallback', statusCode: err?.response?.status, err: err?.message }, 'Failed to fetch Atlassian accessible resources');
+      warn({ module: 'jiraOAuthProvider', action: 'fetchAccessibleResources', statusCode: err?.response?.status, err: err?.message }, 'Failed to fetch Atlassian accessible resources');
       return [];
     }
   }
 
   async getAccessibleResources() {
-    return (await legacyPreferenceRepository.get(ACCESSIBLE_RESOURCES_KEY)) || [];
+    return oauthStore.getResources(PROVIDER);
+  }
+
+  /**
+   * Fetch the site list again when a connected token has none (e.g. the call failed at connect
+   * time). Marks the connection as `error` when Atlassian still returns no site.
+   */
+  async ensureAccessibleResources(accessToken) {
+    const stored = await this.getAccessibleResources();
+    if (stored.length > 0) return stored;
+    // Do not call Atlassian on every tool call while it keeps returning no site.
+    if (Date.now() - lastResourceRetryAt < RESOURCE_RETRY_MS) return [];
+    lastResourceRetryAt = Date.now();
+    const resources = await this.fetchAccessibleResources(accessToken);
+    await oauthStore.updateMeta(PROVIDER, resources.length > 0
+      ? { resources, status: 'connected', lastError: null }
+      : { status: 'error', lastError: NO_ACCESSIBLE_RESOURCES });
+    return resources;
   }
 
   async createAuthorizationUrl() {
@@ -151,12 +153,20 @@ export class JiraOAuthProvider {
       throw new Error('Atlassian OAuth token exchange returned invalid payload');
     }
 
-    await this.saveTokens(tokens);
+    // Tokens are stored even without a site, so a later call can retry the site lookup.
+    const resources = await this.fetchAccessibleResources(tokens.access_token);
+    lastResourceRetryAt = 0;
+    await oauthStore.saveTokens(PROVIDER, withExpiry(tokens), resources.length > 0
+      ? { resources }
+      : { resources: [], status: 'error', lastError: NO_ACCESSIBLE_RESOURCES });
+    if (resources.length === 0) {
+      throw new AppError('INTEGRATION_UNAVAILABLE', 'Atlassian returned no Jira site for this account. Check the app is installed on your Jira Cloud site, then connect again.');
+    }
     return tokens;
   }
 
-  /** Atlassian rotates refresh tokens: the response carries the new one. */
-  async refreshTokens(refreshToken) {
+  /** Token endpoint call only; oauthShared stores the result. Atlassian rotates refresh tokens. */
+  async requestRefresh(refreshToken) {
     const { clientId, clientSecret } = await this.clientCredentials();
     const res = await axios.post(TOKEN_URL, {
       grant_type: 'refresh_token',
@@ -171,40 +181,38 @@ export class JiraOAuthProvider {
     if (!res.data?.access_token) {
       throw new Error('Atlassian OAuth refresh returned invalid payload');
     }
-    const tokens = { refresh_token: refreshToken, ...res.data };
-    await this.saveTokens(tokens, { fetchResources: false });
-    return this.tokens();
+    return res.data;
   }
 
   /** Usable tokens (refreshed if needed) and their status. */
   async resolveTokens() {
-    return resolveOAuthTokens('jira', this);
+    return resolveOAuthTokens(PROVIDER, this);
   }
 
   async invalidateCredentials() {
-    await legacyPreferenceRepository.set(TOKENS_KEY, null);
-    await legacyPreferenceRepository.set(ACCESSIBLE_RESOURCES_KEY, null);
-    await clearPendingOAuthState('jira');
+    await oauthStore.clear(PROVIDER);
   }
 }
 
 /**
- * OAuth access for JiraClient: Bearer token plus the api.atlassian.com base URL of the
- * connected site. Returns null when Jira OAuth is not connected (static API token is used).
+ * OAuth access for JiraClient: Bearer token plus the api.atlassian.com base URL of the connected
+ * site. `status` is 'error' when the token reaches no Jira site.
  * @param {string} [preferredSiteUrl] the configured Jira site, used to pick among several sites
+ * @returns {Promise<{ status: 'connected'|'expired'|'disconnected'|'error', accessToken?: string, baseUrl?: string, siteUrl?: string }>}
  */
 export async function getJiraOAuthAccess(preferredSiteUrl = '') {
   const provider = new JiraOAuthProvider();
   const { status, tokens } = await provider.resolveTokens();
-  if (status !== 'connected') return null;
+  if (status !== 'connected') return { status };
 
-  const resources = await provider.getAccessibleResources();
-  if (!Array.isArray(resources) || resources.length === 0) return null;
+  const resources = await provider.ensureAccessibleResources(tokens.access_token);
   const normalize = (u) => String(u || '').replace(/\/$/, '').toLowerCase();
-  const site = resources.find((r) => preferredSiteUrl && normalize(r.url) === normalize(preferredSiteUrl)) || resources[0];
-  if (!site?.id) return null;
+  const site = (Array.isArray(resources) ? resources : [])
+    .find((r) => preferredSiteUrl && normalize(r.url) === normalize(preferredSiteUrl)) || resources?.[0];
+  if (!site?.id) return { status: 'error' };
 
   return {
+    status: 'connected',
     accessToken: tokens.access_token,
     baseUrl: `https://api.atlassian.com/ex/jira/${site.id}`,
     siteUrl: site.url,

@@ -1,6 +1,6 @@
 import axios from 'axios';
 import sinon from 'sinon';
-import legacyPreferenceRepository from '../../src/persistence/legacy/LegacyPreferenceRepository.js';
+import { stubOAuthStoreDb } from '../mocks/oauthStoreDb.js';
 import settingsService from '../../src/services/settingsService.js';
 import { startJiraOAuthFlow, completeJiraOAuthFlow, getJiraOAuthStatus, disconnectJiraOAuth } from '../../src/mcp/jiraOAuth.js';
 import { startGithubOAuthFlow, completeGithubOAuthFlow, getGithubOAuthStatus, disconnectGithubOAuth } from '../../src/mcp/githubOAuth.js';
@@ -20,7 +20,7 @@ function settingsWith(mcp) {
 }
 
 describe('MCP OAuth flows (Jira, GitHub, Notion)', () => {
-  let store;
+  let db;
   let settings;
   let savedEnv;
 
@@ -29,10 +29,8 @@ describe('MCP OAuth flows (Jira, GitHub, Notion)', () => {
     delete process.env.JIRA_API_TOKEN;
     delete process.env.GITHUB_TOKEN;
     delete process.env.NOTION_API_KEY;
-    store = new Map();
+    db = stubOAuthStoreDb(sinon);
     settings = settingsWith({});
-    sinon.stub(legacyPreferenceRepository, 'get').callsFake(async (key) => store.get(key) ?? null);
-    sinon.stub(legacyPreferenceRepository, 'set').callsFake(async (key, value) => { store.set(key, value); });
     sinon.stub(settingsService, 'getCachedSettings').callsFake(() => settings);
   });
 
@@ -60,8 +58,8 @@ describe('MCP OAuth flows (Jira, GitHub, Notion)', () => {
       const body = post.firstCall.args[1];
       expect(body.code).toBe('the-code');
       expect(generateCodeChallenge(body.code_verifier)).toBe(url.searchParams.get('code_challenge'));
-      expect(store.get('mcp.jira.oauth.tokens').access_token).toBe('jira-at');
-      expect(store.get('mcp.jira.oauth.tokens').expires_at).toBeGreaterThan(Date.now());
+      expect(db.tokens('jira').access_token).toBe('jira-at');
+      expect(db.tokens('jira').expires_at).toBeGreaterThan(Date.now());
 
       const status = await getJiraOAuthStatus();
       expect(status.authorized).toBeTrue();
@@ -70,32 +68,61 @@ describe('MCP OAuth flows (Jira, GitHub, Notion)', () => {
       expect(status.resources[0].id).toBe('cloud-1');
     });
 
+    it('stores the token encrypted and reports non-secret connection details', async () => {
+      const start = await startJiraOAuthFlow();
+      sinon.stub(axios, 'post').resolves({ data: { access_token: 'jira-at-secret', refresh_token: 'jira-rt-secret', expires_in: 3600, scope: 'read:jira-work' } });
+      sinon.stub(axios, 'get').resolves({ data: [{ id: 'cloud-1', name: 'Acme', url: 'https://acme.atlassian.net' }] });
+      await completeJiraOAuthFlow('the-code', stateFrom(start.authorizationUrl));
+
+      const row = db.credentials.get('jira');
+      expect(JSON.stringify(row)).not.toContain('jira-at-secret');
+      expect(JSON.stringify(row)).not.toContain('jira-rt-secret');
+      const status = await getJiraOAuthStatus();
+      expect(status.connection).toEqual(jasmine.objectContaining({ status: 'connected', scope: 'read:jira-work', hasRefreshToken: true, lastError: null }));
+      expect(status.connection.expiresAt).toEqual(jasmine.any(String));
+      expect(JSON.stringify(status)).not.toContain('jira-at-secret');
+    });
+
+    it('fails the callback and reports an error when Atlassian returns no Jira site', async () => {
+      const start = await startJiraOAuthFlow();
+      sinon.stub(axios, 'post').resolves({ data: { access_token: 'jira-at', refresh_token: 'jira-rt', expires_in: 3600 } });
+      sinon.stub(axios, 'get').resolves({ data: [] });
+      await expectAsync(completeJiraOAuthFlow('the-code', stateFrom(start.authorizationUrl)))
+        .toBeRejectedWith(jasmine.objectContaining({ code: 'INTEGRATION_UNAVAILABLE' }));
+
+      const status = await getJiraOAuthStatus();
+      expect(status.authorized).toBeFalse();
+      expect(status.oauthStatus).toBe('error');
+      expect(status.mode).toBe('offline_snapshot');
+      expect(status.connection).toEqual(jasmine.objectContaining({ status: 'error', lastError: 'no_accessible_resources' }));
+    });
+
     it('rejects a callback with the wrong state without calling Atlassian', async () => {
       await startJiraOAuthFlow();
       const post = sinon.stub(axios, 'post');
       await expectAsync(completeJiraOAuthFlow('code', 'forged')).toBeRejectedWith(jasmine.objectContaining({ code: 'OAUTH_STATE_INVALID' }));
       expect(post.called).toBeFalse();
-      expect(store.get('mcp.jira.oauth.tokens')).toBeUndefined();
+      expect(db.tokens('jira')).toBeNull();
     });
 
     it('surfaces a 401 from the token endpoint and stores nothing', async () => {
       const start = await startJiraOAuthFlow();
       sinon.stub(axios, 'post').rejects(Object.assign(new Error('Request failed with status code 401'), { response: { status: 401 } }));
       await expectAsync(completeJiraOAuthFlow('code', stateFrom(start.authorizationUrl))).toBeRejected();
-      expect(store.get('mcp.jira.oauth.tokens')).toBeUndefined();
+      expect(db.tokens('jira')).toBeNull();
     });
 
     it('refreshes an expired token with the rotating refresh token', async () => {
-      store.set('mcp.jira.oauth.tokens', { access_token: 'old', refresh_token: 'rt-1', expires_at: Date.now() - 1000 });
+      db.seed('jira', { access_token: 'old', refresh_token: 'rt-1', expires_at: Date.now() - 1000 }, { resources: [{ id: 'cloud-1', url: 'https://acme.atlassian.net' }] });
       const post = sinon.stub(axios, 'post').resolves({ data: { access_token: 'new', refresh_token: 'rt-2', expires_in: 3600 } });
       const status = await getJiraOAuthStatus();
       expect(status.oauthStatus).toBe('connected');
       expect(post.firstCall.args[1]).toEqual(jasmine.objectContaining({ grant_type: 'refresh_token', refresh_token: 'rt-1', client_id: 'jira-id' }));
-      expect(store.get('mcp.jira.oauth.tokens').refresh_token).toBe('rt-2');
+      expect(db.tokens('jira').refresh_token).toBe('rt-2');
     });
 
     it('reports expired (not authorized) when the refresh fails', async () => {
-      store.set('mcp.jira.oauth.tokens', { access_token: 'old', refresh_token: 'rt-1', expires_at: Date.now() - 1000 });
+      db.seed('jira', { access_token: 'old', refresh_token: 'rt-1', expires_at: Date.now() - 1000 });
       sinon.stub(axios, 'post').rejects(Object.assign(new Error('bad'), { response: { status: 403, data: { error: 'invalid_grant' } } }));
       const status = await getJiraOAuthStatus();
       expect(status.oauthStatus).toBe('expired');
@@ -104,11 +131,11 @@ describe('MCP OAuth flows (Jira, GitHub, Notion)', () => {
     });
 
     it('disconnect clears only the Jira OAuth keys', async () => {
-      store.set('mcp.jira.oauth.tokens', { access_token: 'a' });
-      store.set('mcp.github.oauth.tokens', { access_token: 'gh' });
+      db.seed('jira', { access_token: 'a' });
+      db.seed('github', { access_token: 'gh' });
       await disconnectJiraOAuth();
-      expect(store.get('mcp.jira.oauth.tokens')).toBeNull();
-      expect(store.get('mcp.github.oauth.tokens').access_token).toBe('gh');
+      expect(db.tokens('jira')).toBeNull();
+      expect(db.tokens('github').access_token).toBe('gh');
     });
   });
 
@@ -142,13 +169,12 @@ describe('MCP OAuth flows (Jira, GitHub, Notion)', () => {
       sinon.stub(axios, 'post').resolves({ data: { error: 'bad_verification_code', error_description: 'The code passed is incorrect or expired.' } });
       await expectAsync(completeGithubOAuthFlow('stale', stateFrom(start.authorizationUrl)))
         .toBeRejectedWith(jasmine.objectContaining({ message: 'GitHub OAuth token request failed: bad_verification_code' }));
-      expect(store.get('mcp.github.oauth.tokens')).toBeUndefined();
+      expect(db.tokens('github')).toBeNull();
     });
 
     it('rejects a callback with an expired state', async () => {
       const start = await startGithubOAuthFlow();
-      const pending = store.get('mcp.github.oauth.pendingState');
-      store.set('mcp.github.oauth.pendingState', { ...pending, createdAt: new Date(Date.now() - 11 * 60 * 1000).toISOString() });
+      db.agePending('github', 11 * 60 * 1000);
       await expectAsync(completeGithubOAuthFlow('code', stateFrom(start.authorizationUrl)))
         .toBeRejectedWith(jasmine.objectContaining({ code: 'OAUTH_STATE_INVALID' }));
     });
@@ -160,10 +186,35 @@ describe('MCP OAuth flows (Jira, GitHub, Notion)', () => {
     });
 
     it('disconnect clears the GitHub token and pending request', async () => {
-      store.set('mcp.github.oauth.tokens', { access_token: 'gho' });
+      db.seed('github', { access_token: 'gho' });
       await disconnectGithubOAuth();
-      expect(store.get('mcp.github.oauth.tokens')).toBeNull();
+      expect(db.tokens('github')).toBeNull();
       expect((await getGithubOAuthStatus()).oauthStatus).toBe('disconnected');
+    });
+  });
+
+  describe('tokens stored before migration 005', () => {
+    it('moves user_preferences tokens into the encrypted table on first read and removes the old rows', async () => {
+      db.legacy.set('mcp.github.oauth.tokens', { access_token: 'gho_legacy', scope: 'repo' });
+      db.legacy.set('mcp.github.oauth.pendingState', { state: 'old', url: 'u' });
+      db.legacy.set('mcp.jira.oauth.tokens', { access_token: 'jira-legacy' });
+
+      const status = await getGithubOAuthStatus();
+      expect(status).toEqual(jasmine.objectContaining({ authorized: true, oauthStatus: 'connected', mode: 'oauth' }));
+      expect(db.tokens('github').access_token).toBe('gho_legacy');
+      expect(db.credentials.get('github').access_token_enc).not.toContain('gho_legacy');
+      expect(db.legacy.has('mcp.github.oauth.tokens')).toBeFalse();
+      expect(db.legacy.has('mcp.github.oauth.pendingState')).toBeFalse();
+      // Other providers are moved when they are first read, not before.
+      expect(db.legacy.has('mcp.jira.oauth.tokens')).toBeTrue();
+    });
+
+    it('keeps a newer connection when old rows are still present', async () => {
+      db.seed('notion', { access_token: 'ntn_new' });
+      db.legacy.set('mcp.notion.oauth.tokens', { access_token: 'ntn_old' });
+      await getNotionOAuthStatus();
+      expect(db.tokens('notion').access_token).toBe('ntn_new');
+      expect(db.legacy.size).toBe(0);
     });
   });
 
@@ -204,9 +255,9 @@ describe('MCP OAuth flows (Jira, GitHub, Notion)', () => {
     });
 
     it('disconnect clears the Notion token', async () => {
-      store.set('mcp.notion.oauth.tokens', { access_token: 'ntn' });
+      db.seed('notion', { access_token: 'ntn' });
       await disconnectNotionOAuth();
-      expect(store.get('mcp.notion.oauth.tokens')).toBeNull();
+      expect(db.tokens('notion')).toBeNull();
     });
   });
 });

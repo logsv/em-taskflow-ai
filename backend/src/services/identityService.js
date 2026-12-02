@@ -1,6 +1,8 @@
 import axios from 'axios';
 import databaseService from '../db/postgres.js';
 import settingsService from './settingsService.js';
+import { githubClient } from '../integrations/clients/GitHubClient.js';
+import { jiraClient } from '../integrations/clients/JiraClient.js';
 import { info, warn, error } from '../utils/logger.js';
 import { swallow, recordHandledError } from '../core/safe.js';
 
@@ -299,38 +301,27 @@ class IdentityService {
       });
     }
 
-    // 1. Harvest from GitHub
-    if (rawSettings.mcp?.github?.token || process.env.GITHUB_TOKEN) {
+    // 1. Harvest from GitHub (GitHubClient: connected OAuth token first, then the PAT)
+    const ghCreds = await githubClient.resolveCredentials().catch(swallow('services.identityService.githubCredentials', null));
+    if (ghCreds?.authHeader) {
       try {
-        const token = (rawSettings.mcp?.github?.token || process.env.GITHUB_TOKEN || '').trim();
-        const owner = rawSettings.mcp?.github?.owner || process.env.GITHUB_OWNER || '';
-        const repo = rawSettings.mcp?.github?.repo || process.env.GITHUB_REPO || '';
-        const authHeader = token.startsWith('Bearer ') || token.startsWith('token ') ? token : `Bearer ${token}`;
+        const ghUser = await githubClient.getAuthenticatedUser().catch(swallow('services.identityService.autoDiscoverAndSync', null));
 
-        // Try /user (authenticated profile)
-        const userRes = await axios.get('https://api.github.com/user', {
-          headers: { Authorization: authHeader, Accept: 'application/vnd.github.v3+json', 'User-Agent': 'EM-TaskFlow-AI' },
-          timeout: 4500,
-        }).catch(swallow('services.identityService.autoDiscoverAndSync', null));
-
-        if (userRes?.data?.login) {
+        if (ghUser?.login) {
           addOrMerge({
-            id: `mem_gh_${userRes.data.login.toLowerCase()}`,
-            displayName: userRes.data.name || userRes.data.login,
-            email: userRes.data.email || primaryEmail,
-            githubUsername: userRes.data.login,
-            aliases: [userRes.data.name, userRes.data.login, `@${userRes.data.login}`].filter(Boolean),
+            id: `mem_gh_${ghUser.login.toLowerCase()}`,
+            displayName: ghUser.name || ghUser.login,
+            email: ghUser.email || primaryEmail,
+            githubUsername: ghUser.login,
+            aliases: [ghUser.name, ghUser.login, `@${ghUser.login}`].filter(Boolean),
           });
         }
 
-        if (owner && repo) {
+        if (ghCreds.owner && ghCreds.repo) {
           // Fetch contributors
-          const contribRes = await axios.get(`https://api.github.com/repos/${owner}/${repo}/contributors?per_page=30`, {
-            headers: { Authorization: authHeader, Accept: 'application/vnd.github.v3+json', 'User-Agent': 'EM-TaskFlow-AI' },
-            timeout: 4500,
-          }).catch(swallow('services.identity', { data: [] }));
+          const contributors = await githubClient.getContributors().catch(swallow('services.identity', []));
 
-          for (const c of (contribRes.data || [])) {
+          for (const c of contributors) {
             if (c.login && !c.login.includes('[bot]')) {
               addOrMerge({
                 id: `mem_gh_${c.login.toLowerCase()}`,
@@ -342,12 +333,9 @@ class IdentityService {
           }
 
           // Fetch recent commit authors for real names & emails
-          const commitRes = await axios.get(`https://api.github.com/repos/${owner}/${repo}/commits?per_page=30`, {
-            headers: { Authorization: authHeader, Accept: 'application/vnd.github.v3+json', 'User-Agent': 'EM-TaskFlow-AI' },
-            timeout: 4500,
-          }).catch(swallow('services.identity', { data: [] }));
+          const commits = await githubClient.getCommits().catch(swallow('services.identity', []));
 
-          for (const item of (commitRes.data || [])) {
+          for (const item of commits) {
             const author = item.commit?.author;
             const ghLogin = item.author?.login;
             if (author?.email && !author.email.includes('noreply.github.com')) {
@@ -366,48 +354,27 @@ class IdentityService {
       }
     }
 
-    // 2. Harvest from Jira
-    const jiraUrl = (rawSettings.mcp?.jira?.url || process.env.JIRA_BASE_URL || '').replace(/\/$/, '');
-    const jiraToken = rawSettings.mcp?.jira?.apiToken || process.env.JIRA_API_TOKEN || '';
-    const jiraEmail = rawSettings.mcp?.jira?.email || process.env.JIRA_USER_EMAIL || '';
-
-    if (jiraUrl && jiraUrl.includes('http')) {
+    // 2. Harvest from Jira (JiraClient: connected Atlassian OAuth token first, then the API token)
+    const jiraCreds = await jiraClient.resolveCredentials().catch(swallow('services.identityService.jiraCredentials', null));
+    if (jiraCreds?.authHeader && jiraCreds.url && jiraCreds.url.includes('http')) {
       try {
-        const authHeader = jiraEmail && jiraToken && !jiraToken.startsWith('Basic ')
-          ? `Basic ${Buffer.from(`${jiraEmail}:${jiraToken}`).toString('base64')}`
-          : (jiraToken.startsWith('Basic ') || jiraToken.startsWith('Bearer ') ? jiraToken : `Bearer ${jiraToken}`);
-
-        const headers = { Authorization: authHeader, Accept: 'application/json' };
-
         // Try /rest/api/3/myself
-        const myselfRes = await axios.get(`${jiraUrl}/rest/api/3/myself`, { headers, timeout: 4500 }).catch(swallow('services.identityService.autoDiscoverAndSync', null));
-        if (myselfRes?.data?.accountId) {
-          const u = myselfRes.data;
+        const me = await jiraClient.getMyself().catch(swallow('services.identityService.autoDiscoverAndSync', null));
+        if (me?.accountId) {
           addOrMerge({
-            id: `mem_jira_${u.accountId.replace(/[^a-z0-9]/gi, '_')}`,
-            displayName: u.displayName || primaryAdminName,
-            email: u.emailAddress || primaryJiraEmail || primaryEmail,
-            jiraEmail: u.emailAddress || primaryJiraEmail || primaryEmail,
-            jiraAccountId: u.accountId,
-            aliases: [u.displayName, u.emailAddress].filter(Boolean),
+            id: `mem_jira_${me.accountId.replace(/[^a-z0-9]/gi, '_')}`,
+            displayName: me.displayName || primaryAdminName,
+            email: me.emailAddress || primaryJiraEmail || primaryEmail,
+            jiraEmail: me.emailAddress || primaryJiraEmail || primaryEmail,
+            jiraAccountId: me.accountId,
+            aliases: [me.displayName, me.emailAddress].filter(Boolean),
           });
         }
 
-        // Get searchable assignees using modern Jira Cloud endpoint (/rest/api/3/user/search)
-        const userRes = await axios.get(`${jiraUrl}/rest/api/3/user/search?query=%20&maxResults=50`, {
-          headers,
-          timeout: 4500,
-        }).catch(async (uErr) => {
-          if (uErr.response?.status && [404, 410].includes(uErr.response.status)) {
-            return axios.get(`${jiraUrl}/rest/api/3/users/search?query=%20&maxResults=50`, {
-              headers,
-              timeout: 4500,
-            }).catch(swallow('services.identity', { data: [] }));
-          }
-          return { data: [] };
-        });
+        // Searchable assignees (/rest/api/3/user/search, falling back to /users/search)
+        const users = await jiraClient.searchUsers(' ', { maxResults: 50 }).catch(swallow('services.identity', []));
 
-        for (const u of (userRes.data || [])) {
+        for (const u of users) {
           if (u.accountType === 'atlassian' && u.emailAddress) {
             addOrMerge({
               id: `mem_jira_${u.accountId || u.emailAddress.split('@')[0]}`,

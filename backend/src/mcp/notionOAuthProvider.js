@@ -1,15 +1,14 @@
 import axios from 'axios';
 import { AppError } from '../core/errors.js';
-import legacyPreferenceRepository from '../persistence/legacy/LegacyPreferenceRepository.js';
 import settingsService from '../services/settingsService.js';
+import oauthStore from './oauthStore.js';
 import {
   issueOAuthState,
-  clearPendingOAuthState,
   withExpiry,
   resolveOAuthTokens,
 } from './oauthShared.js';
 
-const TOKENS_KEY = 'mcp.notion.oauth.tokens';
+const PROVIDER = 'notion';
 const AUTHORIZE_URL = 'https://api.notion.com/v1/oauth/authorize';
 const TOKEN_URL = 'https://api.notion.com/v1/oauth/token';
 const NOTION_VERSION = '2022-06-28';
@@ -42,11 +41,11 @@ export class NotionOAuthProvider {
   }
 
   async tokens() {
-    return legacyPreferenceRepository.get(TOKENS_KEY);
+    return oauthStore.getTokens(PROVIDER);
   }
 
   async saveTokens(tokens) {
-    await legacyPreferenceRepository.set(TOKENS_KEY, withExpiry(tokens));
+    return oauthStore.saveTokens(PROVIDER, withExpiry(tokens));
   }
 
   async createAuthorizationUrl() {
@@ -90,27 +89,27 @@ export class NotionOAuthProvider {
     return tokens;
   }
 
-  async refreshTokens(refreshToken) {
-    const tokens = await this.requestToken({
+  async requestRefresh(refreshToken) {
+    return this.requestToken({
       grant_type: 'refresh_token',
       refresh_token: refreshToken,
     });
-    await this.saveTokens({ refresh_token: refreshToken, ...tokens });
-    return this.tokens();
   }
 
   async resolveTokens() {
-    return resolveOAuthTokens('notion', this);
+    return resolveOAuthTokens(PROVIDER, this);
   }
 
   async invalidateCredentials() {
-    await legacyPreferenceRepository.set(TOKENS_KEY, null);
-    await clearPendingOAuthState('notion');
+    await oauthStore.clear(PROVIDER);
   }
 }
 
-/** OAuth access token for NotionClient, or null when Notion OAuth is not connected. */
-export async function getNotionOAuthAccessToken() {
+/**
+ * OAuth access for NotionClient.
+ * @returns {Promise<{ status: 'connected'|'expired'|'disconnected', accessToken: string|null }>}
+ */
+export async function getNotionOAuthAccess() {
   const { status, tokens } = await new NotionOAuthProvider().resolveTokens();
-  return status === 'connected' ? tokens.access_token : null;
+  return { status, accessToken: status === 'connected' ? tokens.access_token : null };
 }

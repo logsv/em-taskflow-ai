@@ -1,17 +1,16 @@
 import axios from 'axios';
 import { AppError } from '../core/errors.js';
-import legacyPreferenceRepository from '../persistence/legacy/LegacyPreferenceRepository.js';
 import settingsService from '../services/settingsService.js';
+import oauthStore from './oauthStore.js';
 import {
   issueOAuthState,
-  clearPendingOAuthState,
   generateCodeVerifier,
   generateCodeChallenge,
   withExpiry,
   resolveOAuthTokens,
 } from './oauthShared.js';
 
-const TOKENS_KEY = 'mcp.github.oauth.tokens';
+const PROVIDER = 'github';
 const AUTHORIZE_URL = 'https://github.com/login/oauth/authorize';
 const TOKEN_URL = 'https://github.com/login/oauth/access_token';
 const DEFAULT_REDIRECT_URL = 'http://localhost:4000/api/mcp/github/oauth/callback';
@@ -46,11 +45,11 @@ export class GithubOAuthProvider {
   }
 
   async tokens() {
-    return legacyPreferenceRepository.get(TOKENS_KEY);
+    return oauthStore.getTokens(PROVIDER);
   }
 
   async saveTokens(tokens) {
-    await legacyPreferenceRepository.set(TOKENS_KEY, withExpiry(tokens));
+    return oauthStore.saveTokens(PROVIDER, withExpiry(tokens));
   }
 
   async createAuthorizationUrl() {
@@ -101,27 +100,27 @@ export class GithubOAuthProvider {
   }
 
   /** Only issued when the app has expiring user tokens enabled. */
-  async refreshTokens(refreshToken) {
-    const tokens = await this.requestToken({
+  async requestRefresh(refreshToken) {
+    return this.requestToken({
       grant_type: 'refresh_token',
       refresh_token: refreshToken,
     });
-    await this.saveTokens({ refresh_token: refreshToken, ...tokens });
-    return this.tokens();
   }
 
   async resolveTokens() {
-    return resolveOAuthTokens('github', this);
+    return resolveOAuthTokens(PROVIDER, this);
   }
 
   async invalidateCredentials() {
-    await legacyPreferenceRepository.set(TOKENS_KEY, null);
-    await clearPendingOAuthState('github');
+    await oauthStore.clear(PROVIDER);
   }
 }
 
-/** OAuth access token for GitHubClient, or null when GitHub OAuth is not connected. */
-export async function getGithubOAuthAccessToken() {
+/**
+ * OAuth access for GitHubClient.
+ * @returns {Promise<{ status: 'connected'|'expired'|'disconnected', accessToken: string|null }>}
+ */
+export async function getGithubOAuthAccess() {
   const { status, tokens } = await new GithubOAuthProvider().resolveTokens();
-  return status === 'connected' ? tokens.access_token : null;
+  return { status, accessToken: status === 'connected' ? tokens.access_token : null };
 }

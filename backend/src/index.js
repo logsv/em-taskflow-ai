@@ -2,7 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import apiRouter from './routes/api.js';
 import v1Router from './routes/v1/index.js';
-import { config, getServerConfig, getRuntimeConfig, getDatabaseConfig, getLlmConfig, getRagConfig, getAuthConfig, getWorkersConfig, validateConfig } from './config.js';
+import { config, getServerConfig, getRuntimeConfig, getDatabaseConfig, getLlmConfig, getRagConfig, getAuthConfig, getCredentialsConfig, getWorkersConfig, validateConfig } from './config.js';
 import { loadDotenv } from './core/dotenvLoad.js';
 import { initializeLLM } from './llm/index.js';
 import { initializeIngest } from './rag/index.js';
@@ -96,6 +96,10 @@ async function startServer() {
 
     if (config.env === 'production' && !getAuthConfig().token) {
       error('AUTH_TOKEN is required in production. Set a random value of at least 24 characters in backend/.env (for example: openssl rand -hex 32).');
+      process.exit(1);
+    }
+    if (config.env === 'production' && !getCredentialsConfig()?.encryptionKey) {
+      error('CREDENTIALS_ENC_KEY is required in production to encrypt integration OAuth tokens. Set a random value of at least 32 characters in backend/.env (for example: openssl rand -hex 32).');
       process.exit(1);
     }
     if (!getAuthConfig().token) {
