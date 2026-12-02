@@ -26,18 +26,7 @@ describe('ChatApplicationService', () => {
         },
       }),
     };
-    const service = new ChatApplicationService({
-      dbService,
-      agent,
-      notionOAuth: {
-        start: async () => null,
-        status: async () => ({ authorized: true }),
-      },
-      githubOAuth: {
-        start: async () => null,
-        status: async () => ({ authorized: true }),
-      },
-    });
+    const service = new ChatApplicationService({ dbService, agent });
 
     const result = await service.processChat({
       message: 'Hello',
@@ -66,49 +55,53 @@ describe('ChatApplicationService', () => {
     expect(result.feedbackToken).toBe(12);
   });
 
-  it('rewrites answer when GitHub OAuth is required for a GitHub-routed request', async () => {
+  it('passes the integrations the agent could not use to the UI as authRequired, keeping its answer', async () => {
     const dbService = {
       ensureThread: jasmine.createSpy('ensureThread').and.resolveTo({ id: 'th_999' }),
       saveMessage: jasmine.createSpy('saveMessage')
         .and.resolveTo({ id: 21 })
         .and.resolveTo({ id: 22 }),
     };
+    const authRequired = [{ provider: 'github', label: 'GitHub', reason: 'disconnected', blocking: true, authorizationUrl: 'https://example.test/github-auth' }];
     const agent = {
       processQuery: jasmine.createSpy('processQuery').and.resolveTo({
-        answer: 'Original answer',
+        answer: '### 🔌 Connect an integration to answer this',
         sources: [],
         meta: {
           decision: {
-            selectedPath: 'router+supervisor',
+            selectedPath: 'auth-required',
             routingPlan: { domains: ['github'] },
+            authRequired,
           },
         },
       }),
     };
-    const service = new ChatApplicationService({
-      dbService,
-      agent,
-      notionOAuth: {
-        start: async () => null,
-        status: async () => ({ authorized: true }),
-      },
-      githubOAuth: {
-        start: async () => null,
-        status: async () => ({ authorized: false, pendingAuthorizationUrl: 'https://example.test/github-auth' }),
-      },
-    });
+    const service = new ChatApplicationService({ dbService, agent });
 
     const result = await service.processChat({
       message: 'Show my PRs',
-      sessionContext: {
-        sessionId: 'sess_123',
-        threadId: 'th_999',
-      },
+      sessionContext: { sessionId: 'sess_123', threadId: 'th_999' },
       requestId: 'req_456',
     });
 
-    expect(result.answer).toContain('GitHub connection is required');
-    expect(result.meta.githubOAuth.required).toBe(true);
-    expect(result.meta.githubOAuth.authorizationUrl).toBe('https://example.test/github-auth');
+    expect(result.answer).toBe('### 🔌 Connect an integration to answer this');
+    expect(result.meta.authRequired).toEqual(authRequired);
+  });
+
+  it('adds no authRequired when every integration was usable', async () => {
+    const dbService = {
+      ensureThread: jasmine.createSpy('ensureThread').and.resolveTo({ id: 'th_1' }),
+      saveMessage: jasmine.createSpy('saveMessage').and.resolveTo({ id: 31 }),
+    };
+    const agent = {
+      processQuery: jasmine.createSpy('processQuery').and.resolveTo({
+        answer: 'PR list',
+        sources: [],
+        meta: { decision: { selectedPath: 'integration-supervisor', routingPlan: { domains: ['github'] } } },
+      }),
+    };
+    const result = await new ChatApplicationService({ dbService, agent }).processChat({ message: 'Show my PRs', requestId: 'r' });
+    expect(result.answer).toBe('PR list');
+    expect(result.meta.authRequired).toBeUndefined();
   });
 });

@@ -52,7 +52,8 @@ export class GithubOAuthProvider {
     return oauthStore.saveTokens(PROVIDER, withExpiry(tokens));
   }
 
-  async createAuthorizationUrl() {
+  /** @param {{ returnTo?: 'admin'|'chat' }} [opts] where the callback should send the user back */
+  async createAuthorizationUrl({ returnTo = 'admin' } = {}) {
     const { clientId } = this.clientCredentials();
     const codeVerifier = generateCodeVerifier();
     const { url } = await issueOAuthState('github', (state) => {
@@ -65,7 +66,7 @@ export class GithubOAuthProvider {
       authUrl.searchParams.set('code_challenge', generateCodeChallenge(codeVerifier));
       authUrl.searchParams.set('code_challenge_method', 'S256');
       return authUrl.toString();
-    }, { codeVerifier });
+    }, { codeVerifier, returnTo });
     return url;
   }
 

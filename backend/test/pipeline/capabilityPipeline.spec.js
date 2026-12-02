@@ -124,3 +124,48 @@ describe('Document search failure', () => {
     expect(res.answer).not.toContain('No matching document chunks');
   });
 });
+
+describe('Integration gate before tools run', () => {
+  let sinon;
+  let settingsService;
+  let db;
+  let savedEnv;
+
+  beforeEach(async () => {
+    sinon = (await import('sinon')).default;
+    settingsService = (await import('../../src/services/settingsService.js')).default;
+    const { stubOAuthStoreDb } = await import('../mocks/oauthStoreDb.js');
+    savedEnv = { ...process.env };
+    for (const k of ['GITHUB_TOKEN', 'JIRA_API_TOKEN', 'JIRA_BASE_URL', 'GITHUB_OAUTH_CLIENT_ID', 'GITHUB_OAUTH_CLIENT_SECRET']) delete process.env[k];
+    db = stubOAuthStoreDb(sinon);
+  });
+
+  afterEach(() => {
+    sinon.restore();
+    process.env = savedEnv;
+  });
+
+  it('skips the tools and asks to connect when no needed integration can be used', async () => {
+    sinon.stub(settingsService, 'getCachedSettings').returns({ mcp: { github: { owner: 'acme', repo: 'web', oauth: { clientId: 'gh-id', clientSecret: 'gh-secret' } }, jira: {}, notion: {} } });
+    const dora = spyOn(doraMetricsTool, 'invoke').and.resolveTo({ status: 'SUCCESS', data: { summary: 'should not run' } });
+    const { default: service } = await import('../../src/services/agentService.js');
+    const d = { reasons: [], ragMode: 'baseline', toolsUsed: [], provenance: [] };
+    const res = await service.runEnforcedPolicy('what are our DORA metrics', { domains: ['dora'], must_use_tools: true, allow_rag: false, confidence: 0.9 }, d, {});
+    expect(dora).not.toHaveBeenCalled();
+    expect(d.selectedPath).toBe('auth-required');
+    expect(d.authRequired[0]).toEqual(jasmine.objectContaining({ provider: 'github', reason: 'disconnected', blocking: true }));
+    expect(res.answer).toContain('Connect GitHub');
+    expect(db.pending.get('github').return_to).toBe('chat');
+  });
+
+  it('still runs the tools when another needed integration is usable, and returns the connect prompt', async () => {
+    sinon.stub(settingsService, 'getCachedSettings').returns({ mcp: { github: { token: 'ghp_static', owner: 'acme', repo: 'web' }, jira: { oauth: { clientId: 'jira-id' } }, notion: {} } });
+    const delivery = spyOn(deliveryBottlenecksTool, 'invoke').and.resolveTo({ status: 'SUCCESS', data: { summary: 'Delivery: 2 PRs open' } });
+    const { default: service } = await import('../../src/services/agentService.js');
+    const d = { reasons: [], ragMode: 'baseline', toolsUsed: [], provenance: [] };
+    const res = await service.runEnforcedPolicy('how is delivery', { domains: ['delivery'], must_use_tools: true, allow_rag: false, confidence: 0.9 }, d, {});
+    expect(delivery).toHaveBeenCalled();
+    expect(res.answer).toContain('Delivery: 2 PRs open');
+    expect(d.authRequired).toEqual([jasmine.objectContaining({ provider: 'jira', reason: 'disconnected', blocking: true })]);
+  });
+});

@@ -1,10 +1,11 @@
 import { NotionOAuthProvider } from './notionOAuthProvider.js';
 import { closeNotionMcp, getNotionTools } from './notion.js';
-import { consumeOAuthState, getPendingOAuthState, getOAuthConnectionDetails } from './oauthShared.js';
+import { consumeOAuthState, exchangeForPending, getPendingOAuthState, getOAuthConnectionDetails } from './oauthShared.js';
 import settingsService from '../services/settingsService.js';
 import { warn } from '../utils/logger.js';
 
-export async function startNotionOAuthFlow() {
+/** @param {{ returnTo?: 'admin'|'chat' }} [opts] */
+export async function startNotionOAuthFlow({ returnTo = 'admin' } = {}) {
   const provider = new NotionOAuthProvider();
   const { status } = await provider.resolveTokens();
   if (status === 'connected') {
@@ -14,7 +15,7 @@ export async function startNotionOAuthFlow() {
     };
   }
 
-  const authorizationUrl = await provider.createAuthorizationUrl();
+  const authorizationUrl = await provider.createAuthorizationUrl({ returnTo });
   return {
     status: 'redirect_required',
     authorizationUrl,
@@ -26,9 +27,9 @@ export async function completeNotionOAuthFlow(code, state) {
     throw new Error('Missing authorization code');
   }
 
-  await consumeOAuthState('notion', state);
+  const pending = await consumeOAuthState('notion', state);
   const provider = new NotionOAuthProvider();
-  const tokens = await provider.exchangeCodeForTokens(code);
+  const tokens = await exchangeForPending(pending, () => provider.exchangeCodeForTokens(code));
 
   // Force re-init with fresh tokens and verify tools can be loaded.
   await closeNotionMcp();
@@ -43,6 +44,7 @@ export async function completeNotionOAuthFlow(code, state) {
   }
   return {
     status: 'authorized',
+    returnTo: pending.returnTo,
     toolCount: tools.length,
     workspaceName: tokens.workspace_name || null,
   };

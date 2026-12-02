@@ -91,6 +91,35 @@ describe('MCP OAuth routes (/mcp/<provider>/oauth/*)', () => {
         expect(missing.headers.location).toBe(`http://localhost:3000/admin?tab=settings&${provider}_oauth=error&reason=missing_code`);
       });
 
+      it('a connection started from chat returns to /oauth/done on success, failure and decline', async () => {
+        const start = await request.get(`/api/v1/mcp/${provider}/oauth/start`).query({ return_to: 'chat' });
+        expect(db.pending.get(provider).return_to).toBe('chat');
+        const state = new URL(start.body.authorizationUrl).searchParams.get('state');
+        sinon.stub(axios, 'post').resolves({ data: { access_token: `${provider}-token` } });
+        sinon.stub(axios, 'get').resolves({ data: [{ id: 'cloud-1', url: 'https://acme.atlassian.net' }] });
+        const ok = await request.get(`/api/v1/mcp/${provider}/oauth/callback`).query({ code: 'abc', state });
+        expect(ok.headers.location).toBe(`http://localhost:3000/oauth/done?provider=${provider}&${provider}_oauth=success`);
+
+        sinon.restore();
+        sinon.stub(settingsService, 'getCachedSettings').callsFake(() => settings);
+        db = stubOAuthStoreDb(sinon);
+        const again = await request.get(`/api/v1/mcp/${provider}/oauth/start`).query({ return_to: 'chat' });
+        const state2 = new URL(again.body.authorizationUrl).searchParams.get('state');
+        sinon.stub(axios, 'post').rejects(Object.assign(new Error('Request failed with status code 401'), { response: { status: 401 } }));
+        const failed = await request.get(`/api/v1/mcp/${provider}/oauth/callback`).query({ code: 'abc', state: state2 });
+        expect(failed.headers.location).toBe(`http://localhost:3000/oauth/done?provider=${provider}&${provider}_oauth=error&reason=exchange_failed`);
+
+        await request.get(`/api/v1/mcp/${provider}/oauth/start`).query({ return_to: 'chat' });
+        const denied = await request.get(`/api/v1/mcp/${provider}/oauth/callback`).query({ error: 'access_denied' });
+        expect(denied.headers.location).toBe(`http://localhost:3000/oauth/done?provider=${provider}&${provider}_oauth=error&reason=denied`);
+        expect(db.pending.has(provider)).toBeFalse();
+      });
+
+      it('an unknown return_to falls back to Admin', async () => {
+        await request.get(`/api/v1/mcp/${provider}/oauth/start`).query({ return_to: 'https://evil.example' });
+        expect(db.pending.get(provider).return_to).toBe('admin');
+      });
+
       it('disconnect clears the stored token', async () => {
         db.seed(provider, { access_token: 'x' });
         const res = await request.post(`/api/v1/mcp/${provider}/oauth/disconnect`);

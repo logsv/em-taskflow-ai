@@ -7,6 +7,7 @@ import { apiUrl } from '../services/apiClient.js';
 import logger from '../utils/logger.js';
 import './Chat.css';
 import ProvenanceStrip from './ProvenanceStrip';
+import ConnectIntegrationCard from './ConnectIntegrationCard';
 
 function formatRelativeTime(dateInput) {
   if (!dateInput) return null;
@@ -49,6 +50,7 @@ function Chat({
   setUseAdvancedMode,
   sourcesMap,
   provenanceMap = {},
+  authRequiredMap = {},
   setSourcesMap,
   traceMap,
   runtime,
@@ -630,6 +632,15 @@ function Chat({
 
                     {role === 'assistant' && (
                       <ProvenanceStrip provenance={provenanceMap[idx]} onRefresh={triggerSync} refreshing={isSyncing} />
+                    )}
+
+                    {role === 'assistant' && authRequiredMap[idx] && (
+                      <ConnectIntegrationCard
+                        items={authRequiredMap[idx].items}
+                        question={authRequiredMap[idx].question}
+                        canResend={isLastMessage && !isRunning}
+                        onResend={sendMessage}
+                      />
                     )}
                     
                     {role === 'assistant' && hasContent && isMessageComplete && (
