@@ -89,3 +89,17 @@ This document records the foundational architectural decisions, rationale, and t
   4. No app code writes or reads the snapshot tables. GitHub issue sync is turned off, and `/api/v1/em/{dora,sprints,okrs}` answer "not stored". The tables stay in place (no `DROP`); removing them is a separate, agreed migration.
   5. PostgreSQL keeps app state only: settings, sessions and threads, team roster, SBI records, action items, audit runs, OAuth connections.
 - **Consequences**: No stale figures are presented as current. If Redis is down, a failed live call means no data. OKR key results, sprint velocity history and audit DORA/sprint figures show "not measured" until they are read live from Notion / Jira.
+
+---
+
+## 📜 ADR-011: One Summary Agent Writes the Final Answer for Tool-Backed Paths
+- **Status**: Accepted
+- **Context**: Each domain agent and tool wrote its own reader-facing text. Multi-domain answers were their summaries pasted together (`composeAnswer`). The supervisor path relied on its last message plus a keyword-gated LLM reformat (`buildEmResponse`). Answers read as several reports, not one.
+- **Decision**:
+  1. `backend/src/agent/summaryAgent.js` writes the final answer for the `capability-pipeline` and `integration-supervisor` paths. Input: the question, the deterministic draft (domain summaries) and the tools' structured data. Output: a schema-checked JSON answer (headline, answer, findings, risks, decisions, next steps) rendered as Markdown.
+  2. Local model only (`llmCall`, task `compose`, model from `llm/models.js`).
+  3. Every figure in the composed answer must appear in the draft, the tool data or the question (`pipeline/verifier.js`). Otherwise, or on any model failure, the deterministic draft is shown unchanged and `decision.summaryAgent.reason` records why.
+  4. Cached-data notices, unverified-figure warnings and the "Not included" list are copied from the draft verbatim.
+  5. Not used for the direct-LLM fast path, RAG answers (already one LLM answer, figure-checked), clarifications, abstentions or connect prompts.
+  6. `buildEmResponse` (`utils/responseFormatter.js`) is removed.
+- **Consequences**: One coherent answer per question, no new figures. One extra local LLM call on tool-backed paths. If the model is slow or down, answers fall back to the previous deterministic text.

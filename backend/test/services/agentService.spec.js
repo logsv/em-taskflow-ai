@@ -93,6 +93,30 @@ describe('Agent Service', () => {
       expect(result.meta.decision.toolsUsed.length).toBeGreaterThanOrEqual(2);
     });
 
+    it('writes one final answer with the summary agent from the tools\' drafts and data', async () => {
+      const { setSummaryAgentLlmForTests } = await import('../../src/agent/summaryAgent.js');
+      const llm = jasmine.createSpy('llm').and.resolveTo({
+        value: { headline: 'Team health', answer: 'DORA is Elite and there are no delivery blockers.', key_findings: [], risks: [], decisions_needed: [], next_steps: [] },
+        attempts: 1,
+      });
+      setSummaryAgentLlmForTests(llm);
+      try {
+        sandbox.stub(service, 'routeQueryPlan').resolves({ domains: ['dora', 'delivery'], must_use_tools: true, allow_rag: false, confidence: 0.95 });
+        sandbox.stub(doraMetricsTool, 'invoke').resolves({ status: 'SUCCESS', data: { summary: '### 📊 DORA Metrics Scorecard: Elite Performance' } });
+        sandbox.stub(deliveryBottlenecksTool, 'invoke').resolves({ status: 'SUCCESS', data: { summary: '### 🚀 Delivery Bottleneck Analysis: 0 Blockers' } });
+
+        const result = await service.processQuery('How is team delivery health?', { threadId: 'th_summary', checkIntegrationAuth: false });
+
+        expect(llm).toHaveBeenCalledTimes(1);
+        expect(llm.calls.mostRecent().args[0].messages[1].content).toContain('Elite Performance');
+        expect(result.answer).toContain('### Team health');
+        expect(result.answer).not.toContain('Delivery Bottleneck Analysis');
+        expect(result.meta.decision.summaryAgent).toEqual(jasmine.objectContaining({ composed: true }));
+      } finally {
+        setSummaryAgentLlmForTests(null);
+      }
+    });
+
     it('should return structured onboarding guidance for zero-hit RAG queries', async () => {
       const routingPlan = { domains: ['rag'], must_use_tools: false, allow_rag: true, confidence: 0.95 };
       sandbox.stub(service, 'routeQueryPlan').resolves(routingPlan);

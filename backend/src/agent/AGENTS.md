@@ -13,6 +13,10 @@
 4. Prompts live in `prompts.js`, not inline.
 5. Resolve people and repos with `resolveMemberTarget()` / `resolveGithubTarget()`. Never hard-code a user, repo or ticket key.
 
+## Summary agent (`summaryAgent.js`)
+
+Not a domain agent: no tool, no router domain, not built with `createMicroAgent()`. It writes the final answer for tool-backed paths (`capability-pipeline`, `integration-supervisor`) from the domain drafts and tool data through `llmCall` (task `compose`). Every figure must appear in that evidence, or the draft is returned (ADR-011). Domain summaries are its input; keep them factual and complete rather than polished. Its prompt is `SUMMARY_AGENT_SYSTEM_PROMPT` in `prompts.js`.
+
 ## Adding, removing or renaming a domain
 
 A domain key appears in several places that must stay in sync. Follow the `add-domain-agent` skill.
