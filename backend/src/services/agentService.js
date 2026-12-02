@@ -311,13 +311,20 @@ export class LangGraphAgentService {
     }
 
     // Integrations this plan needs live data from. Their connect prompts go back with the answer
-    // (decision.authRequired); the tools are skipped only when none of them can be used.
-    const neededIntegrations = requiredIntegrations(toArray(routingPlan?.domains));
+    // (decision.authRequired). The tools are skipped only when no planned domain can run: a domain
+    // can run when it needs no integration or at least one of its integrations is usable.
+    const plannedDomains = toArray(routingPlan?.domains);
+    const neededIntegrations = requiredIntegrations(plannedDomains);
     if (neededIntegrations.length > 0 && options.checkIntegrationAuth !== false) {
       const authRequired = await checkIntegrationAccess(neededIntegrations);
       if (authRequired.length > 0) decision.authRequired = authRequired;
       const blocked = authRequired.filter((r) => r.blocking);
-      if (blocked.length > 0 && blocked.length === neededIntegrations.length) {
+      const blockedSet = new Set(blocked.map((b) => b.provider));
+      const anyDomainRuns = plannedDomains.some((d) => {
+        const own = requiredIntegrations([d]);
+        return own.length === 0 || own.some((i) => !blockedSet.has(i));
+      });
+      if (blocked.length > 0 && !anyDomainRuns) {
         decision.selectedPath = "auth-required";
         decision.reasons.push(`auth_required:${blocked.map((b) => b.provider).join(",")}`);
         return { answer: describeBlockedIntegrations(blocked), sources: [] };

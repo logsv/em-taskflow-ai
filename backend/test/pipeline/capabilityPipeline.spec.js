@@ -169,3 +169,29 @@ describe('Integration gate before tools run', () => {
     expect(d.authRequired).toEqual([jasmine.objectContaining({ provider: 'jira', reason: 'disconnected', blocking: true })]);
   });
 });
+
+describe('Integration gate: a domain without integrations still runs', () => {
+  it('runs SBI even when GitHub and Jira are both unusable for the other domains', async () => {
+    const sinon = (await import('sinon')).default;
+    const settingsService = (await import('../../src/services/settingsService.js')).default;
+    const { stubOAuthStoreDb } = await import('../mocks/oauthStoreDb.js');
+    const savedEnv = { ...process.env };
+    for (const k of ['GITHUB_TOKEN', 'JIRA_API_TOKEN', 'JIRA_BASE_URL']) delete process.env[k];
+    stubOAuthStoreDb(sinon);
+    sinon.stub(settingsService, 'getCachedSettings').returns({ mcp: { github: {}, jira: {}, notion: {} } });
+    try {
+      const sbi = spyOn(sbiFeedbackTool, 'invoke').and.resolveTo({ status: 'SUCCESS', data: { summary: 'SBI card' } });
+      spyOn(doraMetricsTool, 'invoke').and.resolveTo({ status: 'SUCCESS', data: { summary: 'DORA unavailable' } });
+      const { default: service } = await import('../../src/services/agentService.js');
+      const d = { reasons: [], ragMode: 'baseline', toolsUsed: [], provenance: [] };
+      const res = await service.runEnforcedPolicy('dora and sbi feedback', { domains: ['dora', 'sbi'], must_use_tools: true, allow_rag: false, confidence: 0.9 }, d, {});
+      expect(sbi).toHaveBeenCalled();
+      expect(d.selectedPath).not.toBe('auth-required');
+      expect(res.answer).toContain('SBI card');
+      expect(d.authRequired.map((r) => r.provider)).toEqual(['github']);
+    } finally {
+      sinon.restore();
+      process.env = savedEnv;
+    }
+  });
+});
