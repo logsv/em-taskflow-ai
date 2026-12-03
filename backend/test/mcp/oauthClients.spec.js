@@ -50,10 +50,15 @@ describe('Integration clients use connected OAuth tokens', () => {
       expect(factory.firstCall.args[0].Authorization).toBe('Bearer gho_oauth');
     });
 
-    it('falls back to the PAT when the OAuth token expired and cannot refresh', async () => {
+    it('falls back to the PAT when the OAuth token expired and cannot refresh, and flags the reconnect', async () => {
       db.seed('github', { access_token: 'gho_old', expires_at: Date.now() - 1000 });
       const creds = await new GitHubClient().resolveCredentials();
       expect(creds.authHeader).toBe('token ghp_static');
+      expect(creds.oauthWarning).toBe('reconnect_required');
+    });
+
+    it('does not flag a reconnect when OAuth was never connected', async () => {
+      expect((await new GitHubClient().resolveCredentials()).oauthWarning).toBeUndefined();
     });
   });
 
@@ -86,12 +91,13 @@ describe('Integration clients use connected OAuth tokens', () => {
       }));
     });
 
-    it('stays on the API token when no accessible site is known', async () => {
+    it('stays on the API token and flags a reconnect when no accessible site is known', async () => {
       db.seed('jira', { access_token: 'jira-oauth' });
       sinon.stub(axios, 'get').resolves({ data: [] });
       const creds = await new JiraClient().resolveCredentials();
       expect(creds.url).toBe('https://acme.atlassian.net');
       expect(creds.authHeader).toMatch(/^Basic /);
+      expect(creds.oauthWarning).toBe('reconnect_required');
     });
 
     it('keeps explicit credentials', async () => {

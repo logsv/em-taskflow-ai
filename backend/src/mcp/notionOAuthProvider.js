@@ -113,8 +113,3 @@ export async function getNotionOAuthAccess() {
   const { status, tokens } = await new NotionOAuthProvider().resolveTokens();
   return { status, accessToken: status === 'connected' ? tokens.access_token : null };
 }
-
-/** Previous helper, kept until NotionClient moves to getNotionOAuthAccess (next PR). */
-export async function getNotionOAuthAccessToken() {
-  return (await getNotionOAuthAccess()).accessToken;
-}

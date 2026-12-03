@@ -196,21 +196,23 @@ export class JiraOAuthProvider {
 
 /**
  * OAuth access for JiraClient: Bearer token plus the api.atlassian.com base URL of the connected
- * site, or null when Jira OAuth cannot be used (JiraClient then uses the static API token).
+ * site. `status` is 'error' when the token reaches no Jira site.
  * @param {string} [preferredSiteUrl] the configured Jira site, used to pick among several sites
+ * @returns {Promise<{ status: 'connected'|'expired'|'disconnected'|'error', accessToken?: string, baseUrl?: string, siteUrl?: string }>}
  */
 export async function getJiraOAuthAccess(preferredSiteUrl = '') {
   const provider = new JiraOAuthProvider();
   const { status, tokens } = await provider.resolveTokens();
-  if (status !== 'connected') return null;
+  if (status !== 'connected') return { status };
 
   const resources = await provider.ensureAccessibleResources(tokens.access_token);
   const normalize = (u) => String(u || '').replace(/\/$/, '').toLowerCase();
   const site = (Array.isArray(resources) ? resources : [])
     .find((r) => preferredSiteUrl && normalize(r.url) === normalize(preferredSiteUrl)) || resources?.[0];
-  if (!site?.id) return null;
+  if (!site?.id) return { status: 'error' };
 
   return {
+    status: 'connected',
     accessToken: tokens.access_token,
     baseUrl: `https://api.atlassian.com/ex/jira/${site.id}`,
     siteUrl: site.url,
