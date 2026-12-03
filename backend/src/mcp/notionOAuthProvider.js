@@ -48,7 +48,8 @@ export class NotionOAuthProvider {
     return oauthStore.saveTokens(PROVIDER, withExpiry(tokens));
   }
 
-  async createAuthorizationUrl() {
+  /** @param {{ returnTo?: 'admin'|'chat' }} [opts] where the callback should send the user back */
+  async createAuthorizationUrl({ returnTo = 'admin' } = {}) {
     const { clientId } = this.clientCredentials();
     const { url } = await issueOAuthState('notion', (state) => {
       const authUrl = new URL(AUTHORIZE_URL);
@@ -58,7 +59,7 @@ export class NotionOAuthProvider {
       authUrl.searchParams.set('redirect_uri', this.redirectUrl);
       authUrl.searchParams.set('state', state);
       return authUrl.toString();
-    });
+    }, { returnTo });
     return url;
   }
 

@@ -98,7 +98,8 @@ export class JiraOAuthProvider {
     return resources;
   }
 
-  async createAuthorizationUrl() {
+  /** @param {{ returnTo?: 'admin'|'chat' }} [opts] where the callback should send the user back */
+  async createAuthorizationUrl({ returnTo = 'admin' } = {}) {
     const clientInfo = await this.clientInformation();
     const clientId = clientInfo?.client_id || this.oauthConfig.clientId;
     if (!clientId) {
@@ -118,7 +119,7 @@ export class JiraOAuthProvider {
       authUrl.searchParams.set('code_challenge', generateCodeChallenge(codeVerifier));
       authUrl.searchParams.set('code_challenge_method', 'S256');
       return authUrl.toString();
-    }, { codeVerifier });
+    }, { codeVerifier, returnTo });
     return url;
   }
 

@@ -29,6 +29,7 @@ import {
   disconnectNotionOAuth,
 } from '../../mcp/notionOAuth.js';
 import { recordHandledError } from '../../core/safe.js';
+import { getPendingOAuthState, clearPendingOAuthState, normalizeReturnTo } from '../../mcp/oauthShared.js';
 import { warn } from '../../utils/logger.js';
 import { sendError } from '../../middleware/errorHandler.js';
 import { renderPrometheus } from '../../core/metrics.js';
@@ -56,28 +57,34 @@ const oauthProviders = {
 /**
  * OAuth callbacks are top-level redirects from the provider: SameSite=Strict cookies are not
  * sent on them, so they must stay public. They only accept a one-time code plus the single-use
- * `state` issued by /start, and always redirect back to Admin Settings with a fixed outcome.
+ * `state` issued by /start, and always redirect with a fixed outcome: back to Admin Settings, or,
+ * for a connection started from chat, to /oauth/done (a page that tells the chat window and closes).
  */
 function oauthCallbackHandler(name, complete) {
   return async (req, res) => {
     const frontendBase = process.env.FRONTEND_URL || 'http://localhost:3000';
-    const back = (outcome, reason) => res.redirect(
-      `${frontendBase}/admin?tab=settings&${name}_oauth=${outcome}${reason ? `&reason=${reason}` : ''}`,
-    );
+    const back = (outcome, reason, returnTo = 'admin') => {
+      const query = `${name}_oauth=${outcome}${reason ? `&reason=${reason}` : ''}`;
+      return res.redirect(returnTo === 'chat'
+        ? `${frontendBase}/oauth/done?provider=${name}&${query}`
+        : `${frontendBase}/admin?tab=settings&${query}`);
+    };
     const { code, state, error: providerError } = req.query;
     if (providerError) {
       warn({ module: 'routes.v1', action: `${name}OAuthCallback`, providerError: String(providerError).slice(0, 64) }, `${name} OAuth was declined or failed at the provider`);
-      return back('error', 'denied');
+      const pending = await getPendingOAuthState(name).catch((e) => { recordHandledError(`routes.v1.${name}OAuthCallback.pending`, e); return null; });
+      await clearPendingOAuthState(name).catch((e) => recordHandledError(`routes.v1.${name}OAuthCallback.clear`, e));
+      return back('error', 'denied', normalizeReturnTo(pending?.returnTo));
     }
     if (!code || typeof code !== 'string') {
       return back('error', 'missing_code');
     }
     try {
-      await complete(code, typeof state === 'string' ? state : '');
-      return back('success');
+      const result = await complete(code, typeof state === 'string' ? state : '');
+      return back('success', null, normalizeReturnTo(result?.returnTo));
     } catch (error) {
       recordHandledError(`routes.v1.${name}OAuthCallback`, error);
-      return back('error', error?.code === 'OAUTH_STATE_INVALID' ? 'invalid_state' : 'exchange_failed');
+      return back('error', error?.code === 'OAUTH_STATE_INVALID' ? 'invalid_state' : 'exchange_failed', normalizeReturnTo(error?.returnTo));
     }
   };
 }
@@ -97,7 +104,7 @@ router.use('/', emRouter);
 for (const [name, flow] of Object.entries(oauthProviders)) {
   router.get(`/mcp/${name}/oauth/start`, async (req, res) => {
     try {
-      const result = await flow.start();
+      const result = await flow.start({ returnTo: normalizeReturnTo(req.query.return_to) });
       res.json({ success: true, ...result });
     } catch (error) {
       return sendError(req, res, error, `${name}OAuth.start`);

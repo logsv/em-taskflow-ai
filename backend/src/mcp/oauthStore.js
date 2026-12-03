@@ -145,18 +145,19 @@ export const oauthStore = {
     await db.deleteOAuthPendingState(provider);
   },
 
-  async setPending(provider, { state, url, codeVerifier = null }) {
+  async setPending(provider, { state, url, codeVerifier = null, returnTo = null }) {
     await db.setOAuthPendingState(provider, {
       stateHash: hashState(state),
       codeVerifierEnc: encryptSecret(codeVerifier),
       authorizationUrl: url,
+      returnTo,
     });
   },
 
-  /** @returns {Promise<{ url: string, createdAt: number, stateHash: string } | null>} */
+  /** @returns {Promise<{ url: string, createdAt: number, stateHash: string, returnTo: string|null } | null>} */
   async getPending(provider) {
     const row = await db.getOAuthPendingState(provider);
-    return row ? { url: row.authorization_url, createdAt: new Date(row.created_at).getTime(), stateHash: row.state_hash } : null;
+    return row ? { url: row.authorization_url, createdAt: new Date(row.created_at).getTime(), stateHash: row.state_hash, returnTo: row.return_to || null } : null;
   },
 
   /** Remove and return the pending request (single use), with the decrypted PKCE verifier. */
@@ -167,6 +168,7 @@ export const oauthStore = {
       url: row.authorization_url,
       createdAt: new Date(row.created_at).getTime(),
       stateHash: row.state_hash,
+      returnTo: row.return_to || null,
       codeVerifier: decryptSecret(row.code_verifier_enc),
     };
   },

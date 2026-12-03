@@ -13,11 +13,19 @@ import { recordHandledError } from '../core/safe.js';
 export const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const REFRESH_SKEW_MS = 60 * 1000;
 
+/** Where an authorization request was started; the callback returns there. */
+export const OAUTH_RETURN_TARGETS = ['admin', 'chat'];
+
+export function normalizeReturnTo(value) {
+  return OAUTH_RETURN_TARGETS.includes(value) ? value : 'admin';
+}
+
 export class OAuthStateError extends Error {
-  constructor(message) {
+  constructor(message, { returnTo = null } = {}) {
     super(message);
     this.name = 'OAuthStateError';
     this.code = 'OAUTH_STATE_INVALID';
+    this.returnTo = returnTo;
   }
 }
 
@@ -33,12 +41,12 @@ export function generateCodeChallenge(verifier) {
  * Creates and stores a fresh `state` for `provider`, replacing any earlier pending request.
  * @param {string} provider
  * @param {(state: string) => string} buildUrl builds the authorization URL for this state
- * @param {{ codeVerifier?: string }} [extra] stored (encrypted) alongside
+ * @param {{ codeVerifier?: string, returnTo?: 'admin'|'chat' }} [extra] stored alongside (verifier encrypted)
  */
 export async function issueOAuthState(provider, buildUrl, extra = {}) {
   const state = crypto.randomBytes(16).toString('hex');
   const url = buildUrl(state);
-  await oauthStore.setPending(provider, { state, url, codeVerifier: extra.codeVerifier || null });
+  await oauthStore.setPending(provider, { state, url, codeVerifier: extra.codeVerifier || null, returnTo: normalizeReturnTo(extra.returnTo) });
   return { state, url };
 }
 
@@ -54,23 +62,34 @@ export async function getPendingOAuthState(provider, now = Date.now()) {
 
 /**
  * Validates `state` from the callback and consumes the pending request (single use).
- * @returns {Promise<{ url: string, createdAt: number, codeVerifier: string|null }>}
- * @throws {OAuthStateError}
+ * @returns {Promise<{ url: string, createdAt: number, codeVerifier: string|null, returnTo: 'admin'|'chat' }>}
+ * @throws {OAuthStateError} carries `returnTo` of the consumed request, when there was one
  */
 export async function consumeOAuthState(provider, state, now = Date.now()) {
   const pending = await oauthStore.takePending(provider);
   if (!pending?.stateHash) {
-    throw new OAuthStateError(`No pending ${provider} OAuth request. Start the connection again from Admin Settings.`);
+    throw new OAuthStateError(`No pending ${provider} OAuth request. Start the connection again.`);
   }
+  const returnTo = normalizeReturnTo(pending.returnTo);
   const expected = Buffer.from(pending.stateHash, 'hex');
   const received = Buffer.from(hashState(state), 'hex');
   if (!state || expected.length !== received.length || !crypto.timingSafeEqual(expected, received)) {
-    throw new OAuthStateError(`${provider} OAuth state did not match. Start the connection again from Admin Settings.`);
+    throw new OAuthStateError(`${provider} OAuth state did not match. Start the connection again.`, { returnTo });
   }
   if (!isPendingFresh(pending, now)) {
-    throw new OAuthStateError(`${provider} OAuth request expired. Start the connection again from Admin Settings.`);
+    throw new OAuthStateError(`${provider} OAuth request expired. Start the connection again.`, { returnTo });
   }
-  return { url: pending.url, createdAt: pending.createdAt, codeVerifier: pending.codeVerifier };
+  return { url: pending.url, createdAt: pending.createdAt, codeVerifier: pending.codeVerifier, returnTo };
+}
+
+/** Run the code exchange for a consumed request; errors carry its `returnTo` for the callback redirect. */
+export async function exchangeForPending(pending, fn) {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err && typeof err === 'object') err.returnTo = pending?.returnTo || 'admin';
+    throw err;
+  }
 }
 
 export async function clearPendingOAuthState(provider) {
