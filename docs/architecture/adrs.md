@@ -76,3 +76,16 @@ This document records the foundational architectural decisions, rationale, and t
   2. Maintain legacy unversioned `/api/*` as an aliased backward-compatibility proxy emitting HTTP `Deprecation: true`, `Sunset`, and `Link: </api/v1/...>; rel="successor-version"` headers alongside `X-API-Version: v1`.
   3. Centralize frontend API communication via `apiClient.js`.
 - **Consequences**: Non-breaking zero-downtime migrations and clean Swagger UI exploration.
+
+---
+
+## 📜 ADR-010: Live Integration Reads with a 5-Minute Redis Copy (No PostgreSQL Snapshots)
+- **Status**: Accepted
+- **Context**: Agent tools fell back to PostgreSQL snapshot tables (`github_issues`, `dora_snapshots`, `sprint_analytics`, `okr_tracker`) when a live call failed. Nothing in the app kept most of them current, so answers could show old data as if it were today's.
+- **Decision**:
+  1. Agent tools read Jira, Notion, GitHub, Google Calendar and Slack live (`safeExecuteMCPTool` / integration clients).
+  2. The tool harness saves every usable live result in Redis (`backend/src/cache/toolResultCache.js`, key = tool + source + arguments) for at most 300 seconds, and serves it only when the next live call fails. The answer states when that result was cached.
+  3. With no live answer and no cached result, a source reports "unavailable". `dbCacheFallback` may only return local app state (team roster, saved SBI feedback, built-in baseline) or that marker, never a snapshot table.
+  4. No app code writes or reads the snapshot tables. GitHub issue sync is turned off, and `/api/v1/em/{dora,sprints,okrs}` answer "not stored". The tables stay in place (no `DROP`); removing them is a separate, agreed migration.
+  5. PostgreSQL keeps app state only: settings, sessions and threads, team roster, SBI records, action items, audit runs, OAuth connections.
+- **Consequences**: No stale figures are presented as current. If Redis is down, a failed live call means no data. OKR key results, sprint velocity history and audit DORA/sprint figures show "not measured" until they are read live from Notion / Jira.
