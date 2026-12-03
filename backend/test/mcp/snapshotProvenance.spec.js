@@ -43,9 +43,10 @@ describe('PostgreSQL snapshot fallbacks carry the snapshot\'s own timestamp', ()
       expect(newestSnapshotTime([{}], ['created_at'])).toBeNull();
     });
 
-    it('createProvenanceNotice states the snapshot time instead of a raw value or "now"', () => {
-      expect(createProvenanceNotice(true, SNAP)).toContain('From the snapshot of 2026-11-28 14:02 UTC');
-      expect(createProvenanceNotice(true, null)).toContain('snapshot time unknown');
+    it('createProvenanceNotice states when a cached live result was stored, never "now" or PostgreSQL', () => {
+      expect(createProvenanceNotice(true, SNAP)).toContain('From the cached live result of 2026-11-28 14:02 UTC');
+      expect(createProvenanceNotice(true, SNAP)).not.toContain('PostgreSQL');
+      expect(createProvenanceNotice(true, null)).toContain('cached live result (time unknown)');
     });
   });
 
@@ -83,13 +84,6 @@ describe('PostgreSQL snapshot fallbacks carry the snapshot\'s own timestamp', ()
   });
 
   describe('agent dbCacheFallbacks report the row timestamp, never the current time', () => {
-    it('dora uses the dora_snapshots row created_at', async () => {
-      spyOn(databaseService, 'getDoraSnapshots').and.resolveTo([{ deployment_frequency: 3, lead_time_hours: 20, change_failure_rate: 10, mttr_hours: 2, created_at: new Date(SNAP) }]);
-      spyOn(databaseService, 'getGithubIssues').and.resolveTo([]);
-      const data = await doraMetricsTool.dbCacheFallback('github', {});
-      expect(data.synced_at).toBe(SNAP);
-    });
-
     it('okr uses the newest okr_tracker row, or null when rows have no timestamp', async () => {
       spyOn(databaseService, 'getOkrRecords').and.returnValues(
         Promise.resolve([{ id: 1, objective: 'o', key_result: 'k', target_value: 10, current_value: 5, created_at: SNAP }]),
@@ -111,5 +105,23 @@ describe('PostgreSQL snapshot fallbacks carry the snapshot\'s own timestamp', ()
       spyOn(databaseService, method).and.resolveTo([]);
       expect((await roadmapAlignmentTool.dbCacheFallback('default', { quarter: 'Q4' })).synced_at).toBeNull();
     });
+  });
+  describe('agent fallbacks read no snapshot table and claim no time (ADR-010)', () => {
+    const SNAPSHOT_READS = ['getDoraSnapshots', 'getGithubIssues', 'getOkrRecords', 'getSprintAnalytics'];
+    let reads;
+
+    beforeEach(() => {
+      reads = SNAPSHOT_READS.filter((m) => typeof databaseService[m] === 'function')
+        .map((m) => spyOn(databaseService, m).and.resolveTo([{ created_at: SNAP }]));
+      if (typeof databaseService.getOkrsByQuarter === 'function') reads.push(spyOn(databaseService, 'getOkrsByQuarter').and.resolveTo([{ created_at: SNAP }]));
+    });
+
+    const expectNoSnapshot = (data) => {
+      expect(data.data_source).toBe('none');
+      expect(data.synced_at).toBeUndefined();
+      for (const r of reads) expect(r).not.toHaveBeenCalled();
+    };
+
+    it('dora', async () => expectNoSnapshot(await doraMetricsTool.dbCacheFallback('github', {})));
   });
 });

@@ -3,8 +3,10 @@ import { z } from 'zod';
 import config, { getAgentConfig, getMcpConfig } from '../config.js';
 import { info, warn, error } from '../utils/logger.js';
 import { createSpan } from '../utils/tracer.js';
-import { provenanceFor, outcomeFrom } from '../core/types.js';
+import { provenanceFor, outcomeFrom, REDIS_CACHE_TIER } from '../core/types.js';
 import { incCounter } from '../core/metrics.js';
+import { saveToolResult, readToolResult } from '../cache/toolResultCache.js';
+import { background } from '../core/safe.js';
 
 export const commonHarnessSchema = z.object({
   sources: z.array(z.string()).default(['default']),
@@ -61,11 +63,28 @@ export function snapshotLabel(value) {
   return when ? `From the snapshot of ${when}` : 'From a stored snapshot (snapshot time unknown)';
 }
 
-const SNAPSHOT_LABEL_RE = /From the snapshot of |snapshot time unknown/;
+/**
+ * Reader-facing label for a cached live result: "From the cached live result of 2026-11-28 14:02 UTC".
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function cachedResultLabel(value) {
+  const when = formatSnapshotTime(value);
+  return when ? `From the cached live result of ${when}` : 'From a cached live result (time unknown)';
+}
 
-/** A source answered from a PostgreSQL snapshot row (not live, not a built-in baseline, not empty). */
+const SNAPSHOT_LABEL_RE = /From the snapshot of |snapshot time unknown|From the cached live result of |cached live result \(time unknown\)/;
+
+/** A source answered from stored data: the Redis copy of a live result, or a local PostgreSQL row. */
 function isPostgresSnapshot(p) {
-  return p.mode === 'snapshot' && String(p.dataSource || '').startsWith('postgres_');
+  return p.mode === 'snapshot' && (p.dataSource === 'redis_cache' || String(p.dataSource || '').startsWith('postgres_'));
+}
+
+/** True when a live result has something worth caching (not an empty or unavailable marker). */
+function isCacheable(data) {
+  if (!data || typeof data !== 'object' || data.error) return false;
+  if (data.data_source === 'none' || data.data_source === 'empty') return false;
+  return !data.data_availability || data.data_availability === 'ok';
 }
 
 /**
@@ -78,7 +97,7 @@ export function labelSnapshots(provenance, summary) {
   for (const p of provenance) {
     if (!isPostgresSnapshot(p)) continue;
     p.snapshotAt = toSnapshotIso(p.asOf);
-    p.snapshotLabel = snapshotLabel(p.asOf);
+    p.snapshotLabel = p.dataSource === 'redis_cache' ? cachedResultLabel(p.asOf) : snapshotLabel(p.asOf);
     const note = `${p.snapshotLabel} (${p.dataSource}).`;
     if (!notes.includes(note)) notes.push(note);
   }
@@ -151,6 +170,7 @@ export function createDeterministicToolHarness({
 
           let srcResult = null;
           let tierUsed = 'NONE';
+          let cachedAt = null;
 
           if (fetchFreshData) {
             // TIER 1: MCP Client Adapter
@@ -174,14 +194,34 @@ export function createDeterministicToolHarness({
             }
           }
 
-          // TIER 3: PostgreSQL Database Cache Snapshot Fallback
+          // Keep a short-lived copy of usable live results (Redis, at most 5 minutes; ADR-010).
+          if (srcResult && isCacheable(srcResult)) {
+            background(`mcp.harness.${name}.cacheSave`, () => saveToolResult(name, resolvedSrc, inputArgs, srcResult));
+          }
+
+          // TIER 3: the cached live result, when the live call failed
+          if (!srcResult) {
+            const cached = await readToolResult(name, resolvedSrc, inputArgs);
+            if (cached) {
+              // Mark it so agents never present it as fresh: is_cached + when it was cached.
+              srcResult = cached.data && typeof cached.data === 'object'
+                ? { ...cached.data, is_cached: true, cached_at: cached.cachedAt }
+                : cached.data;
+              cachedAt = cached.cachedAt;
+              tierUsed = REDIS_CACHE_TIER;
+              staleDataWarning = true;
+            }
+          }
+
+          // TIER 4: local data only (roster, saved feedback, built-in baseline) or an
+          // "unavailable" marker. Never a snapshot of an external system.
           if (!srcResult) {
             try {
               srcResult = await dbCacheFallback(resolvedSrc, inputArgs);
               tierUsed = 'TIER_3_DB_CACHE';
               staleDataWarning = true;
             } catch (err) {
-              error(`Harness '${name}' Tier 3 DB Cache failed for source '${resolvedSrc}': ${err.message}`);
+              error(`Harness '${name}' local fallback failed for source '${resolvedSrc}': ${err.message}`);
               srcResult = { error: err.message };
             }
           }
@@ -189,6 +229,7 @@ export function createDeterministicToolHarness({
           sourceResults[src] = {
             data: srcResult,
             tierUsed,
+            ...(cachedAt ? { cachedAt } : {}),
           };
         }),
       );
@@ -205,7 +246,7 @@ export function createDeterministicToolHarness({
       }
 
       // 4. Provenance: where each source's data came from and how fresh it is.
-      const provenance = Object.entries(sourceResults).map(([src, r]) => provenanceFor(src, r.tierUsed, r.data));
+      const provenance = Object.entries(sourceResults).map(([src, r]) => provenanceFor(src, r.tierUsed, r.data, { cachedAt: r.cachedAt }));
       const labelledSummary = labelSnapshots(provenance, finalPayload?.summary);
       if (!computeFailed && finalPayload && typeof finalPayload === 'object' && labelledSummary !== finalPayload.summary) {
         finalPayload.summary = labelledSummary;
