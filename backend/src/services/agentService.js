@@ -7,7 +7,8 @@ import { getRouterChain } from "../agent/llmRouter.js";
 import { getGithubMCPTools, getGoogleMCPTools, getJiraMCPTools, getNotionMCPTools } from "../mcp/index.js";
 import { buildEmResponse } from "../utils/responseFormatter.js";
 import { runCapabilityPipeline } from "../pipeline/capabilityPipeline.js";
-import { listCapabilities } from "../capabilities/registry.js";
+import { listCapabilities, requiredIntegrations } from "../capabilities/registry.js";
+import { checkIntegrationAccess, describeBlockedIntegrations } from "../mcp/integrationAuth.js";
 import { applyFigureCheck, evidenceTextsFromDocs } from "../pipeline/verifier.js";
 import { getTracerCallbacks, createEndToEndTrace, createSpan, flushTracerCallbacks } from "../utils/tracer.js";
 import { info, warn, error } from "../utils/logger.js";
@@ -307,6 +308,27 @@ export class LangGraphAgentService {
       decision.selectedPath = routingPlan?.intent_type === "CONTEXTUAL_SYNTHESIS" ? "contextual-synthesis" : "direct-llm-fastpath";
       info({ module: "agentService", action: "fastPathExecution", selectedPath: decision.selectedPath, querySnippet: query.slice(0, 40) }, `Fast-path execution (${decision.selectedPath}) for query`);
       return this.runLlmExecutor(query, options);
+    }
+
+    // Integrations this plan needs live data from. Their connect prompts go back with the answer
+    // (decision.authRequired). The tools are skipped only when no planned domain can run: a domain
+    // can run when it needs no integration or at least one of its integrations is usable.
+    const plannedDomains = toArray(routingPlan?.domains);
+    const neededIntegrations = requiredIntegrations(plannedDomains);
+    if (neededIntegrations.length > 0 && options.checkIntegrationAuth !== false) {
+      const authRequired = await checkIntegrationAccess(neededIntegrations);
+      if (authRequired.length > 0) decision.authRequired = authRequired;
+      const blocked = authRequired.filter((r) => r.blocking);
+      const blockedSet = new Set(blocked.map((b) => b.provider));
+      const anyDomainRuns = plannedDomains.some((d) => {
+        const own = requiredIntegrations([d]);
+        return own.length === 0 || own.some((i) => !blockedSet.has(i));
+      });
+      if (blocked.length > 0 && !anyDomainRuns) {
+        decision.selectedPath = "auth-required";
+        decision.reasons.push(`auth_required:${blocked.map((b) => b.provider).join(",")}`);
+        return { answer: describeBlockedIntegrations(blocked), sources: [] };
+      }
     }
 
     const requiresWorkspaceDomains = this.requiresWorkspaceDomains(routingPlan);
