@@ -1,14 +1,6 @@
 import agentService from '../../services/agentService.js';
 import threadRepository from '../../persistence/thread/ThreadRepository.js';
 import messageRepository from '../../persistence/message/MessageRepository.js';
-import {
-  startNotionOAuthFlow,
-  getNotionOAuthStatus,
-} from '../../mcp/notionOAuth.js';
-import {
-  startGithubOAuthFlow,
-  getGithubOAuthStatus,
-} from '../../mcp/githubOAuth.js';
 
 import preRouterRewriter from '../../services/preRouterRewriter.js';
 import episodicMemoryService from '../../services/episodicMemory.js';
@@ -37,20 +29,10 @@ export class ChatApplicationService {
     messageRepo = null,
     dbService = null,
     agent = agentService,
-    notionOAuth = {
-      start: startNotionOAuthFlow,
-      status: getNotionOAuthStatus,
-    },
-    githubOAuth = {
-      start: startGithubOAuthFlow,
-      status: getGithubOAuthStatus,
-    },
   } = {}) {
     this.threadRepo = threadRepo || createThreadRepoAdapter(dbService);
     this.messageRepo = messageRepo || createMessageRepoAdapter(dbService);
     this.agentService = agent;
-    this.notionOAuth = notionOAuth;
-    this.githubOAuth = githubOAuth;
   }
 
   normalizeAttachments(message = '', attachments = []) {
@@ -110,25 +92,9 @@ export class ChatApplicationService {
     const routingPlan = decision.routingPlan || {};
     const routedDomains = Array.isArray(routingPlan.domains) ? routingPlan.domains : [];
 
-    let notionOAuth = null;
-    let githubOAuth = null;
-    const requiresToolAuth = routingPlan.must_use_tools !== false && (routedDomains.includes('github') || routedDomains.includes('notion'));
-    if (requiresToolAuth) {
-      notionOAuth = await this.resolveNotionOAuth();
-      githubOAuth = await this.resolveGithubOAuth();
-
-      const githubIntent = routedDomains.includes('github');
-      const notionIntent = routedDomains.includes('notion');
-      if (githubIntent && githubOAuth?.required) {
-        result.answer = githubOAuth.authorizationUrl
-          ? 'GitHub connection is required before I can fetch your repositories/issues/PRs. Use the Connect GitHub link in chat, then retry your query.'
-          : `GitHub connection is required before I can fetch your repositories/issues/PRs. ${githubOAuth.error || 'Complete GitHub OAuth setup and retry.'}`;
-      } else if (notionIntent && notionOAuth?.required) {
-        result.answer = 'Notion connection is required before I can fetch workspace insights. Use the Connect Notion link in chat, then retry your query.';
-      } else if (notionIntent && notionOAuth?.startError && !notionOAuth?.required) {
-        result.answer = `Notion connection is required before I can fetch workspace insights. ${notionOAuth.startError}`;
-      }
-    }
+    // Integrations the question needed but could not use, checked by agentService before any
+    // tool ran. The chat UI shows a Connect card for each and re-asks once a connection succeeds.
+    const authRequired = Array.isArray(decision.authRequired) ? decision.authRequired : [];
 
     const sources = Array.isArray(result.sources)
       ? result.sources.map((doc) => ({
@@ -213,16 +179,7 @@ export class ChatApplicationService {
       feedbackToken: assistantMessageRecord.id,
       meta: {
         ...(result.meta || {}),
-        ...(notionOAuth?.required ? { notionOAuth: { required: true, authorizationUrl: notionOAuth.authorizationUrl } } : {}),
-        ...(githubOAuth?.required
-          ? {
-              githubOAuth: {
-                required: true,
-                authorizationUrl: githubOAuth.authorizationUrl || null,
-                ...(githubOAuth.error ? { error: githubOAuth.error } : {}),
-              },
-            }
-          : {}),
+        ...(authRequired.length > 0 ? { authRequired } : {}),
       },
       requestId,
     };
@@ -249,68 +206,6 @@ export class ChatApplicationService {
     });
   }
 
-  async resolveNotionOAuth() {
-    let startError = null;
-    try {
-      let oauthStatus = await this.notionOAuth.status();
-      if (!oauthStatus?.authorized && !oauthStatus?.pendingAuthorizationUrl) {
-        await this.notionOAuth.start().catch((error) => {
-          startError = error?.message || String(error);
-          return null;
-        });
-        oauthStatus = await this.notionOAuth.status();
-      }
-      if (oauthStatus?.pendingAuthorizationUrl && !oauthStatus?.authorized) {
-        return {
-          required: true,
-          authorizationUrl: oauthStatus.pendingAuthorizationUrl,
-          startError,
-        };
-      }
-      return {
-        required: false,
-        authorizationUrl: null,
-        startError,
-      };
-    } catch (error) {
-      return null;
-    }
-  }
-
-  async resolveGithubOAuth() {
-    let startError = null;
-    try {
-      let oauthStatus = await this.githubOAuth.status();
-      if (!oauthStatus?.authorized && !oauthStatus?.pendingAuthorizationUrl) {
-        await this.githubOAuth.start().catch((error) => {
-          startError = error?.message || String(error);
-          return null;
-        });
-        oauthStatus = await this.githubOAuth.status();
-      }
-      if (oauthStatus?.pendingAuthorizationUrl && !oauthStatus?.authorized) {
-        return {
-          required: true,
-          authorizationUrl: oauthStatus.pendingAuthorizationUrl,
-          error: null,
-        };
-      }
-      if (!oauthStatus?.authorized && startError) {
-        return {
-          required: true,
-          authorizationUrl: null,
-          error: startError,
-        };
-      }
-      return {
-        required: false,
-        authorizationUrl: null,
-        error: null,
-      };
-    } catch (error) {
-      return { required: false, authorizationUrl: null, error: null };
-    }
-  }
 }
 
 const chatApplicationService = new ChatApplicationService();

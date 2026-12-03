@@ -20,6 +20,8 @@ import { auditReportTool } from '../agent/criticAgent.js';
 /**
  * @typedef {Object} CapabilityTool
  * @property {string} domain                 router domain this tool answers
+ * @property {string[]} integrations         OAuth integrations it needs live data from (jira | github | notion);
+ *                                           empty when it can answer from the question or local data alone
  * @property {{ name: string, invoke: Function }} tool
  * @property {(query: string, ctx: object) => object | Promise<object>} [input]
  *
@@ -39,8 +41,8 @@ export const CAPABILITIES = [
     description: 'DORA metrics, PR review bottlenecks, Jira blockers, WIP and release risk.',
     examples: ['What is our change failure rate this month?', 'Which PRs are stuck in review?'],
     tools: [
-      { domain: 'dora', tool: doraMetricsTool, input: () => ({ sources: ['github'] }) },
-      { domain: 'delivery', tool: deliveryBottlenecksTool, input: () => ({ sources: ['github', 'jira'] }) },
+      { domain: 'dora', integrations: ['github'], tool: doraMetricsTool, input: () => ({ sources: ['github'] }) },
+      { domain: 'delivery', integrations: ['github', 'jira'], tool: deliveryBottlenecksTool, input: () => ({ sources: ['github', 'jira'] }) },
     ],
   },
   {
@@ -49,8 +51,8 @@ export const CAPABILITIES = [
     description: 'Career growth, 1-on-1 cadence, competency gaps and SBI feedback for a named engineer.',
     examples: ['How is Priya progressing toward senior?', 'Draft SBI feedback about missed reviews'],
     tools: [
-      { domain: 'people', tool: peopleGrowthTool, input: (q, ctx) => ({ mode: 'ANALYZE', ...(ctx.engineerInput || {}) }) },
-      { domain: 'sbi', tool: sbiFeedbackTool, input: (q) => ({ raw_draft: String(q || ''), context_type: 'coaching_request' }) },
+      { domain: 'people', integrations: ['jira', 'notion'], tool: peopleGrowthTool, input: (q, ctx) => ({ mode: 'ANALYZE', ...(ctx.engineerInput || {}) }) },
+      { domain: 'sbi', integrations: [], tool: sbiFeedbackTool, input: (q) => ({ raw_draft: String(q || ''), context_type: 'coaching_request' }) },
     ],
   },
   {
@@ -59,8 +61,8 @@ export const CAPABILITIES = [
     description: 'Sprint capacity and commitment from measured velocity, and retrospectives.',
     examples: ['How many points should we commit next sprint?', 'Summarise the last retro'],
     tools: [
-      { domain: 'sprint', tool: sprintPlanTool, input: () => ({}) },
-      { domain: 'retro', tool: sprintRetroTool, input: () => ({ mode: 'ANALYZE' }) },
+      { domain: 'sprint', integrations: ['jira'], tool: sprintPlanTool, input: () => ({}) },
+      { domain: 'retro', integrations: [], tool: sprintRetroTool, input: () => ({ mode: 'ANALYZE' }) },
     ],
   },
   {
@@ -69,8 +71,8 @@ export const CAPABILITIES = [
     description: 'Roadmap milestone drift and quarterly OKR progress.',
     examples: ['Are we drifting on the Q3 roadmap?', 'Which key results are off track?'],
     tools: [
-      { domain: 'roadmap', tool: roadmapAlignmentTool, input: () => ({ mode: 'ANALYZE' }) },
-      { domain: 'okr', tool: okrProgressTool, input: () => ({ mode: 'ANALYZE' }) },
+      { domain: 'roadmap', integrations: ['jira', 'notion'], tool: roadmapAlignmentTool, input: () => ({ mode: 'ANALYZE' }) },
+      { domain: 'okr', integrations: ['notion', 'jira'], tool: okrProgressTool, input: () => ({ mode: 'ANALYZE' }) },
     ],
   },
   {
@@ -79,8 +81,8 @@ export const CAPABILITIES = [
     description: 'SOP / ADR compliance and critique of draft reports. (Document Q&A runs through RAG.)',
     examples: ['Are we following the code review SOP?', 'Critique this status report draft'],
     tools: [
-      { domain: 'sop', tool: sopComplianceTool, input: () => ({ mode: 'ANALYZE' }) },
-      { domain: 'critic', tool: auditReportTool, input: (q) => ({ mode: 'ANALYZE', draft_response: String(q || '') }) },
+      { domain: 'sop', integrations: ['notion'], tool: sopComplianceTool, input: () => ({ mode: 'ANALYZE' }) },
+      { domain: 'critic', integrations: [], tool: auditReportTool, input: (q) => ({ mode: 'ANALYZE', draft_response: String(q || '') }) },
     ],
   },
 ];
@@ -107,6 +109,18 @@ export function resolveDomains(domains = []) {
     runs.push({ capabilityId: hit.capability.id, capabilityTitle: hit.capability.title, domain: d, tool: hit.entry.tool, input: hit.entry.input });
   }
   return runs;
+}
+
+/** Router domains that call one integration directly (LangGraph supervisor path). */
+const INTEGRATION_DOMAINS = { jira: ['jira'], github: ['github'], notion: ['notion'] };
+
+/** OAuth integrations the planned domains need live data from, de-duplicated. */
+export function requiredIntegrations(domains = []) {
+  const out = new Set();
+  for (const d of domains) {
+    for (const i of BY_DOMAIN.get(d)?.entry.integrations || INTEGRATION_DOMAINS[d] || []) out.add(i);
+  }
+  return [...out];
 }
 
 export function listCapabilities() {
