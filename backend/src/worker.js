@@ -5,7 +5,7 @@
 import { loadDotenv } from './core/dotenvLoad.js';
 loadDotenv();
 
-const { validateConfig } = await import('./config.js');
+const { config, validateConfig, getCredentialsConfig } = await import('./config.js');
 const { default: db } = await import('./db/index.js');
 const { startWorkers, stopWorkers } = await import('./workers/runWorkers.js');
 const { info, warn, error } = await import('./utils/logger.js');
@@ -30,6 +30,11 @@ async function shutdown(signal) {
 process.on('SIGINT', () => shutdown('SIGINT'));
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('unhandledRejection', (reason) => error('Worker unhandled rejection', { reason: String(reason) }));
+
+if (config.env === 'production' && !getCredentialsConfig()?.encryptionKey) {
+  error('CREDENTIALS_ENC_KEY is required in production to read integration OAuth tokens. Set the same value as the API in backend/.env.');
+  process.exit(1);
+}
 
 try {
   validateConfig();

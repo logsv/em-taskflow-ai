@@ -97,6 +97,8 @@ const envSchema = z.object({
   // Single-owner auth (Phase 0). Required when NODE_ENV=production.
   AUTH_TOKEN: z.string().min(24, 'AUTH_TOKEN must be at least 24 characters').optional(),
   AUTH_SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(24 * 90).default(24 * 14),
+  // Encrypts OAuth tokens at rest (integration_credentials). Required when NODE_ENV=production.
+  CREDENTIALS_ENC_KEY: z.string().min(32, 'CREDENTIALS_ENC_KEY must be at least 32 characters').optional(),
   MCP_GOOGLE_ENABLED: boolSchema(false),
   GOOGLE_OAUTH_CREDENTIALS: z.string().optional(),
   PYTHON_AI_SERVICE_URL: z.string().default('http://localhost:8000'),
@@ -175,6 +177,9 @@ const configSchema = z.object({
   auth: z.object({
     token: z.string().optional(),
     sessionTtlHours: z.number().int().min(1),
+  }),
+  credentials: z.object({
+    encryptionKey: z.string().min(32).optional(),
   }),
   sessions: z.object({
     inactivityTtlDays: z.number().int().min(1),
@@ -400,6 +405,9 @@ function loadConfig() {
       token: env.AUTH_TOKEN,
       sessionTtlHours: env.AUTH_SESSION_TTL_HOURS,
     },
+    credentials: {
+      encryptionKey: env.CREDENTIALS_ENC_KEY,
+    },
     sessions: {
       inactivityTtlDays: env.SESSION_INACTIVITY_TTL_DAYS,
       cleanupEnabled: env.SESSION_CLEANUP_ENABLED,
@@ -577,6 +585,7 @@ export default config;
 
 export const getServerConfig = () => config.server;
 export const getAuthConfig = () => config.auth;
+export const getCredentialsConfig = () => config.credentials;
 export const getSessionsConfig = () => config.sessions;
 export const getWorkersConfig = () => config.workers;
 export const getFeaturesConfig = () => config.features;
