@@ -1,7 +1,9 @@
 /**
  * Capability pipeline: Plan (router domains) → Execute (capability tools, in parallel) →
- * Verify (every requested domain ran and returned data) → Compose (deterministic, from tool
- * summaries only: no LLM rewrites numbers on this path).
+ * Verify (every requested domain ran and returned data) → Compose (deterministic draft from tool
+ * summaries). agentService then hands the draft and the tool data to the summary agent
+ * (agent/summaryAgent.js, ADR-011), which writes the final answer; any figure it cannot back with
+ * this evidence sends the answer back to this draft.
  *
  * Nothing is silently dropped: a tool that failed or returned no data is listed in the answer
  * with its reason, and when nothing succeeded the pipeline abstains instead of guessing.

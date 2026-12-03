@@ -5,7 +5,7 @@ import identityService from "./identityService.js";
 import { getRuntimeConfig } from "../config.js";
 import { getRouterChain } from "../agent/llmRouter.js";
 import { getGithubMCPTools, getGoogleMCPTools, getJiraMCPTools, getNotionMCPTools } from "../mcp/index.js";
-import { buildEmResponse } from "../utils/responseFormatter.js";
+import { composeFinalAnswer } from "../agent/summaryAgent.js";
 import { runCapabilityPipeline } from "../pipeline/capabilityPipeline.js";
 import { listCapabilities, requiredIntegrations } from "../capabilities/registry.js";
 import { checkIntegrationAccess, describeBlockedIntegrations } from "../mcp/integrationAuth.js";
@@ -229,13 +229,15 @@ export class LangGraphAgentService {
       }
     }
 
-    const evidenceBySource = this.buildEvidenceBySource({
-      toolsUsed: decision.toolsUsed,
-      sources: result.sources || [],
-      routingPlan: decision.routingPlan,
-      rawAnswer: result.answer || "",
+    // One final answer for tool-backed paths, written by the summary agent from the tools'
+    // drafts and data (falls back to the draft; see agent/summaryAgent.js).
+    const finalAnswer = await composeFinalAnswer({
+      query: queryToRun,
+      draft: result.answer || "",
+      evidence: result.evidence || [],
+      decision,
     });
-    const emResponse = await buildEmResponse(queryToRun, result.answer || "", evidenceBySource, decision);
+    const emResponse = { answer: finalAnswer || "No response generated." };
     const executionTime = Date.now() - startTime;
     const successGates = this.computeSuccessGates(routerRuntime.successGates || {});
 
@@ -406,6 +408,7 @@ export class LangGraphAgentService {
         return {
           answer: applyFigureCheck("integration", supervisorResult.response || "No response generated.", toArray(supervisorResult.toolOutputs), decision, { query }),
           sources: [],
+          evidence: toArray(supervisorResult.toolOutputs),
         };
       }
 
@@ -462,7 +465,10 @@ export class LangGraphAgentService {
     if (result.verification.grounded && decision.policy.violations.length === 0) {
       this.runtimeMetrics.toolGroundedMet += 1;
     }
-    return { answer: result.answer, sources: [] };
+    const evidence = (result.runs || [])
+      .filter((r) => r.status === 'SUCCESS')
+      .map((r) => ({ domain: r.domain, tool: r.toolName, data: r.data, provenance: r.provenance }));
+    return { answer: result.answer, sources: [], evidence };
   }
 
   /** Resolve the engineer a query is about (roster match or extracted entity); never the raw query. */
@@ -705,73 +711,6 @@ export class LangGraphAgentService {
       unexpectedDomains,
       invokedDomains: Array.from(invokedDomains),
     };
-  }
-
-  buildEvidenceBySource({ toolsUsed, sources, routingPlan, rawAnswer }) {
-    const evidence = {
-      dora: [],
-      delivery: [],
-      sbi: [],
-      people: [],
-      sprint: [],
-      retro: [],
-      roadmap: [],
-      okr: [],
-      sop: [],
-      critic: [],
-      jira: [],
-      github: [],
-      notion: [],
-      calendar: [],
-      slack: [],
-      rag: [],
-    };
-
-    for (const toolName of toArray(toolsUsed)) {
-      if (typeof toolName !== "string") continue;
-      if (toolName.startsWith(TRANSFER_TOOL_PREFIX)) {
-        const domain = toolName.replace(/^transfer_to_|^transfer_/, "").replace(/_agent$/, "");
-        if (evidence[domain]) {
-          evidence[domain].push(`Tool: ${toolName}`);
-        }
-        continue;
-      }
-      if (toolName === RAG_TOOL_NAME) {
-        evidence.rag.push(`Tool: ${toolName}`);
-        continue;
-      }
-      for (const [domain, names] of Object.entries(this.domainToolNames)) {
-        if (domain === "rag") continue;
-        if (names.has(toolName)) {
-          if (evidence[domain]) {
-            evidence[domain].push(`Tool: ${toolName}`);
-          }
-        }
-      }
-    }
-
-    if (typeof rawAnswer === "string" && rawAnswer.length > 0) {
-      const githubLinks = rawAnswer.match(/\[[^\]]+\]\(https:\/\/github\.com\/[^\)]+\)|https:\/\/github\.com\/[^\s\)]+/g);
-      if (githubLinks && githubLinks.length > 0) {
-        evidence.github = Array.from(new Set(githubLinks));
-      }
-    }
-
-    for (const source of toArray(sources)) {
-      const filename = source?.metadata?.filename || source?.metadata?.source || "document";
-      const chunkIndex = source?.metadata?.chunkIndex ?? source?.metadata?.chunk_index;
-      const chunkLabel = Number.isInteger(chunkIndex) ? `chunk ${chunkIndex + 1}` : "chunk";
-      evidence.rag.push(`${filename} (${chunkLabel})`);
-    }
-
-    const selectedDomains = toArray(routingPlan?.domains);
-    for (const domain of selectedDomains) {
-      if (domain !== "rag" && evidence[domain].length === 0 && this.domainHasTools(domain)) {
-        evidence[domain].push("No tool evidence captured.");
-      }
-    }
-
-    return evidence;
   }
 
   buildClarificationResult(query, routingPlan) {
