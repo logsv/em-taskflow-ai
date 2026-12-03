@@ -40,6 +40,8 @@ function App() {
   const [useAdvancedMode, setUseAdvancedMode] = useState(false);
   const [sourcesMap, setSourcesMap] = useState({});
   const [provenanceMap, setProvenanceMap] = useState({});
+  // assistant message index -> { items: meta.authRequired, question } for the Connect card
+  const [authRequiredMap, setAuthRequiredMap] = useState({});
   const [traceMap, setTraceMap] = useState({});
   const [isDevSettingsOpen, setIsDevSettingsOpen] = useState(false);
   const [isQuickActionsOpen, setIsQuickActionsOpen] = useState(false);
@@ -169,6 +171,9 @@ function App() {
       if (Array.isArray(data?.meta?.decision?.provenance)) {
         setProvenanceMap(prev => ({ ...prev, [assistantMessageIndex]: data.meta.decision.provenance }));
       }
+      if (Array.isArray(data?.meta?.authRequired) && data.meta.authRequired.length > 0) {
+        setAuthRequiredMap(prev => ({ ...prev, [assistantMessageIndex]: { items: data.meta.authRequired, question: textContent } }));
+      }
       if (data?.traceId || data?.messageId) {
         setTraceMap(prev => ({
           ...prev,
@@ -220,6 +225,7 @@ function App() {
       const threadMessages = [];
       const newSourcesMap = {};
       const newProvenanceMap = {};
+      const newAuthRequiredMap = {};
       const newTraceMap = {};
 
       if (Array.isArray(data?.messages) && data.messages.length > 0) {
@@ -237,6 +243,10 @@ function App() {
           if (Array.isArray(msg.metadata?.provenance) && msg.metadata.provenance.length > 0) {
             newProvenanceMap[index] = msg.metadata.provenance;
           }
+          if (role === 'assistant' && Array.isArray(msg.metadata?.authRequired) && msg.metadata.authRequired.length > 0) {
+            const previous = data.messages[index - 1];
+            newAuthRequiredMap[index] = { items: msg.metadata.authRequired, question: previous?.role === 'user' ? previous.content || '' : '' };
+          }
           if (msg.trace_id || msg.traceId || msg.id) {
             newTraceMap[index] = {
               traceId: msg.trace_id || msg.traceId || null,
@@ -251,6 +261,7 @@ function App() {
       }
       setSourcesMap(newSourcesMap);
       setProvenanceMap(newProvenanceMap);
+      setAuthRequiredMap(newAuthRequiredMap);
       setTraceMap(newTraceMap);
     } catch (error) {
       logger.error('Failed to fetch session', { error: error.message });
@@ -278,6 +289,7 @@ function App() {
       }
       setSourcesMap({});
       setProvenanceMap({});
+      setAuthRequiredMap({});
       setTraceMap({});
       if (typeof runtime?.thread?.reset === 'function') {
         runtime.thread.reset([]);
@@ -389,6 +401,7 @@ function App() {
               setUseAdvancedMode={setUseAdvancedMode}
               sourcesMap={sourcesMap}
               provenanceMap={provenanceMap}
+              authRequiredMap={authRequiredMap}
               setSourcesMap={setSourcesMap}
               traceMap={traceMap}
               runtime={runtime}
