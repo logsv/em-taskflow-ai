@@ -4,12 +4,23 @@
  */
 
 import axios from 'axios';
+import { githubClient } from '../integrations/clients/GitHubClient.js';
+import { jiraClient } from '../integrations/clients/JiraClient.js';
+import { notionClient } from '../integrations/clients/NotionClient.js';
 import databaseService from '../db/postgres.js';
 import settingsService from '../services/settingsService.js';
 import { info, warn } from '../utils/logger.js';
 import { swallow, recordHandledError } from '../core/safe.js';
 import { buildDoraResponse } from '../domain/dora.js';
 import { isSuppressed } from '../domain/actionItems.js';
+
+/** A connected OAuth token, or a static token that is not a placeholder. */
+function hasUsableAuth(creds = {}) {
+  if (!creds.authHeader) return false;
+  if (creds.authMode === 'oauth') return true;
+  const token = String(creds.token || '');
+  return token.length > 0 && !token.includes('placeholder') && !token.includes('dummy');
+}
 
 /**
  * Activity 1: Harvest GitHub contributors & commit authors
@@ -21,37 +32,28 @@ export async function fetchGitHubTeamActivity(params = {}) {
   }
 
   await settingsService.initialize();
-  const rawSettings = settingsService.getCachedSettings() || settingsService.cachedRawSettings;
-  const token = params.github_token || rawSettings?.mcp?.github?.token || process.env.GITHUB_TOKEN || '';
-  const owner = params.github_owner || rawSettings?.mcp?.github?.owner || process.env.GITHUB_OWNER || '';
-  const repo = params.github_repo || rawSettings?.mcp?.github?.repo || process.env.GITHUB_REPO || '';
+  // GitHubClient resolves a connected OAuth token first, then the PAT (explicit params win).
+  const overrides = {
+    ...(params.github_token ? { token: params.github_token } : {}),
+    ...(params.github_owner ? { owner: params.github_owner } : {}),
+    ...(params.github_repo ? { repo: params.github_repo } : {}),
+  };
+  const creds = await githubClient.resolveCredentials(overrides);
 
   const members = [];
-  if (!token || token.includes('placeholder') || token.includes('dummy') || !owner || !repo) {
+  if (!hasUsableAuth(creds) || !creds.owner || !creds.repo) {
     return { source: 'github', count: 0, members: [] };
   }
 
-  const cleanToken = token.trim().replace(/^Bearer\s+Bearer\s+/i, 'Bearer ').replace(/^token\s+token\s+/i, 'token ');
-  const headers = {
-    Authorization: cleanToken.startsWith('Bearer ') || cleanToken.startsWith('token ') ? cleanToken : `Bearer ${cleanToken}`,
-    Accept: 'application/vnd.github.v3+json',
-    'User-Agent': 'EM-TaskFlow-AI',
-  };
-
   try {
-    const res = await axios.get(`https://api.github.com/repos/${owner}/${repo}/contributors?per_page=30`, {
-      headers,
-      timeout: 5000,
-    });
-    if (Array.isArray(res.data)) {
-      for (const c of res.data) {
-        if (c.login && !c.login.includes('[bot]')) {
-          members.push({
-            displayName: c.login,
-            githubUsername: c.login,
-            aliases: [c.login, `@${c.login}`],
-          });
-        }
+    const contributors = await githubClient.getContributors(overrides);
+    for (const c of contributors) {
+      if (c.login && !c.login.includes('[bot]')) {
+        members.push({
+          displayName: c.login,
+          githubUsername: c.login,
+          aliases: [c.login, `@${c.login}`],
+        });
       }
     }
   } catch (err) {
@@ -59,22 +61,17 @@ export async function fetchGitHubTeamActivity(params = {}) {
   }
 
   try {
-    const res = await axios.get(`https://api.github.com/repos/${owner}/${repo}/commits?per_page=30`, {
-      headers,
-      timeout: 5000,
-    });
-    if (Array.isArray(res.data)) {
-      for (const item of res.data) {
-        const author = item.author?.login || item.commit?.author?.name;
-        const email = item.commit?.author?.email;
-        if (author && !author.includes('[bot]')) {
-          members.push({
-            displayName: author,
-            email: email && !email.includes('users.noreply') ? email : null,
-            githubUsername: author,
-            aliases: [author, `@${author}`],
-          });
-        }
+    const commits = await githubClient.getCommits(overrides);
+    for (const item of commits) {
+      const author = item.author?.login || item.commit?.author?.name;
+      const email = item.commit?.author?.email;
+      if (author && !author.includes('[bot]')) {
+        members.push({
+          displayName: author,
+          email: email && !email.includes('users.noreply') ? email : null,
+          githubUsername: author,
+          aliases: [author, `@${author}`],
+        });
       }
     }
   } catch (err) {
@@ -94,52 +91,32 @@ export async function fetchJiraTeamActivity(params = {}) {
   }
 
   await settingsService.initialize();
-  const rawSettings = settingsService.getCachedSettings() || settingsService.cachedRawSettings;
-  const token = params.jira_token || rawSettings?.mcp?.jira?.apiToken || process.env.JIRA_API_TOKEN || '';
-  const email = params.jira_email || rawSettings?.mcp?.jira?.email || rawSettings?.mcp?.jira?.username || process.env.JIRA_USER_EMAIL || process.env.JIRA_USERNAME || '';
-  const baseUrl = params.jira_url || rawSettings?.mcp?.jira?.url || process.env.JIRA_BASE_URL || '';
-  const projectKey = params.jira_project_key || rawSettings?.mcp?.jira?.projectKey || process.env.JIRA_PROJECT_KEY || '';
+  // JiraClient resolves a connected Atlassian OAuth token first, then the API token (explicit params win).
+  const overrides = {
+    ...(params.jira_token ? { apiToken: params.jira_token } : {}),
+    ...(params.jira_email ? { email: params.jira_email } : {}),
+    ...(params.jira_url ? { url: params.jira_url } : {}),
+    ...(params.jira_project_key ? { projectKey: params.jira_project_key } : {}),
+  };
+  const creds = await jiraClient.resolveCredentials(overrides);
 
   const members = [];
-  if (!token || !baseUrl || !baseUrl.includes('http') || baseUrl.includes('example.jira.com')) {
+  const staticSiteOk = creds.authMode === 'oauth' || (creds.url.includes('http') && !creds.url.includes('example.jira.com'));
+  if (!hasUsableAuth(creds) || !creds.url || !staticSiteOk) {
     return { source: 'jira', count: 0, members: [] };
   }
 
-  const cleanToken = token.trim();
-  const cleanEmail = email.trim();
-  const authHeader = cleanEmail && cleanToken && !cleanToken.startsWith('Basic ')
-    ? `Basic ${Buffer.from(`${cleanEmail}:${cleanToken}`).toString('base64')}`
-    : (cleanToken.startsWith('Basic ') || cleanToken.startsWith('Bearer ') ? cleanToken : `Bearer ${cleanToken}`);
-
-  const headers = {
-    Accept: 'application/json',
-    'Content-Type': 'application/json',
-    Authorization: authHeader,
-  };
-
   try {
-    const cleanBase = baseUrl.replace(/\/rest\/api\/[23]\/?$/, '').replace(/\/$/, '');
-    let res;
-    try {
-      res = await axios.get(`${cleanBase}/rest/api/3/user/search`, { headers, timeout: 5000, params: { query: '', maxResults: 50 } });
-    } catch (uErr) {
-      if (uErr.response?.status && [404, 410].includes(uErr.response.status)) {
-        res = await axios.get(`${cleanBase}/rest/api/3/users/search`, { headers, timeout: 5000, params: { maxResults: 50 } });
-      } else {
-        throw uErr;
-      }
-    }
-    if (Array.isArray(res.data)) {
-      for (const u of res.data) {
-        if (u.accountType === 'atlassian' && u.active) {
-          members.push({
-            displayName: u.displayName,
-            email: u.emailAddress || null,
-            jiraAccountId: u.accountId,
-            avatarUrl: u.avatarUrls?.['48x48'] || null,
-            aliases: [u.displayName, u.emailAddress].filter(Boolean),
-          });
-        }
+    const users = await jiraClient.searchUsers('', { ...overrides, maxResults: 50 });
+    for (const u of users) {
+      if (u.accountType === 'atlassian' && u.active) {
+        members.push({
+          displayName: u.displayName,
+          email: u.emailAddress || null,
+          jiraAccountId: u.accountId,
+          avatarUrl: u.avatarUrls?.['48x48'] || null,
+          aliases: [u.displayName, u.emailAddress].filter(Boolean),
+        });
       }
     }
   } catch (err) {
@@ -159,23 +136,17 @@ export async function fetchNotionTeamActivity(params = {}) {
   }
 
   await settingsService.initialize();
-  const rawSettings = settingsService.getCachedSettings() || settingsService.cachedRawSettings;
-  const token = params.notion_token || rawSettings?.mcp?.notion?.apiKey || process.env.NOTION_API_KEY || '';
+  // NotionClient resolves a connected OAuth token first, then the integration secret.
+  const overrides = params.notion_token ? { apiKey: params.notion_token } : {};
+  const creds = await notionClient.resolveCredentials(overrides);
 
   const members = [];
-  if (!token || token.includes('placeholder') || token.includes('dummy')) {
+  if (!hasUsableAuth({ ...creds, token: creds.apiKey })) {
     return { source: 'notion', count: 0, members: [] };
   }
 
-  const headers = {
-    'Notion-Version': '2022-06-28',
-    'Content-Type': 'application/json',
-    Authorization: `Bearer ${token.trim()}`,
-  };
-
   try {
-    const res = await axios.get('https://api.notion.com/v1/users?page_size=50', { headers, timeout: 5000 });
-    const results = res.data?.results || [];
+    const results = await notionClient.listUsers(overrides);
     for (const u of results) {
       if (u.type === 'person' && u.person?.email) {
         members.push({
@@ -460,28 +431,25 @@ export async function postSlackMessageActivity(params = {}) {
 export async function harvestDoraAndDeliveryActivity(params = {}) {
   try {
     await settingsService.initialize();
-    const rawSettings = settingsService.getCachedSettings() || settingsService.cachedRawSettings;
-    const githubSettings = rawSettings?.mcp?.github || {};
-    const owner = params.github_owner || githubSettings.owner || process.env.GITHUB_OWNER || '';
-    const repo = params.github_repo || githubSettings.repo || process.env.GITHUB_REPO || '';
-    const token = params.github_token || githubSettings.token || process.env.GITHUB_TOKEN || '';
+    const overrides = {
+      ...(params.github_token ? { token: params.github_token } : {}),
+      ...(params.github_owner ? { owner: params.github_owner } : {}),
+      ...(params.github_repo ? { repo: params.github_repo } : {}),
+    };
+    // GitHubClient resolves a connected OAuth token first, then the PAT.
+    const creds = await githubClient.resolveCredentials(overrides);
 
     let openPrs = [];
     let stalledPrsCount = 0;
     let avgWaitHours = 14.2;
 
-    if (token && !token.includes('placeholder') && !token.includes('dummy') && owner && repo) {
-      const cleanToken = token.trim().replace(/^Bearer\s+/i, '');
-      const headers = {
-        Authorization: cleanToken.startsWith('token ') ? cleanToken : `token ${cleanToken}`,
-        Accept: 'application/vnd.github.v3+json',
-        'User-Agent': 'EM-TaskFlow-AI',
-      };
-      const prRes = await axios.get(`https://api.github.com/repos/${owner}/${repo}/pulls?state=open&per_page=20`, { headers, timeout: 4500 }).catch(swallow('temporal.activities.harvestDoraAndDeliveryActivity', null));
-      if (Array.isArray(prRes?.data)) {
+    if (hasUsableAuth(creds) && creds.owner && creds.repo) {
+      const prList = await githubClient.getPullRequests({ ...overrides, state: 'open', perPage: 20 })
+        .catch(swallow('temporal.activities.harvestDoraAndDeliveryActivity', null));
+      if (Array.isArray(prList)) {
         const now = Date.now();
         let totalWait = 0;
-        openPrs = prRes.data.map((pr) => {
+        openPrs = prList.map((pr) => {
           const created = pr.created_at ? new Date(pr.created_at).getTime() : now;
           const waitHours = Number(Math.max(1, (now - created) / 3600000).toFixed(1));
           totalWait += waitHours;

@@ -53,7 +53,10 @@ export class JiraClient extends BaseIntegrationClient {
     const explicit = ['url', 'apiToken', 'token'].some((k) => overrides[k] !== undefined);
     if (explicit) return creds;
     const access = await getJiraOAuthAccess(creds.url).catch(swallow('integrations.clients.JiraClient.oauthToken', null));
-    if (!access) return creds;
+    if (access?.status !== 'connected') {
+      // OAuth was connected but can no longer be used: keep the API token and flag the reconnect.
+      return access?.status === 'expired' || access?.status === 'error' ? { ...creds, oauthWarning: 'reconnect_required' } : creds;
+    }
     return {
       ...creds,
       url: access.baseUrl,
@@ -201,6 +204,25 @@ export class JiraClient extends BaseIntegrationClient {
       }
       return res.data;
     }, { issueKey });
+  }
+
+  /**
+   * Fetches the profile of the authenticated Jira user, or null without credentials.
+   * @param {Record<string, any>} options
+   */
+  async getMyself(options = {}) {
+    const { url, authHeader } = await this.resolveCredentials(options);
+    if (!url || !authHeader) return null;
+
+    const http = this.createAxiosInstance({
+      Authorization: authHeader,
+      Accept: 'application/json',
+    });
+
+    return this.execute('getMyself', async () => {
+      const res = await http.get(`${url}/rest/api/3/myself`);
+      return res.data || null;
+    });
   }
 
   /**

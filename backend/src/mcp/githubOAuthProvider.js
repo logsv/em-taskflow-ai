@@ -124,8 +124,3 @@ export async function getGithubOAuthAccess() {
   const { status, tokens } = await new GithubOAuthProvider().resolveTokens();
   return { status, accessToken: status === 'connected' ? tokens.access_token : null };
 }
-
-/** Previous helper, kept until GithubClient moves to getGithubOAuthAccess (next PR). */
-export async function getGithubOAuthAccessToken() {
-  return (await getGithubOAuthAccess()).accessToken;
-}
