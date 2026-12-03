@@ -1,20 +1,12 @@
 import { z } from 'zod';
 import { deliveryAgentPromptTemplate } from './prompts.js';
-import { createDeterministicToolHarness, snapshotLabel } from '../mcp/baseToolHarness.js';
-import databaseService from '../db/postgres.js';
+import { createDeterministicToolHarness, cachedResultLabel } from '../mcp/baseToolHarness.js';
 import settingsService from '../services/settingsService.js';
 import { getDirectOrFormattedGithubUrl, getDirectOrFormattedJiraUrl, formatMarkdownLinkOrCode } from '../utils/urlHelper.js';
 import { info, warn, error } from '../utils/logger.js';
 import { createMicroAgent, safeExecuteMCPTool, resolveGithubTarget, resolveMemberTarget } from './baseAgent.js';
-import { swallow, recordHandledError } from '../core/safe.js';
 
 const hasFiniteMetric = (value) => typeof value === 'number' && Number.isFinite(value);
-const toIso = (value) => {
-  const d = value ? new Date(value) : null;
-  return d && !Number.isNaN(d.getTime()) ? d.toISOString() : null;
-};
-/** Latest synced_at among cached rows, or null when none is recorded. */
-const newestSync = (rows = []) => rows.map((r) => toIso(r?.synced_at)).filter(Boolean).sort().pop() || null;
 
 export const deliveryBottlenecksTool = createDeterministicToolHarness({
   name: 'analyze_delivery_bottlenecks',
@@ -157,60 +149,30 @@ export const deliveryBottlenecksTool = createDeterministicToolHarness({
       return null;
     },
   },
-  // Tier 2: PostgreSQL Database Cache Snapshot
+  // Live data only (ADR-010). The harness first serves a cached live result (Redis, at most
+  // 5 minutes old); past that each source reports no data, never a stored PostgreSQL snapshot.
   dbCacheFallback: async (source) => {
     if (source === 'jira' || source === 'notion') {
-      const analytics = await databaseService.getSprintAnalytics().catch(swallow('agent.deliveryAgent.dbCacheFallback', []));
       return {
-        wip_count: analytics[0]?.wip_count ?? null,
-        wip_limit: analytics[0]?.wip_limit ?? 5,
-        blocked_tickets: analytics[0]?.blocked_tickets || [],
-        missed_deadline_tickets: analytics[0]?.missed_deadline_tickets || [],
+        wip_count: null,
+        wip_limit: null,
+        blocked_tickets: [],
+        missed_deadline_tickets: [],
         sprint_goals: null,
         working_agreements: null,
-        is_cached: true,
-        data_source: 'postgres_sprint_analytics',
-        synced_at: toIso(analytics[0]?.created_at || analytics[0]?.updated_at), // when the snapshot was taken, not now
-        data_availability: analytics.length > 0 ? 'cached' : 'empty',
+        data_source: 'none',
+        data_availability: 'live_data_unavailable',
       };
     }
-    try {
-      const issues = await databaseService.getGithubIssues({}).catch(swallow('agent.deliveryAgent.dbCacheFallback', []));
-      const cachedPrs = (issues || []).filter((i) => i.item_type === 'pr' || i.is_pr || String(i.html_url || '').includes('/pull/'));
-      const cachedGithub = settingsService.getCachedSettings()?.mcp?.github || {};
-      const defaultRepo = cachedGithub.owner && cachedGithub.repo ? `${cachedGithub.owner}/${cachedGithub.repo}` : (cachedGithub.repo || 'github_repo');
-      const prs = cachedPrs.map((i) => ({
-        id: `#${i.number}`,
-        number: i.number,
-        title: i.title,
-        html_url: i.html_url || `https://github.com/${i.repo || defaultRepo}/pull/${i.number}`,
-        state: i.state || 'open',
-        repo: i.repo || defaultRepo,
-        assignee: i.assignee || 'unassigned',
-        // The cache does not store review timestamps, so wait time is unknown.
-        review_wait_hours: null,
-        is_stalled: false,
-      }));
-      return {
-        open_prs: prs.length,
-        avg_pr_review_wait_hours: null,
-        stalled_prs_count: 0,
-        blocked_prs: prs,
-        github_issues: prs,
-        is_cached: true,
-        data_source: 'postgres_github_prs',
-        synced_at: newestSync(issues), // when the cache was last refreshed, not now
-      };
-    } catch (err) {
-      return {
-        open_prs: 0,
-        avg_pr_review_wait_hours: null,
-        stalled_prs_count: 0,
-        blocked_prs: [],
-        github_issues: [],
-        error: err?.message || "Failed to fetch GitHub issues from PostgreSQL DB",
-      };
-    }
+    return {
+      open_prs: null,
+      avg_pr_review_wait_hours: null,
+      stalled_prs_count: null,
+      blocked_prs: [],
+      github_issues: [],
+      data_source: 'none',
+      data_availability: 'live_data_unavailable',
+    };
   },
   // Deterministic Anti-Vanity Flow & Risk Engine
   computeMath: async (sourceResults, inputArgs) => {
@@ -224,9 +186,20 @@ export const deliveryBottlenecksTool = createDeterministicToolHarness({
     const githubIssues = gh.blocked_prs || gh.github_issues || [];
 
     const target = inputArgs.target || 'ALL';
+    const unavailable = (d) => d?.data_availability === 'live_data_unavailable';
+    const unavailableList = (label, targetName) => ({
+      mode: 'LIST_RAW',
+      target: targetName,
+      filter,
+      totalItems: 0,
+      items: [],
+      data_availability: 'live_data_unavailable',
+      summary: `### ⚠️ ${label} Unavailable\n\nThe live ${label === 'GitHub Pull Requests' ? 'GitHub' : 'Jira'} source did not answer and there is no cached result from the last 5 minutes, so this list is not shown. Check the integration in Admin → Settings, then ask again.`,
+    });
 
     if (mode === 'LIST_RAW' || target === 'PRS' || target === 'WIP_ITEMS' || target === 'BLOCKERS' || filter === 'PRS' || filter === 'WIP_ITEMS') {
       if (target === 'PRS' || filter === 'PRS' || filter === 'STALLED_REVIEW') {
+        if (unavailable(gh)) return unavailableList('GitHub Pull Requests', 'PRS');
         const cachedGithub = settingsService.getCachedSettings()?.mcp?.github || {};
         const defaultRepo = cachedGithub.owner && cachedGithub.repo ? `${cachedGithub.owner}/${cachedGithub.repo}` : (cachedGithub.repo || 'github_repo');
         const prList = (gh.blocked_prs || []).filter((p) => p.html_url && p.html_url.includes('/pull/'));
@@ -255,6 +228,7 @@ export const deliveryBottlenecksTool = createDeterministicToolHarness({
       }
 
       if (target === 'WIP_ITEMS' || filter === 'WIP_ITEMS' || filter === 'WIP_VIOLATION') {
+        if (unavailable(jira)) return unavailableList('Jira Work Items', 'WIP_ITEMS');
         const wipTickets = (jira.jira_issues && jira.jira_issues.length > 0) ? jira.jira_issues : (Array.isArray(jira.blocked_tickets) && jira.blocked_tickets.length > 0 ? jira.blocked_tickets : []);
 
         const wipRows = wipTickets.map((t) => {
@@ -278,6 +252,7 @@ export const deliveryBottlenecksTool = createDeterministicToolHarness({
       }
 
       if (target === 'BLOCKERS' || filter === 'BLOCKERS') {
+        if (unavailable(jira)) return unavailableList('Jira Blockers', 'BLOCKERS');
         const blockers = jira.blocked_tickets || [];
         const blockerRows = blockers.map((t) => {
           const keyLink = formatMarkdownLinkOrCode(`**${t.key}**`, getDirectOrFormattedJiraUrl(t));
@@ -346,7 +321,7 @@ ${rows.length > 0 ? rows.join('\n') : '| *No items found* | - | - | - |'}`;
         blocked_tickets: [],
         missed_deadline_tickets: [],
         data_availability: 'empty',
-        summary: '### ⚠️ Delivery Data Unavailable\n\nDelivery telemetry is unavailable from both live MCP integrations (Jira, GitHub, Notion) and the PostgreSQL cache.',
+        summary: '### ⚠️ Delivery Data Unavailable\n\nDelivery telemetry is unavailable from the live integrations (Jira, GitHub, Notion), and there is no cached result from the last 5 minutes.',
       };
     }
 
@@ -372,9 +347,10 @@ ${rows.length > 0 ? rows.join('\n') : '| *No items found* | - | - | - |'}`;
     }
 
     const isCached = Boolean(gh.is_cached || jira.is_cached);
-    const syncedAt = gh.synced_at || jira.synced_at || null;
+    const syncedAt = (isCached ? gh.cached_at || jira.cached_at : null) || gh.synced_at || jira.synced_at || null;
+    // Cached data is the Redis copy of an earlier live result (at most 5 minutes old, ADR-010).
     const provenanceNotice = isCached
-      ? `> ⚠️ **Notice**: Live delivery sources unavailable. ${snapshotLabel(syncedAt)} stored in PostgreSQL.`
+      ? `> ⚠️ **Notice**: Live delivery sources unavailable. ${cachedResultLabel(syncedAt)} (kept for at most 5 minutes).`
       : `> ✅ **Notice**: Fresh delivery telemetry retrieved via Live MCP integration (Jira/GitHub/Notion) at \`${syncedAt}\`.`;
 
     const formatWaitTime = (hours) => {

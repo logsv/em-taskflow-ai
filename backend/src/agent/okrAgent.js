@@ -1,11 +1,9 @@
 import { z } from 'zod';
 import { okrAgentPromptTemplate } from './prompts.js';
-import { createDeterministicToolHarness, newestSnapshotTime } from '../mcp/baseToolHarness.js';
-import databaseService from '../db/postgres.js';
+import { createDeterministicToolHarness } from '../mcp/baseToolHarness.js';
 import settingsService from '../services/settingsService.js';
 import { info, warn, error } from '../utils/logger.js';
 import { createMicroAgent, safeExecuteMCPTool } from './baseAgent.js';
-import { swallow, recordHandledError } from '../core/safe.js';
 import { currentQuarter } from '../utils/quarter.js';
 
 const finiteOrNull = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
@@ -68,56 +66,22 @@ export const okrProgressTool = createDeterministicToolHarness({
       }
       return null;
     },
-    default: async (inputArgs) => {
-      const quarter = inputArgs.quarter || currentQuarter();
-      const dbRecords = await databaseService.getOkrRecords(quarter).catch(swallow('agent.okrAgent.default', []));
-      
-      if (dbRecords && dbRecords.length > 0) {
-        return {
-          quarter,
-          okrs: dbRecords.map((r) => ({
-            id: r.id,
-            objective: r.objective,
-            kr: r.key_result,
-            target_value: Number(r.target_value),
-            current_value: Number(r.current_value),
-            status: r.status,
-            quarter: r.quarter,
-          })),
-          synced_at: new Date().toISOString(),
-        };
-      }
-
-      // No OKRs recorded: report that. (This used to seed invented OKRs into the database.)
-      return {
-        quarter,
-        okrs: [],
-        data_availability: 'no_okrs',
-        synced_at: new Date().toISOString(),
-      };
-    },
+    // Key results are not read from a live source yet (ADR-010 removed the okr_tracker snapshot):
+    // report that instead of showing stored or invented figures.
+    default: async (inputArgs) => ({
+      quarter: inputArgs.quarter || currentQuarter(),
+      okrs: [],
+      data_source: 'none',
+      data_availability: 'no_okrs',
+    }),
   },
-  // Tier 2: PostgreSQL Database Snapshot Fallback
-  dbCacheFallback: async (source, inputArgs) => {
-    const quarter = inputArgs.quarter || currentQuarter();
-    const records = await databaseService.getOkrRecords(quarter).catch(swallow('agent.okrAgent.dbCacheFallback', []));
-    
-    return {
-      quarter,
-      okrs: records.map((r) => ({
-        id: r.id,
-        objective: r.objective,
-        kr: r.key_result,
-        target_value: Number(r.target_value),
-        current_value: Number(r.current_value),
-        status: r.status,
-        quarter: r.quarter,
-      })),
-      source: 'postgres_okr_tracker',
-      staleDataWarning: true,
-      synced_at: newestSnapshotTime(records, ['created_at']), // when the snapshot rows were stored, not now
-    };
-  },
+  // Live data only (ADR-010): past the cached live result there is no data.
+  dbCacheFallback: async (source, inputArgs) => ({
+    quarter: inputArgs.quarter || currentQuarter(),
+    okrs: [],
+    data_source: 'none',
+    data_availability: 'live_data_unavailable',
+  }),
   // Tier 3: Deterministic Mathematical Modeling & Strategic OKR Analytics
   computeMath: async (sourceResults, inputArgs) => {
     const defaultData = sourceResults.default?.data;
@@ -137,7 +101,7 @@ export const okrProgressTool = createDeterministicToolHarness({
         total_krs: 0,
         items: [],
         data_availability: 'no_okrs',
-        summary: `### 🎯 OKR Progress: ${quarter}\n\n> No OKRs are recorded for ${quarter}. Add objectives and key results (target and current values) to track pacing; nothing is estimated without them.`,
+        summary: `### 🎯 OKR Progress: ${quarter}\n\n> No key results are available for ${quarter}: OKR targets and current values are not read from a live source (Notion or Jira) yet, and nothing is estimated without them.`,
       };
     }
 

@@ -7,7 +7,7 @@
 1. **One tool per agent.** Local 8B models lose tool-call accuracy with more tools. Never give a sub-agent a second tool.
 2. The tool is built with `createDeterministicToolHarness()` from `../mcp/baseToolHarness.js`:
    - `mcpExecutors` / `directApiExecutors`: live calls only, through `safeExecuteMCPTool()` or an integration client. No SQL here.
-   - `dbCacheFallback`: PostgreSQL snapshot when live sources fail or are unconfigured. Mark it with `createProvenanceNotice()`.
+   - `dbCacheFallback`: runs only after the live call failed and the harness found no Redis copy (ADR-010). Return local app state (team roster, saved SBI records) or `{ data_source: 'none', data_availability: 'live_data_unavailable' }`. Never read snapshot tables (`github_issues`, `dora_snapshots`, `sprint_analytics`, `okr_tracker`).
    - `computeMath`: pure logic, no network or DB. Missing data stays `null` and shows as "not measured"; never a default figure (`|| 14.5`, `|| 2` days), canned text or made-up score. Only recommend what the data shows a need for.
 3. The agent is built with `createMicroAgent()` from `baseAgent.js`. Never call `createAgent()` directly or write your own mock-LLM fallback.
 4. Prompts live in `prompts.js`, not inline.

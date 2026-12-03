@@ -83,29 +83,6 @@ describe('PostgreSQL snapshot fallbacks carry the snapshot\'s own timestamp', ()
     });
   });
 
-  describe('agent dbCacheFallbacks report the row timestamp, never the current time', () => {
-    it('okr uses the newest okr_tracker row, or null when rows have no timestamp', async () => {
-      spyOn(databaseService, 'getOkrRecords').and.returnValues(
-        Promise.resolve([{ id: 1, objective: 'o', key_result: 'k', target_value: 10, current_value: 5, created_at: SNAP }]),
-        Promise.resolve([{ id: 1, objective: 'o', key_result: 'k', target_value: 10, current_value: 5 }]),
-      );
-      expect((await okrProgressTool.dbCacheFallback('default', { quarter: 'Q4' })).synced_at).toBe(SNAP);
-      expect((await okrProgressTool.dbCacheFallback('default', { quarter: 'Q4' })).synced_at).toBeNull();
-    });
-
-    it('retro and sprint use the sprint_analytics rows', async () => {
-      spyOn(databaseService, 'getTeamMembers').and.resolveTo([]);
-      spyOn(databaseService, 'getSprintAnalytics').and.resolveTo([{ sprint_id: 's1', created_at: SNAP, retro_action_items: [] }]);
-      expect((await sprintRetroTool.dbCacheFallback('default', {})).synced_at).toBe(SNAP);
-      expect((await sprintPlanTool.dbCacheFallback('default', {})).synced_at).toBe(SNAP);
-    });
-
-    it('roadmap uses the OKR snapshot rows it counted', async () => {
-      const method = databaseService.getOkrsByQuarter ? 'getOkrsByQuarter' : 'getOkrRecords';
-      spyOn(databaseService, method).and.resolveTo([]);
-      expect((await roadmapAlignmentTool.dbCacheFallback('default', { quarter: 'Q4' })).synced_at).toBeNull();
-    });
-  });
   describe('agent fallbacks read no snapshot table and claim no time (ADR-010)', () => {
     const SNAPSHOT_READS = ['getDoraSnapshots', 'getGithubIssues', 'getOkrRecords', 'getSprintAnalytics'];
     let reads;
@@ -123,5 +100,11 @@ describe('PostgreSQL snapshot fallbacks carry the snapshot\'s own timestamp', ()
     };
 
     it('dora', async () => expectNoSnapshot(await doraMetricsTool.dbCacheFallback('github', {})));
+    it('okr', async () => expectNoSnapshot(await okrProgressTool.dbCacheFallback('default', { quarter: 'Q4' })));
+    it('retro and sprint', async () => {
+      expectNoSnapshot(await sprintRetroTool.dbCacheFallback('default', {}));
+      expectNoSnapshot(await sprintPlanTool.dbCacheFallback('default', {}));
+    });
+    it('roadmap', async () => expectNoSnapshot(await roadmapAlignmentTool.dbCacheFallback('default', { quarter: 'Q4' })));
   });
 });
