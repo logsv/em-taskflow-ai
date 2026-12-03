@@ -1,6 +1,6 @@
 import { NotionOAuthProvider } from './notionOAuthProvider.js';
 import { closeNotionMcp, getNotionTools } from './notion.js';
-import { consumeOAuthState, getPendingOAuthState } from './oauthShared.js';
+import { consumeOAuthState, getPendingOAuthState, getOAuthConnectionDetails } from './oauthShared.js';
 import settingsService from '../services/settingsService.js';
 import { warn } from '../utils/logger.js';
 
@@ -64,6 +64,7 @@ export async function getNotionOAuthStatus() {
     hasRefreshToken: !!tokens?.refresh_token,
     notionToolCount: oauthConnected || hasStaticToken ? (await getNotionTools()).length : 0,
     pendingAuthorizationUrl: pending?.url || null,
+    connection: await getOAuthConnectionDetails('notion'),
   };
 }
 

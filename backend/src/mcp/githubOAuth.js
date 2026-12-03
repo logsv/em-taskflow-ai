@@ -1,6 +1,6 @@
 import { GithubOAuthProvider } from './githubOAuthProvider.js';
 import { closeGithubMcp, getGithubTools } from './github.js';
-import { consumeOAuthState, getPendingOAuthState } from './oauthShared.js';
+import { consumeOAuthState, getPendingOAuthState, getOAuthConnectionDetails } from './oauthShared.js';
 import settingsService from '../services/settingsService.js';
 import { warn } from '../utils/logger.js';
 
@@ -61,6 +61,7 @@ export async function getGithubOAuthStatus() {
     hasRefreshToken: !!tokens?.refresh_token,
     githubToolCount: oauthConnected || hasStaticToken ? (await getGithubTools()).length : 0,
     pendingAuthorizationUrl: pending?.url || null,
+    connection: await getOAuthConnectionDetails('github'),
   };
 }
 

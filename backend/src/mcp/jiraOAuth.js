@@ -1,6 +1,6 @@
 import { JiraOAuthProvider, getJiraMcpUrl } from './jiraOAuthProvider.js';
 import { closeJiraMcp, getJiraTools } from './jira.js';
-import { consumeOAuthState, getPendingOAuthState } from './oauthShared.js';
+import { consumeOAuthState, getPendingOAuthState, getOAuthConnectionDetails } from './oauthShared.js';
 import { getMcpConfig } from '../config.js';
 import settingsService from '../services/settingsService.js';
 import { warn } from '../utils/logger.js';
@@ -58,7 +58,8 @@ export async function getJiraOAuthStatus() {
   const hasStaticToken = !!(cachedJira.apiToken || jiraConfig.apiToken || process.env.JIRA_API_TOKEN);
   const resources = await provider.getAccessibleResources();
   const pending = await getPendingOAuthState('jira');
-  const oauthConnected = oauthStatus === 'connected';
+  // A token that reaches no Jira site cannot serve calls (see getJiraOAuthAccess).
+  const oauthConnected = oauthStatus === 'connected' && Array.isArray(resources) && resources.length > 0;
 
   let jiraToolCount = 0;
   if (oauthConnected || hasStaticToken) {
@@ -72,12 +73,13 @@ export async function getJiraOAuthStatus() {
 
   return {
     authorized: oauthConnected || (hasStaticToken && jiraToolCount > 0),
-    oauthStatus,
+    oauthStatus: oauthStatus === 'connected' && !oauthConnected ? 'error' : oauthStatus,
     mode: oauthConnected ? 'oauth_mcp' : (hasStaticToken ? 'static_api_token' : 'offline_snapshot'),
     mcpUrl: getJiraMcpUrl(),
     resources: Array.isArray(resources) ? resources : [],
     toolCount: jiraToolCount,
     pendingAuthorizationUrl: pending?.url || null,
+    connection: await getOAuthConnectionDetails('jira'),
   };
 }
 

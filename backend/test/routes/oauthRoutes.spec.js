@@ -4,12 +4,12 @@ import sinon from 'sinon';
 import axios from 'axios';
 import v1Router from '../../src/routes/v1/index.js';
 import apiRouter from '../../src/routes/api.js';
-import legacyPreferenceRepository from '../../src/persistence/legacy/LegacyPreferenceRepository.js';
+import { stubOAuthStoreDb } from '../mocks/oauthStoreDb.js';
 import settingsService from '../../src/services/settingsService.js';
 
 describe('MCP OAuth routes (/mcp/<provider>/oauth/*)', () => {
   let request;
-  let store;
+  let db;
   let settings;
   let savedEnv;
 
@@ -25,7 +25,7 @@ describe('MCP OAuth routes (/mcp/<provider>/oauth/*)', () => {
     app.use('/api', apiRouter);
     request = supertest(app);
 
-    store = new Map();
+    db = stubOAuthStoreDb(sinon);
     settings = {
       llm: {},
       mcp: {
@@ -34,8 +34,6 @@ describe('MCP OAuth routes (/mcp/<provider>/oauth/*)', () => {
         notion: { oauth: { clientId: 'nt-id', clientSecret: 'nt-secret' } },
       },
     };
-    sinon.stub(legacyPreferenceRepository, 'get').callsFake(async (key) => store.get(key) ?? null);
-    sinon.stub(legacyPreferenceRepository, 'set').callsFake(async (key, value) => { store.set(key, value); });
     sinon.stub(settingsService, 'getCachedSettings').callsFake(() => settings);
   });
 
@@ -62,7 +60,7 @@ describe('MCP OAuth routes (/mcp/<provider>/oauth/*)', () => {
         const res = await request.get(`/api/mcp/${provider}/oauth/callback`).query({ code: 'abc', state });
         expect(res.status).toBe(302);
         expect(res.headers.location).toBe(`http://localhost:3000/admin?tab=settings&${provider}_oauth=success`);
-        expect(store.get(`mcp.${provider}.oauth.tokens`).access_token).toBe(`${provider}-token`);
+        expect(db.tokens(provider).access_token).toBe(`${provider}-token`);
 
         const status = await request.get(`/api/v1/mcp/${provider}/oauth/status`);
         expect(status.body.authorized).toBeTrue();
@@ -75,7 +73,7 @@ describe('MCP OAuth routes (/mcp/<provider>/oauth/*)', () => {
         const res = await request.get(`/api/v1/mcp/${provider}/oauth/callback`).query({ code: 'abc', state: 'forged' });
         expect(res.headers.location).toBe(`http://localhost:3000/admin?tab=settings&${provider}_oauth=error&reason=invalid_state`);
         expect(post.called).toBeFalse();
-        expect(store.get(`mcp.${provider}.oauth.tokens`)).toBeUndefined();
+        expect(db.tokens(provider)).toBeNull();
       });
 
       it('callback when the token exchange fails redirects with exchange_failed', async () => {
@@ -94,11 +92,11 @@ describe('MCP OAuth routes (/mcp/<provider>/oauth/*)', () => {
       });
 
       it('disconnect clears the stored token', async () => {
-        store.set(`mcp.${provider}.oauth.tokens`, { access_token: 'x' });
+        db.seed(provider, { access_token: 'x' });
         const res = await request.post(`/api/v1/mcp/${provider}/oauth/disconnect`);
         expect(res.status).toBe(200);
         expect(res.body.authorized).toBeFalse();
-        expect(store.get(`mcp.${provider}.oauth.tokens`)).toBeNull();
+        expect(db.tokens(provider)).toBeNull();
       });
     });
   }
