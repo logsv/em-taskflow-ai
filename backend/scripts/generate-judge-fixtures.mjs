@@ -28,6 +28,7 @@ const { sprintRetroTool: retroTool } = await import('../src/agent/retroAgent.js'
 const { peopleGrowthTool, COMPETENCY_DIMENSIONS, LEVEL_BENCHMARKS } = await import('../src/agent/peopleAgent.js');
 const { sbiFeedbackTool } = await import('../src/agent/sbiAgent.js');
 const { default: factMatrix } = await import('../src/services/sessionFactMatrix.js');
+const { setToolResultCacheClientForTests } = await import('../src/cache/toolResultCache.js');
 
 // Fixed example links, set after the imports (which load .env), so nothing from the local
 // configuration (a real Jira site or repository) ends up in the committed fixtures.
@@ -61,10 +62,62 @@ const githubIssues = [
   { number: 151, title: 'Migrate session store to Redis 7', state: 'open', item_type: 'pr', repo: 'acme/payments-service', assignee: 'priya-n', html_url: 'https://github.com/acme/payments-service/pull/151', synced_at: SYNCED_AT },
 ];
 
+// Agents read integrations live; when a live call fails they use the Redis copy of the last live
+// result (ADR-010). The cases run with fetch_fresh_data: false, so they take that path: each
+// tool/source below answers from a cached live result taken at SYNCED_AT.
+const snap = doraSnapshots[0];
+const latestSprint = sprintAnalytics[0];
+const cachedLive = {
+  calculate_dora_metrics: {
+    github: {
+      team_id: snap.team_id,
+      time_window: '30d',
+      deployment_frequency_per_week: snap.deployment_frequency,
+      lead_time_hours: snap.lead_time_hours,
+      change_failure_rate_pct: snap.change_failure_rate,
+      mttr_hours: snap.mttr_hours,
+      review_wait_time_hours: null,
+      ci_build_time_hours: null,
+      active_issues: [],
+      synced_at: SYNCED_AT,
+      data_source: 'github_live_mcp',
+    },
+  },
+  analyze_delivery_bottlenecks: {
+    github: {
+      open_prs: githubIssues.length,
+      avg_pr_review_wait_hours: null,
+      stalled_prs_count: 0,
+      blocked_prs: githubIssues.map((i) => ({ id: `#${i.number}`, number: i.number, title: i.title, html_url: i.html_url, state: i.state, repo: i.repo, assignee: i.assignee, review_wait_hours: null, is_stalled: false })),
+      synced_at: SYNCED_AT,
+      data_source: 'github_live_mcp',
+    },
+    jira: {
+      wip_count: latestSprint.wip_count,
+      wip_limit: latestSprint.wip_limit,
+      blocked_tickets: latestSprint.blocked_tickets,
+      missed_deadline_tickets: latestSprint.missed_deadline_tickets,
+      synced_at: SYNCED_AT,
+      data_source: 'jira_live_mcp',
+    },
+  },
+  calculate_sprint_plan: {
+    default: { team_size: members.length, team_members: members.map((m) => m.displayName), historical_velocities: [], synced_at: SYNCED_AT, data_source: 'team_roster' },
+  },
+  generate_sprint_retro: {
+    default: { team_members: members.map((m) => m.displayName), past_retro_items: [], synced_at: SYNCED_AT },
+  },
+};
+setToolResultCacheClientForTests({
+  get: async (key) => {
+    const [, toolName, source] = key.split(':');
+    const data = cachedLive[toolName]?.[source];
+    return data ? JSON.stringify({ cachedAt: SYNCED_AT, data }) : null;
+  },
+  set: async () => 'OK',
+});
+
 Object.assign(databaseService, {
-  getDoraSnapshots: async () => doraSnapshots,
-  getGithubIssues: async () => githubIssues,
-  getSprintAnalytics: async () => sprintAnalytics,
   getTeamMembers: async () => members,
   getSbiRecords: async () => [],
   saveSbiRecord: async (r) => ({ id: 'sbi_fixture', ...r }),
