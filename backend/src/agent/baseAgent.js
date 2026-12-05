@@ -11,7 +11,7 @@ import identityService from '../services/identityService.js';
 import { info, warn, debug } from '../utils/logger.js';
 import { recordHandledError } from '../core/safe.js';
 import { AppError } from '../core/errors.js';
-import { snapshotLabel, formatSnapshotTime } from '../mcp/baseToolHarness.js';
+import { cachedResultLabel, formatSnapshotTime } from '../mcp/baseToolHarness.js';
 
 /**
  * GoF Factory Method: Instantiates and compiles a LangGraph domain micro-agent
@@ -156,8 +156,9 @@ export async function resolveMemberTarget(identifier, toolType = null) {
  * @returns {string}
  */
 export function createProvenanceNotice(isCached, syncedAt, liveSourceName = 'Live MCP integration') {
+  // Cached data is the Redis copy of an earlier live result (at most 5 minutes old, ADR-010).
   return isCached
-    ? `> ⚠️ **Notice**: Live source unavailable. ${snapshotLabel(syncedAt)} stored in PostgreSQL.`
+    ? `> ⚠️ **Notice**: Live source unavailable. ${cachedResultLabel(syncedAt)} (kept for at most 5 minutes).`
     : `> ✅ **Notice**: Fresh operational telemetry retrieved via ${liveSourceName} at \`${formatSnapshotTime(syncedAt) || 'an unrecorded time'}\`.`;
 }
 
