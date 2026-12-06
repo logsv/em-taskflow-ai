@@ -52,7 +52,7 @@ export function stubOAuthStoreDb(sandbox, { encryptionKey = TEST_OAUTH_ENC_KEY }
   });
   sandbox.stub(databaseService, 'deleteIntegrationCredential').callsFake(async (provider) => { credentials.delete(provider); });
   sandbox.stub(databaseService, 'setOAuthPendingState').callsFake(async (provider, f) => {
-    const row = { provider, state_hash: f.stateHash, code_verifier_enc: f.codeVerifierEnc ?? null, authorization_url: f.authorizationUrl, created_at: now() };
+    const row = { provider, state_hash: f.stateHash, code_verifier_enc: f.codeVerifierEnc ?? null, authorization_url: f.authorizationUrl, return_to: f.returnTo ?? null, created_at: now() };
     pending.set(provider, row);
     return row;
   });

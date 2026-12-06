@@ -1,12 +1,13 @@
 import { JiraOAuthProvider, getJiraMcpUrl } from './jiraOAuthProvider.js';
 import { closeJiraMcp, getJiraTools } from './jira.js';
-import { consumeOAuthState, getPendingOAuthState, getOAuthConnectionDetails } from './oauthShared.js';
+import { consumeOAuthState, exchangeForPending, getPendingOAuthState, getOAuthConnectionDetails } from './oauthShared.js';
 import { getMcpConfig } from '../config.js';
 import settingsService from '../services/settingsService.js';
 import { warn } from '../utils/logger.js';
 import { recordHandledError } from '../core/safe.js';
 
-export async function startJiraOAuthFlow() {
+/** @param {{ returnTo?: 'admin'|'chat' }} [opts] */
+export async function startJiraOAuthFlow({ returnTo = 'admin' } = {}) {
   const provider = new JiraOAuthProvider();
   const { status } = await provider.resolveTokens();
   if (status === 'connected') {
@@ -16,7 +17,7 @@ export async function startJiraOAuthFlow() {
     };
   }
 
-  const authorizationUrl = await provider.createAuthorizationUrl();
+  const authorizationUrl = await provider.createAuthorizationUrl({ returnTo });
   return {
     status: 'redirect_required',
     authorizationUrl,
@@ -30,7 +31,7 @@ export async function completeJiraOAuthFlow(code, state) {
 
   const pending = await consumeOAuthState('jira', state);
   const provider = new JiraOAuthProvider();
-  await provider.exchangeCodeForTokens(code, pending.codeVerifier);
+  await exchangeForPending(pending, () => provider.exchangeCodeForTokens(code, pending.codeVerifier));
   await closeJiraMcp();
   const tools = await getJiraTools();
 
@@ -45,6 +46,7 @@ export async function completeJiraOAuthFlow(code, state) {
 
   return {
     status: 'authorized',
+    returnTo: pending.returnTo,
     toolCount: tools.length,
     resources: await provider.getAccessibleResources(),
   };
