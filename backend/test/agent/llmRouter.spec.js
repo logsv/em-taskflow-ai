@@ -137,10 +137,21 @@ describe('Integration reads, follow-ups and confidence', () => {
     });
     expect(plan.domains).toEqual(['github']);
     const system = sent[0].content;
-    for (const domain of ['jira', 'github', 'notion', 'calendar', 'slack']) expect(system).withContext(domain).toContain(`- '${domain}':`);
+    for (const domain of ['jira', 'github', 'notion', 'calendar', 'slack']) expect(system).withContext(domain).toContain(`["${domain}"]`);
     expect(system).toContain('prior context never turns a new question into a follow-up');
-    expect(system).not.toContain('confidence: 0.95');
-    expect(system).toContain('0.4 or less');
+    expect(system).toContain('Vague requests');
+  });
+
+  it('drops an integration domain the planner adds next to another domain', async () => {
+    const llmTransport = async () => ({ content: JSON.stringify({ domains: ['retro', 'notion', 'slack'], must_use_tools: true, allow_rag: false, confidence: 0.95, reasoning_summary: 'retro from Notion and Slack' }) });
+    const plan = await getRouterChain().invoke({ query: 'Cluster retro themes from Notion notes and the Slack retro channel', options: { llmTransport } });
+    expect(plan.domains).toEqual(['retro']);
+  });
+
+  it('keeps an integration domain that is the whole plan', async () => {
+    const llmTransport = async () => ({ content: JSON.stringify({ domains: ['slack'], must_use_tools: true, allow_rag: false, confidence: 0.95, reasoning_summary: 'Slack search' }) });
+    const plan = await getRouterChain().invoke({ query: 'Search Slack for the deploy freeze message', options: { llmTransport } });
+    expect(plan.domains).toEqual(['slack']);
   });
 
   it('keeps a low planner confidence so the clarification step can ask', async () => {
