@@ -2,6 +2,8 @@ import { doraMetricsTool, createDoraAgent } from '../../src/agent/doraAgent.js';
 import { deliveryBottlenecksTool, createDeliveryAgent } from '../../src/agent/deliveryAgent.js';
 import databaseService from '../../src/db/postgres.js';
 import { setToolResultCacheClientForTests, toolResultKey } from '../../src/cache/toolResultCache.js';
+import githubClient from '../../src/integrations/clients/GitHubClient.js';
+import jiraClient from '../../src/integrations/clients/JiraClient.js';
 
 describe('Phase 3 Core Analytics Agents Specs: DORA & Delivery Harnesses', () => {
   describe('doraAgent & calculate_dora_metrics Tool Harness', () => {
@@ -21,9 +23,11 @@ describe('Phase 3 Core Analytics Agents Specs: DORA & Delivery Harnesses', () =>
         expect(res.data.summary).toContain('DORA Metrics Unavailable');
       } else {
         expect(res.data.metrics.deployment_frequency).toContain('deploys/week');
-        expect(typeof res.data.metrics.lead_time_hours).toBe('number');
-        expect(typeof res.data.metrics.change_failure_rate_pct).toBe('number');
-        expect(typeof res.data.metrics.mttr_hours).toBe('number');
+        // A figure is a measured number or null ("not measured"); never an invented default.
+        const measuredOrNull = (v) => v === null || (typeof v === 'number' && Number.isFinite(v));
+        expect(measuredOrNull(res.data.metrics.lead_time_hours)).toBeTrue();
+        expect(measuredOrNull(res.data.metrics.change_failure_rate_pct)).toBeTrue();
+        expect(measuredOrNull(res.data.metrics.mttr_hours)).toBeTrue();
         expect(res.data.bottlenecks).toBeDefined();
         expect(Array.isArray(res.data.bottlenecks)).toBe(true);
         expect(res.data.summary).toContain('DORA Performance Scorecard');
@@ -180,6 +184,80 @@ describe('Phase 3 Core Analytics Agents Specs: DORA & Delivery Harnesses', () =>
     it('should create deliveryAgent with custom or default tools', () => {
       const agent = createDeliveryAgent();
       expect(agent).toBeDefined();
+    });
+  });
+
+  // E2E 2026-12-08: unavailable sources and unmeasured figures must never read as zero.
+  describe('missing data is reported as missing', () => {
+    beforeEach(() => setToolResultCacheClientForTests({ get: async () => null, set: async () => 'OK' }));
+    afterEach(() => setToolResultCacheClientForTests(undefined));
+
+    it('shows DORA figures that were not measured as "not measured" and never rates them Elite', async () => {
+      const original = doraMetricsTool.mcpExecutors.github;
+      doraMetricsTool.mcpExecutors.github = async () => ({
+        deployment_frequency_per_week: 8, lead_time_hours: 4, change_failure_rate_pct: 0, mttr_hours: null,
+        review_wait_time_hours: null, ci_build_time_hours: null, data_source: 'github_live_mcp', synced_at: '2026-12-08T10:00:00.000Z',
+      });
+      try {
+        const res = await doraMetricsTool.invoke({ time_window: '30d', sources: ['github'] });
+        expect(res.data.metrics.mttr_hours).toBeNull();
+        expect(res.data.metrics.change_failure_rate_pct).toBe(0);
+        expect(res.data.rating).toBe('HIGH');
+        expect(res.data.summary).toContain('| **Time to Restore (MTTR)**| **not measured**');
+        expect(res.data.summary).toContain('Not measured: MTTR');
+        expect(res.data.summary).not.toContain('all four metrics are within healthy ranges');
+      } finally {
+        doraMetricsTool.mcpExecutors.github = original;
+      }
+    });
+
+    it('treats an UNAVAILABLE Jira answer as no data, not as zero tickets', async () => {
+      spyOn(jiraClient, 'searchJql').and.rejectWith(new Error('Jira not configured'));
+      expect(await deliveryBottlenecksTool.mcpExecutors.jira({})).toBeNull();
+    });
+
+    it('lists only blocked tickets as blockers', async () => {
+      spyOn(jiraClient, 'searchJql').and.resolveTo({ total: 2, issues: [
+        { key: 'ENG-1', fields: { summary: 'Open work', status: { name: 'In Progress' } } },
+        { key: 'ENG-2', fields: { summary: 'Waiting', status: { name: 'Blocked' } } },
+      ] });
+      const data = await deliveryBottlenecksTool.mcpExecutors.jira({});
+      expect(data.jira_issues.length).toBe(2);
+      expect(data.blocked_tickets.map((t) => t.key)).toEqual(['ENG-2']);
+    });
+
+    it('fetches open GitHub issues separately from pull requests', async () => {
+      spyOn(githubClient, 'getPullRequests').and.resolveTo([{ number: 7, title: 'Add cache', state: 'open', html_url: 'https://github.com/o/r/pull/7', created_at: '2026-12-08T00:00:00Z', user: { login: 'ana' } }]);
+      const search = spyOn(githubClient, 'searchIssues').and.resolveTo({ total_count: 33, items: [{ number: 12, title: 'Login fails', state: 'open', html_url: 'https://github.com/o/r/issues/12', user: { login: 'ben' } }] });
+      const data = await deliveryBottlenecksTool.mcpExecutors.github({});
+      expect(search.calls.mostRecent().args[0]).toContain('is:issue state:open');
+      expect(data.open_prs).toBe(1);
+      expect(data.blocked_prs[0].number).toBe(7);
+      expect(data.github_open_issues.map((i) => i.number)).toEqual([12]);
+      expect(data.github_open_issues_count).toBe(33);
+    });
+
+    it('says Jira is unavailable and shows real open issues when only GitHub answers', async () => {
+      const original = { ...deliveryBottlenecksTool.mcpExecutors };
+      deliveryBottlenecksTool.mcpExecutors.github = async () => ({
+        open_prs: 0, avg_pr_review_wait_hours: null, stalled_prs_count: 0, blocked_prs: [],
+        github_open_issues: [{ id: '#12', number: 12, title: 'Login fails', html_url: 'https://github.com/o/r/issues/12', author: 'ben' }],
+        github_open_issues_count: 33, source: 'mcp_github', synced_at: '2026-12-08T10:00:00.000Z',
+      });
+      deliveryBottlenecksTool.mcpExecutors.jira = async () => null;
+      try {
+        const res = await deliveryBottlenecksTool.invoke({ sources: ['github', 'jira'], mode: 'ANALYZE' });
+        expect(res.data.metrics.open_github_issues_count).toBe(33);
+        expect(res.data.metrics.blocked_tickets_count).toBeNull();
+        expect(res.data.metrics.wip_count).toBeNull();
+        expect(res.data.github_issues.map((i) => i.number)).toEqual([12]);
+        expect(res.data.summary).toContain('Jira unavailable');
+        expect(res.data.summary).toContain('Login fails');
+        expect(res.data.summary).not.toContain('0 active Jira issues');
+        expect(res.data.summary).not.toContain('No active blocked ticket dependencies');
+      } finally {
+        Object.assign(deliveryBottlenecksTool.mcpExecutors, original);
+      }
     });
   });
 });

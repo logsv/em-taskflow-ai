@@ -49,10 +49,6 @@ export function createNativeJiraTools() {
           service: "jira",
           reason: "JIRA_NOT_CONFIGURED_OR_UNREACHABLE",
           message: `Jira search failed: ${err.message}. Configure JIRA_BASE_URL and API tokens in Admin Settings.`,
-          total: 0,
-          issues: [],
-          blocked_tickets: [],
-          missed_deadline_tickets: [],
         }, null, 2);
       }
     },

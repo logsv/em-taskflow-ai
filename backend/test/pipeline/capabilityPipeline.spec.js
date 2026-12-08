@@ -5,6 +5,7 @@ import { doraMetricsTool } from '../../src/agent/doraAgent.js';
 import { deliveryBottlenecksTool } from '../../src/agent/deliveryAgent.js';
 import { sbiFeedbackTool } from '../../src/agent/sbiAgent.js';
 import { auditReportTool } from '../../src/agent/criticAgent.js';
+import { sprintPlanTool } from '../../src/agent/sprintAgent.js';
 import { getCounter, resetMetrics } from '../../src/core/metrics.js';
 
 const decision = () => ({ toolsUsed: [], provenance: [], reasons: [] });
@@ -193,5 +194,38 @@ describe('Integration gate: a domain without integrations still runs', () => {
       sinon.restore();
       process.env = savedEnv;
     }
+  });
+});
+
+// E2E 2026-12-08 (S7): a sprint plan with nothing measured was counted as a complete answer.
+describe('Sprint run without capacity or velocity', () => {
+  const sprintRun = (capacity) => ({
+    status: 'SUCCESS',
+    data: {
+      summary: '### Sprint plan',
+      data_gaps: ['team size unknown (add the team in Admin → Team or pass team capacity)', 'no candidate backlog (Jira not connected)'],
+      capacity_metrics: { net_capacity_hours: null, rolling_avg_velocity_points: null, ...capacity },
+    },
+    provenance: [],
+  });
+
+  it('is listed under "Not included" with its data gaps, and the answer is not complete', async () => {
+    spyOn(sprintPlanTool, 'invoke').and.resolveTo(sprintRun({}));
+    spyOn(doraMetricsTool, 'invoke').and.resolveTo({ status: 'SUCCESS', data: { summary: 'DORA: lead time 12h' }, provenance: [] });
+    const d = decision();
+    const res = await runCapabilityPipeline('plan the sprint and show dora', { domains: ['sprint', 'dora'] }, d);
+    expect(res.verification.complete).toBeFalse();
+    expect(res.verification.usableDomains).toEqual(['dora']);
+    expect(res.verification.failed).toEqual([jasmine.objectContaining({ domain: 'sprint', status: 'NO_DATA' })]);
+    expect(res.answer).not.toContain('### Sprint plan');
+    expect(res.answer).toContain('Not included');
+    expect(res.answer).toContain('team size unknown');
+  });
+
+  it('counts as usable once velocity is measured', async () => {
+    spyOn(sprintPlanTool, 'invoke').and.resolveTo(sprintRun({ rolling_avg_velocity_points: 21 }));
+    const res = await runCapabilityPipeline('plan the sprint', { domains: ['sprint'] }, decision());
+    expect(res.verification.complete).toBeTrue();
+    expect(res.answer).toContain('### Sprint plan');
   });
 });
