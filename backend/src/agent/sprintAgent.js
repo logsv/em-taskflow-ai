@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { sprintAgentPromptTemplate } from './prompts.js';
-import { createDeterministicToolHarness, newestSnapshotTime } from '../mcp/baseToolHarness.js';
-import databaseService from '../db/postgres.js';
+import { createDeterministicToolHarness } from '../mcp/baseToolHarness.js';
 import identityService from '../services/identityService.js';
 import settingsService from '../services/settingsService.js';
 import { info, warn, error } from '../utils/logger.js';
@@ -98,40 +97,35 @@ export const sprintPlanTool = createDeterministicToolHarness({
       }
       return null;
     },
+    // Team roster is app state. Velocity history came from the sprint_analytics snapshot, which
+    // ADR-010 removed: it stays empty (shown as "not measured") until it is read from Jira.
     default: async (inputArgs) => {
       const members = await identityService.getTeamMembers().catch(swallow('agent.sprintAgent.default', []));
-      const analytics = await databaseService.getSprintAnalytics().catch(swallow('agent.sprintAgent.default', []));
-      const velocities = completedVelocities(analytics);
       return {
         team_size: inputArgs.team_members?.length || members.length || null,
         team_members: inputArgs.team_members?.length ? inputArgs.team_members : members.map((m) => m.displayName),
-        historical_velocities: velocities,
-        data_source: 'postgres_sprint_analytics',
+        historical_velocities: [],
+        data_source: 'team_roster',
         synced_at: new Date().toISOString(),
       };
     },
   },
+  // Live data only (ADR-010): past the cached live result there is no data.
   dbCacheFallback: async (source, inputArgs = {}) => {
     if (source === 'jira') {
-      return { candidate_tickets: [], is_cached: true, data_source: 'none', data_availability: 'no_jira_data' };
+      return { candidate_tickets: [], data_source: 'none', data_availability: 'no_jira_data' };
     }
     if (source === 'googleCalendar') {
-      return { pto_days_detected: null, is_cached: true, data_source: 'none', data_availability: 'no_calendar_data' };
+      return { pto_days_detected: null, data_source: 'none', data_availability: 'no_calendar_data' };
     }
-    const members = await databaseService.getTeamMembers().catch(swallow('agent.sprintAgent.dbCacheFallback', []));
-    const analytics = await databaseService.getSprintAnalytics().catch(swallow('agent.sprintAgent.dbCacheFallback', []));
-    const velocities = completedVelocities(analytics);
-    const teamSize = inputArgs?.team_members?.length || members.length || null;
     return {
       sprint_id: inputArgs?.sprint_id || null,
-      team_size: teamSize,
-      team_members: members.map((m) => m.displayName),
-      historical_velocities: velocities,
-      rolling_avg_velocity: velocities.length > 0 ? Math.round(velocities.reduce((a, b) => a + b, 0) / velocities.length) : null,
-      is_cached: true,
-      data_source: 'postgres_sprint_analytics',
-      data_availability: velocities.length > 0 ? 'ok' : 'no_completed_sprints',
-      synced_at: newestSnapshotTime(analytics, ['created_at']), // when the snapshot rows were stored, not now
+      team_size: inputArgs?.team_members?.length || null,
+      team_members: [],
+      historical_velocities: [],
+      rolling_avg_velocity: null,
+      data_source: 'none',
+      data_availability: 'live_data_unavailable',
     };
   },
   computeMath: async (sourceResults, inputArgs) => {

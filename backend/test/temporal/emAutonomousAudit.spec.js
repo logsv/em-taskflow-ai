@@ -44,17 +44,18 @@ describe('Autonomous EM Task & Health Audit Engine Specs', () => {
   });
 
   describe('1. Harvest Activities', () => {
-    it('harvestDoraAndDeliveryActivity should harvest PR bottlenecks and DORA snapshot', async () => {
+    it('harvestDoraAndDeliveryActivity reads no snapshot: without live GitHub there are no PRs and nothing is measured', async () => {
+      const issues = spyOn(databaseService, 'getGithubIssues').and.resolveTo([{ number: 1, html_url: 'https://github.com/a/b/pull/1' }]);
+      const dora = spyOn(databaseService, 'getDoraSnapshots').and.resolveTo([{ lead_time_hours: 20 }]);
       const res = await harvestDoraAndDeliveryActivity({});
       expect(res.source).toBe('dora_and_delivery');
-      expect(res.openPrsCount).toBeGreaterThanOrEqual(1);
-      expect(res.doraSummary).toBeDefined();
-      // The tier is computed from the latest stored snapshot (which depends on what other specs
-      // wrote when a test database is present), never a hard-coded default.
-      const latest = (await databaseService.getDoraSnapshots())[0];
-      expect(res.doraSummary.leadTimeHours).toBe(Number(latest.lead_time_hours));
-      expect(['ELITE', 'HIGH', 'MEDIUM']).toContain(res.doraSummary.tier);
-      expect(Array.isArray(res.openPrs)).toBe(true);
+      expect(res.openPrsCount).toBe(0);
+      expect(res.avgPrReviewWaitHours).toBeNull();
+      expect(res.doraSummary.measured).toBe(false);
+      expect(res.doraSummary.leadTimeHours).toBeNull();
+      expect(res.blockedTickets).toEqual([]);
+      expect(issues).not.toHaveBeenCalled();
+      expect(dora).not.toHaveBeenCalled();
     });
 
     it('harvestPeopleAndCadenceActivity should inspect 1-on-1 cadences and identify gaps', async () => {
@@ -65,13 +66,18 @@ describe('Autonomous EM Task & Health Audit Engine Specs', () => {
       expect(res.totalTeamMembers).toBeGreaterThanOrEqual(1);
     });
 
-    it('harvestSprintAndOkrActivity should calculate sprint completion and OKR risk status', async () => {
+    it('harvestSprintAndOkrActivity reads no snapshot and reports sprint and OKR figures as not measured', async () => {
+      const sprints = spyOn(databaseService, 'getSprintAnalytics').and.resolveTo([{ total_points: 40, completed_points: 30 }]);
+      const okrs = spyOn(databaseService, 'getOkrRecords').and.resolveTo([{ status: 'AT_RISK' }]);
       const res = await harvestSprintAndOkrActivity({});
       expect(res.source).toBe('sprint_and_okr');
-      expect(res.totalPoints).toBeGreaterThan(0);
-      expect(res.sprintPacingPct).toBeGreaterThanOrEqual(0);
-      expect(res.totalOkrs).toBeGreaterThan(0);
-      expect(Array.isArray(res.atRiskOkrs)).toBe(true);
+      expect(res.measured).toBe(false);
+      expect(res.totalPoints).toBeNull();
+      expect(res.sprintPacingPct).toBeNull();
+      expect(res.totalOkrs).toBeNull();
+      expect(res.atRiskOkrs).toEqual([]);
+      expect(sprints).not.toHaveBeenCalled();
+      expect(okrs).not.toHaveBeenCalled();
     });
 
     it('harvestPeopleAndCadenceActivity reports n/a (null), not 100%, when no 1-on-1 is recorded', async () => {

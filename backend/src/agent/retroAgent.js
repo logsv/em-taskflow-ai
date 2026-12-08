@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { retroAgentPromptTemplate } from './prompts.js';
-import { createDeterministicToolHarness, newestSnapshotTime } from '../mcp/baseToolHarness.js';
+import { createDeterministicToolHarness } from '../mcp/baseToolHarness.js';
 import databaseService from '../db/postgres.js';
 import identityService from '../services/identityService.js';
 import settingsService from '../services/settingsService.js';
@@ -109,49 +109,29 @@ export const sprintRetroTool = createDeterministicToolHarness({
       }
       return null;
     },
+    // Team roster is app state (team_members). Past retro items came from the sprint_analytics
+    // snapshot, which ADR-010 removed: they are not reported.
     default: async (inputArgs) => {
       const members = await databaseService.getTeamMembers().catch(swallow('agent.retroAgent.default', []));
-      const analytics = await databaseService.getSprintAnalytics().catch(swallow('agent.retroAgent.default', []));
-      const pastRetros = analytics.slice(0, inputArgs.include_past_sprints_count || 3);
-
       return {
         sprint_id: inputArgs.sprint_id || null,
         sprint_name: inputArgs.sprint_name || null,
         team_members: members.map((m) => m.displayName),
-        historical_retros_count: pastRetros.length,
-        past_retro_items: pastRetros.flatMap((r) => r.retro_action_items || []),
+        historical_retros_count: null,
+        past_retro_items: [],
         synced_at: new Date().toISOString(),
       };
     },
   },
-  // Tier 2: PostgreSQL Database Snapshot Fallback
-  dbCacheFallback: async (source, inputArgs = {}) => {
-    try {
-      const members = await databaseService.getTeamMembers().catch(swallow('agent.retroAgent.dbCacheFallback', []));
-      const analytics = await databaseService.getSprintAnalytics().catch(swallow('agent.retroAgent.dbCacheFallback', []));
-      const pastRetros = analytics.slice(0, inputArgs?.include_past_sprints_count || 3);
-
-      return {
-        sprint_id: inputArgs?.sprint_id || null,
-        sprint_name: inputArgs?.sprint_name || null,
-        team_members: members.map((m) => m.displayName),
-        past_retro_items: pastRetros.flatMap((r) => r.retro_action_items || []),
-        is_cached: true,
-        data_source: 'postgres_sprint_analytics',
-        synced_at: newestSnapshotTime(pastRetros, ['created_at']), // when the snapshot rows were stored, not now
-      };
-    } catch (_e) {
-      return {
-        sprint_id: inputArgs?.sprint_id || null,
-        sprint_name: inputArgs?.sprint_name || null,
-        team_members: [],
-        past_retro_items: [],
-        is_cached: true,
-        data_source: 'empty',
-        data_availability: 'no_data',
-      };
-    }
-  },
+  // Live data only (ADR-010): past the cached live result there is no data.
+  dbCacheFallback: async (source, inputArgs = {}) => ({
+    sprint_id: inputArgs?.sprint_id || null,
+    sprint_name: inputArgs?.sprint_name || null,
+    team_members: [],
+    past_retro_items: [],
+    data_source: 'none',
+    data_availability: 'live_data_unavailable',
+  }),
   // Tier 3: Thematic clustering over real inputs only (notes, Slack, Jira incidents, GitHub PR stats).
   computeMath: async (sourceResults, inputArgs) => {
     const defaultData = sourceResults.default?.data || {};

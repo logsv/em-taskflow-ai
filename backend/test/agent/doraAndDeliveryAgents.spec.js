@@ -1,6 +1,7 @@
 import { doraMetricsTool, createDoraAgent } from '../../src/agent/doraAgent.js';
 import { deliveryBottlenecksTool, createDeliveryAgent } from '../../src/agent/deliveryAgent.js';
 import databaseService from '../../src/db/postgres.js';
+import { setToolResultCacheClientForTests, toolResultKey } from '../../src/cache/toolResultCache.js';
 
 describe('Phase 3 Core Analytics Agents Specs: DORA & Delivery Harnesses', () => {
   describe('doraAgent & calculate_dora_metrics Tool Harness', () => {
@@ -16,7 +17,7 @@ describe('Phase 3 Core Analytics Agents Specs: DORA & Delivery Harnesses', () =>
       expect(res.data.rating).toBeDefined();
       if (res.data.rating === 'UNAVAILABLE') {
         expect(res.data.metrics).toBeNull();
-        expect(res.data.data_availability).toBe('no_dora_snapshot');
+        expect(res.data.data_availability).toBe('live_data_unavailable');
         expect(res.data.summary).toContain('DORA Metrics Unavailable');
       } else {
         expect(res.data.metrics.deployment_frequency).toContain('deploys/week');
@@ -68,20 +69,52 @@ describe('Phase 3 Core Analytics Agents Specs: DORA & Delivery Harnesses', () =>
   });
 
   describe('deliveryAgent & analyze_delivery_bottlenecks Tool Harness', () => {
-    it('dates cached data by when the snapshot was taken, not by the current time', async () => {
-      spyOn(databaseService, 'getSprintAnalytics').and.resolveTo([{ wip_count: 3, wip_limit: 5, created_at: '2026-01-05T09:00:00.000Z' }]);
-      spyOn(databaseService, 'getGithubIssues').and.resolveTo([]);
-      const res = await deliveryBottlenecksTool.invoke({ fetch_fresh_data: false, sprint_id: 'Sprint 9' });
-      expect(res.data.synced_at).toBe('2026-01-05T09:00:00.000Z');
-      expect(res.data.summary).toContain('From the snapshot of 2026-01-05 09:00 UTC');
-    });
+    describe('without a live answer (ADR-010: Redis copy, never a PostgreSQL snapshot)', () => {
+      const CACHED_AT = '2026-01-05T09:00:00.000Z';
+      let entries;
 
-    it('says the snapshot time is unknown when none is recorded', async () => {
-      spyOn(databaseService, 'getSprintAnalytics').and.resolveTo([{ wip_count: 3, wip_limit: 5 }]);
-      spyOn(databaseService, 'getGithubIssues').and.resolveTo([]);
-      const res = await deliveryBottlenecksTool.invoke({ fetch_fresh_data: false, sprint_id: 'Sprint 9' });
-      expect(res.data.synced_at).toBeNull();
-      expect(res.data.summary).toContain('snapshot time unknown');
+      beforeEach(() => {
+        entries = new Map();
+        setToolResultCacheClientForTests({
+          get: async (key) => entries.get(key) ?? null,
+          set: async (key, value) => { entries.set(key, value); return 'OK'; },
+        });
+      });
+
+      afterEach(() => setToolResultCacheClientForTests(undefined));
+
+      it('uses the cached live result and dates it by when it was cached', async () => {
+        const live = { wip_count: 3, wip_limit: 5, blocked_tickets: [{ key: 'ENG-1', summary: 'Blocked', assignee: 'ana' }], missed_deadline_tickets: [], data_source: 'jira_live_mcp' };
+        const args = { fetch_fresh_data: false, sprint_id: 'Sprint 9', sources: ['jira'] };
+        const parsed = deliveryBottlenecksTool.schema.parse(args);
+        entries.set(toolResultKey('analyze_delivery_bottlenecks', 'jira', parsed), JSON.stringify({ cachedAt: CACHED_AT, data: live }));
+        const snapshotRead = spyOn(databaseService, 'getSprintAnalytics').and.resolveTo([{ wip_count: 9 }]);
+
+        const res = await deliveryBottlenecksTool.invoke(args);
+        expect(res.provenance[0]).toEqual(jasmine.objectContaining({ mode: 'snapshot', dataSource: 'redis_cache', asOf: CACHED_AT }));
+        expect(res.data.summary).toContain('From the cached live result of 2026-01-05 09:00 UTC');
+        expect(snapshotRead).not.toHaveBeenCalled();
+      });
+
+      it('never presents a cached DORA result as fresh live telemetry', async () => {
+        const args = { fetch_fresh_data: false, team_id: 'platform_team', time_window: '30d' };
+        const parsed = doraMetricsTool.schema.parse(args);
+        const live = { deployment_frequency_per_week: 3.5, lead_time_hours: 19.4, change_failure_rate_pct: 4.2, mttr_hours: 1.6, synced_at: '2026-01-05T08:59:00.000Z', data_source: 'github_live_mcp' };
+        entries.set(toolResultKey('calculate_dora_metrics', 'github', parsed), JSON.stringify({ cachedAt: CACHED_AT, data: live }));
+        const res = await doraMetricsTool.invoke(args);
+        expect(res.data.summary).toContain('Live source unavailable. From the cached live result of 2026-01-05 09:00 UTC');
+        expect(res.data.summary).not.toContain('Fresh operational telemetry');
+      });
+
+      it('reports the data as unavailable when there is no cached result, without reading a snapshot', async () => {
+        const snapshotRead = spyOn(databaseService, 'getSprintAnalytics').and.resolveTo([{ wip_count: 3 }]);
+        const issuesRead = spyOn(databaseService, 'getGithubIssues').and.resolveTo([{ number: 1 }]);
+        const res = await deliveryBottlenecksTool.invoke({ fetch_fresh_data: false, sprint_id: 'Sprint 9' });
+        expect(res.data.delivery_risk_index).toBe('UNAVAILABLE');
+        expect(res.data.summary).toContain('no cached result from the last 5 minutes');
+        expect(snapshotRead).not.toHaveBeenCalled();
+        expect(issuesRead).not.toHaveBeenCalled();
+      });
     });
 
     it('should compute delivery risk and WIP metrics in ANALYZE mode with github, jira, and notion sources', async () => {

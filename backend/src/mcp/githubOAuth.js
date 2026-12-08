@@ -1,10 +1,11 @@
 import { GithubOAuthProvider } from './githubOAuthProvider.js';
 import { closeGithubMcp, getGithubTools } from './github.js';
-import { consumeOAuthState, getPendingOAuthState } from './oauthShared.js';
+import { consumeOAuthState, exchangeForPending, getPendingOAuthState, getOAuthConnectionDetails } from './oauthShared.js';
 import settingsService from '../services/settingsService.js';
 import { warn } from '../utils/logger.js';
 
-export async function startGithubOAuthFlow() {
+/** @param {{ returnTo?: 'admin'|'chat' }} [opts] */
+export async function startGithubOAuthFlow({ returnTo = 'admin' } = {}) {
   const provider = new GithubOAuthProvider();
   const { status } = await provider.resolveTokens();
   if (status === 'connected') {
@@ -14,7 +15,7 @@ export async function startGithubOAuthFlow() {
     };
   }
 
-  const authorizationUrl = await provider.createAuthorizationUrl();
+  const authorizationUrl = await provider.createAuthorizationUrl({ returnTo });
   return {
     status: 'redirect_required',
     authorizationUrl,
@@ -28,7 +29,7 @@ export async function completeGithubOAuthFlow(code, state) {
 
   const pending = await consumeOAuthState('github', state);
   const provider = new GithubOAuthProvider();
-  await provider.exchangeCodeForTokens(code, pending.codeVerifier);
+  await exchangeForPending(pending, () => provider.exchangeCodeForTokens(code, pending.codeVerifier));
 
   await closeGithubMcp();
   const tools = await getGithubTools();
@@ -42,6 +43,7 @@ export async function completeGithubOAuthFlow(code, state) {
   }
   return {
     status: 'authorized',
+    returnTo: pending.returnTo,
     toolCount: tools.length,
   };
 }
@@ -61,6 +63,7 @@ export async function getGithubOAuthStatus() {
     hasRefreshToken: !!tokens?.refresh_token,
     githubToolCount: oauthConnected || hasStaticToken ? (await getGithubTools()).length : 0,
     pendingAuthorizationUrl: pending?.url || null,
+    connection: await getOAuthConnectionDetails('github'),
   };
 }
 

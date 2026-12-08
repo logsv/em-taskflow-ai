@@ -10,6 +10,8 @@ import { safeJsonParse } from '../rowMappers.js';
 const CREDENTIAL_COLUMNS = `provider, auth_type, access_token_enc, refresh_token_enc, token_type, scope, expires_at,
   account, resources, status, last_error, connected_at, last_refreshed_at, updated_at`;
 
+const PENDING_COLUMNS = 'provider, state_hash, code_verifier_enc, authorization_url, return_to, created_at';
+
 /** Columns updateIntegrationCredentialMeta may change, keyed by the field name callers pass. */
 const META_FIELDS = {
   resources: { column: 'resources', json: true },
@@ -103,20 +105,21 @@ export class OAuthConnectionsRepository {
   }
 
   /** Replace the pending authorization request for a provider. */
-  async setOAuthPendingState(provider, { stateHash, codeVerifierEnc = null, authorizationUrl }) {
+  async setOAuthPendingState(provider, { stateHash, codeVerifierEnc = null, authorizationUrl, returnTo = null }) {
     await this.ensureInitialized();
     const res = await this.pool.query(
       `
-        INSERT INTO oauth_pending_states (provider, state_hash, code_verifier_enc, authorization_url, created_at)
-        VALUES ($1, $2, $3, $4, NOW())
+        INSERT INTO oauth_pending_states (provider, state_hash, code_verifier_enc, authorization_url, return_to, created_at)
+        VALUES ($1, $2, $3, $4, $5, NOW())
         ON CONFLICT (provider) DO UPDATE SET
           state_hash = EXCLUDED.state_hash,
           code_verifier_enc = EXCLUDED.code_verifier_enc,
           authorization_url = EXCLUDED.authorization_url,
+          return_to = EXCLUDED.return_to,
           created_at = NOW()
-        RETURNING provider, state_hash, code_verifier_enc, authorization_url, created_at
+        RETURNING ${PENDING_COLUMNS}
       `,
-      [provider, stateHash, codeVerifierEnc, authorizationUrl],
+      [provider, stateHash, codeVerifierEnc, authorizationUrl, returnTo],
     );
     return res.rows[0];
   }
@@ -124,7 +127,7 @@ export class OAuthConnectionsRepository {
   async getOAuthPendingState(provider) {
     await this.ensureInitialized();
     const res = await this.pool.query(
-      'SELECT provider, state_hash, code_verifier_enc, authorization_url, created_at FROM oauth_pending_states WHERE provider = $1',
+      `SELECT ${PENDING_COLUMNS} FROM oauth_pending_states WHERE provider = $1`,
       [provider],
     );
     return res.rows[0] || null;
@@ -134,7 +137,7 @@ export class OAuthConnectionsRepository {
   async takeOAuthPendingState(provider) {
     await this.ensureInitialized();
     const res = await this.pool.query(
-      'DELETE FROM oauth_pending_states WHERE provider = $1 RETURNING provider, state_hash, code_verifier_enc, authorization_url, created_at',
+      `DELETE FROM oauth_pending_states WHERE provider = $1 RETURNING ${PENDING_COLUMNS}`,
       [provider],
     );
     return res.rows[0] || null;

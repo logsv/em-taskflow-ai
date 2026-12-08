@@ -7,7 +7,7 @@
 import { BaseIntegrationClient } from './BaseIntegrationClient.js';
 import settingsService from '../../services/settingsService.js';
 import { swallow } from '../../core/safe.js';
-import { getGithubOAuthAccessToken } from '../../mcp/githubOAuthProvider.js';
+import { getGithubOAuthAccess } from '../../mcp/githubOAuthProvider.js';
 
 export class GitHubClient extends BaseIntegrationClient {
   constructor() {
@@ -43,9 +43,12 @@ export class GitHubClient extends BaseIntegrationClient {
   async resolveCredentials(overrides = {}) {
     const creds = this.getCredentials(overrides);
     if (overrides.token !== undefined) return creds;
-    const oauthToken = await getGithubOAuthAccessToken().catch(swallow('integrations.clients.GitHubClient.oauthToken', null));
-    if (!oauthToken) return creds;
-    return { ...creds, token: oauthToken, authHeader: `Bearer ${oauthToken}`, authMode: 'oauth' };
+    const access = await getGithubOAuthAccess().catch(swallow('integrations.clients.GitHubClient.oauthToken', null));
+    if (access?.status === 'connected') {
+      return { ...creds, token: access.accessToken, authHeader: `Bearer ${access.accessToken}`, authMode: 'oauth' };
+    }
+    // OAuth was connected but can no longer be used: keep the PAT and flag the reconnect.
+    return access?.status === 'expired' ? { ...creds, oauthWarning: 'reconnect_required' } : creds;
   }
 
   /**
@@ -210,6 +213,25 @@ export class GitHubClient extends BaseIntegrationClient {
         total_merged_prs: mergedPrs.length,
       };
     }, { owner: targetOwner, repo: targetRepo });
+  }
+
+  /**
+   * Fetches the profile of the authenticated user (token owner), or null without credentials.
+   * @param {Record<string, any>} options
+   */
+  async getAuthenticatedUser(options = {}) {
+    const { authHeader } = await this.resolveCredentials(options);
+    if (!authHeader) return null;
+
+    const http = this.createAxiosInstance({
+      Authorization: authHeader,
+      Accept: 'application/vnd.github.v3+json',
+    });
+
+    return this.execute('getAuthenticatedUser', async () => {
+      const res = await http.get('https://api.github.com/user');
+      return res.data || null;
+    });
   }
 
   /**

@@ -78,9 +78,12 @@ describe('OAuth connection storage (integration)', () => {
     expect(tokens).toEqual(jasmine.objectContaining({ access_token: 'gho_plain_value', refresh_token: 'ghr_plain', scope: 'repo' }));
   });
 
-  it('uses a pending state once', async () => {
-    await oauthStore.setPending('jira', { state: 's1', url: 'https://auth.example/1', codeVerifier: 'v1' });
-    expect((await oauthStore.takePending('jira')).codeVerifier).toBe('v1');
+  it('uses a pending state once and remembers where it was started', async () => {
+    await oauthStore.setPending('jira', { state: 's1', url: 'https://auth.example/1', codeVerifier: 'v1', returnTo: 'chat' });
+    expect((await oauthStore.getPending('jira')).returnTo).toBe('chat');
+    const taken = await oauthStore.takePending('jira');
+    expect(taken.codeVerifier).toBe('v1');
+    expect(taken.returnTo).toBe('chat');
     expect(await oauthStore.takePending('jira')).toBeNull();
   });
 

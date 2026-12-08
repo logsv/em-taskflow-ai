@@ -7,7 +7,7 @@
 import { BaseIntegrationClient } from './BaseIntegrationClient.js';
 import settingsService from '../../services/settingsService.js';
 import { swallow } from '../../core/safe.js';
-import { getNotionOAuthAccessToken } from '../../mcp/notionOAuthProvider.js';
+import { getNotionOAuthAccess } from '../../mcp/notionOAuthProvider.js';
 
 export class NotionClient extends BaseIntegrationClient {
   constructor() {
@@ -37,9 +37,12 @@ export class NotionClient extends BaseIntegrationClient {
   async resolveCredentials(overrides = {}) {
     const creds = this.getCredentials(overrides);
     if (overrides.apiKey !== undefined || overrides.token !== undefined) return creds;
-    const oauthToken = await getNotionOAuthAccessToken().catch(swallow('integrations.clients.NotionClient.oauthToken', null));
-    if (!oauthToken) return creds;
-    return { apiKey: oauthToken, authHeader: `Bearer ${oauthToken}`, authMode: 'oauth' };
+    const access = await getNotionOAuthAccess().catch(swallow('integrations.clients.NotionClient.oauthToken', null));
+    if (access?.status === 'connected') {
+      return { apiKey: access.accessToken, authHeader: `Bearer ${access.accessToken}`, authMode: 'oauth' };
+    }
+    // OAuth was connected but can no longer be used: keep the integration secret and flag the reconnect.
+    return access?.status === 'expired' ? { ...creds, oauthWarning: 'reconnect_required' } : creds;
   }
 
   /**

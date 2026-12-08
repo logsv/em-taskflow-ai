@@ -1,5 +1,6 @@
 import sinon from 'sinon';
-import legacyPreferenceRepository from '../../src/persistence/legacy/LegacyPreferenceRepository.js';
+import databaseService from '../../src/db/postgres.js';
+import { stubOAuthStoreDb } from '../mocks/oauthStoreDb.js';
 import {
   OAUTH_STATE_TTL_MS,
   issueOAuthState,
@@ -12,12 +13,10 @@ import {
 } from '../../src/mcp/oauthShared.js';
 
 describe('oauthShared', () => {
-  let store;
+  let db;
 
   beforeEach(() => {
-    store = new Map();
-    sinon.stub(legacyPreferenceRepository, 'get').callsFake(async (key) => store.get(key) ?? null);
-    sinon.stub(legacyPreferenceRepository, 'set').callsFake(async (key, value) => { store.set(key, value); });
+    db = stubOAuthStoreDb(sinon);
   });
 
   afterEach(() => sinon.restore());
@@ -29,7 +28,15 @@ describe('oauthShared', () => {
       expect(url).toBe(`https://example.test/auth?state=${state}`);
       const pending = await getPendingOAuthState('github');
       expect(pending.url).toBe(url);
-      expect(pending.codeVerifier).toBe('v1');
+    });
+
+    it('stores the state only as a hash and the PKCE verifier not in plain text', async () => {
+      const { state } = await issueOAuthState('github', () => 'u', { codeVerifier: 'verifier-secret' });
+      const row = db.pending.get('github');
+      expect(row.state_hash).toMatch(/^[0-9a-f]{64}$/);
+      expect(row.state_hash).not.toContain(state);
+      expect(row.code_verifier_enc).not.toBe('verifier-secret');
+      expect((await consumeOAuthState('github', state)).codeVerifier).toBe('verifier-secret');
     });
 
     it('consumes a matching state once and returns the stored verifier', async () => {
@@ -72,39 +79,71 @@ describe('oauthShared', () => {
   });
 
   describe('resolveOAuthTokens', () => {
-    const provider = (tokens, refreshTokens = sinon.stub()) => ({ tokens: async () => tokens, refreshTokens });
+    const provider = (requestRefresh = sinon.stub()) => ({ requestRefresh });
+    const expired = () => Date.now() - 1000;
 
     it('reports disconnected without an access token', async () => {
-      expect((await resolveOAuthTokens('x', provider(null))).status).toBe('disconnected');
+      expect((await resolveOAuthTokens('x', provider())).status).toBe('disconnected');
     });
 
     it('returns valid tokens without refreshing', async () => {
-      const p = provider({ access_token: 'a' });
+      db.seed('x', { access_token: 'a' });
+      const p = provider();
       const result = await resolveOAuthTokens('x', p);
-      expect(result).toEqual({ status: 'connected', tokens: { access_token: 'a' } });
-      expect(p.refreshTokens.called).toBeFalse();
+      expect(result.status).toBe('connected');
+      expect(result.tokens.access_token).toBe('a');
+      expect(p.requestRefresh.called).toBeFalse();
     });
 
-    it('refreshes expired tokens', async () => {
-      const p = provider({ access_token: 'old', refresh_token: 'r', expires_at: 1 }, sinon.stub().resolves({ access_token: 'new' }));
+    it('refreshes expired tokens, stores the new token and keeps the old refresh token when none is returned', async () => {
+      db.seed('x', { access_token: 'old', refresh_token: 'r', expires_at: expired() });
+      const p = provider(sinon.stub().resolves({ access_token: 'new', expires_in: 3600 }));
       const result = await resolveOAuthTokens('x', p);
-      expect(result).toEqual({ status: 'connected', tokens: { access_token: 'new' } });
-      expect(p.refreshTokens.calledOnceWith('r')).toBeTrue();
+      expect(result.status).toBe('connected');
+      expect(result.tokens.access_token).toBe('new');
+      expect(p.requestRefresh.calledOnceWith('r')).toBeTrue();
+      expect(db.tokens('x')).toEqual(jasmine.objectContaining({ access_token: 'new', refresh_token: 'r' }));
+      expect(db.credentials.get('x').last_refreshed_at).not.toBeNull();
+    });
+
+    it('keeps stored resources and account fields across a refresh', async () => {
+      db.seed('x', { access_token: 'old', refresh_token: 'r', expires_at: expired(), workspace_name: 'Acme' }, { resources: [{ id: 'site-1' }] });
+      await resolveOAuthTokens('x', provider(sinon.stub().resolves({ access_token: 'new' })));
+      expect(db.credentials.get('x').resources).toEqual([{ id: 'site-1' }]);
+      expect(db.tokens('x').workspace_name).toBe('Acme');
     });
 
     it('runs a single refresh for concurrent callers', async () => {
+      db.seed('concurrent', { access_token: 'old', refresh_token: 'r', expires_at: expired() });
       const refresh = sinon.stub().callsFake(() => new Promise((resolve) => setTimeout(() => resolve({ access_token: 'new' }), 5)));
-      const p = provider({ access_token: 'old', refresh_token: 'r', expires_at: 1 }, refresh);
+      const p = provider(refresh);
       const [a, b] = await Promise.all([resolveOAuthTokens('concurrent', p), resolveOAuthTokens('concurrent', p)]);
       expect(a.tokens.access_token).toBe('new');
       expect(b.tokens.access_token).toBe('new');
       expect(refresh.calledOnce).toBeTrue();
     });
 
-    it('reports expired when there is no refresh token or the refresh fails', async () => {
-      expect((await resolveOAuthTokens('x', provider({ access_token: 'a', expires_at: 1 }))).status).toBe('expired');
-      const failing = provider({ access_token: 'a', refresh_token: 'r', expires_at: 1 }, sinon.stub().rejects({ response: { status: 401, data: { error: 'invalid_grant' } } }));
+    it('does not call the token endpoint when another process refreshed while waiting for the lock', async () => {
+      db.seed('raced', { access_token: 'old', refresh_token: 'r', expires_at: expired() });
+      // The row read under the lock already holds the other process's fresh token.
+      databaseService.getIntegrationCredential.callsFake(async (prov, opts = {}) => {
+        if (opts.forUpdate) db.seed('raced', { access_token: 'theirs', refresh_token: 'r2', expires_at: Date.now() + 3600_000 });
+        return db.credentials.get(prov) || null;
+      });
+      const refresh = sinon.stub();
+      const result = await resolveOAuthTokens('raced', provider(refresh));
+      expect(refresh.called).toBeFalse();
+      expect(result.status).toBe('connected');
+      expect(result.tokens.access_token).toBe('theirs');
+    });
+
+    it('reports expired when there is no refresh token or the refresh fails, and records why', async () => {
+      db.seed('x', { access_token: 'a', expires_at: expired() });
+      expect((await resolveOAuthTokens('x', provider())).status).toBe('expired');
+      db.seed('y', { access_token: 'a', refresh_token: 'r', expires_at: expired() });
+      const failing = provider(sinon.stub().rejects({ response: { status: 401, data: { error: 'invalid_grant' } } }));
       expect(await resolveOAuthTokens('y', failing)).toEqual({ status: 'expired', tokens: null });
+      expect(db.credentials.get('y')).toEqual(jasmine.objectContaining({ status: 'expired', last_error: 'OAuth token request failed (HTTP 401): invalid_grant' }));
     });
   });
 

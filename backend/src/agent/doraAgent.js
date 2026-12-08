@@ -1,12 +1,10 @@
 import { z } from 'zod';
 import { doraAgentPromptTemplate } from './prompts.js';
-import { createDeterministicToolHarness, toSnapshotIso } from '../mcp/baseToolHarness.js';
-import databaseService from '../db/postgres.js';
+import { createDeterministicToolHarness } from '../mcp/baseToolHarness.js';
 import settingsService from '../services/settingsService.js';
 import { evaluateDoraTier, identifyDoraBottlenecks } from '../utils/doraMetrics.js';
 import { createMicroAgent, safeExecuteMCPTool, resolveGithubTarget, createProvenanceNotice } from './baseAgent.js';
 import { warn } from '../utils/logger.js';
-import { swallow, recordHandledError } from '../core/safe.js';
 
 /** A positive measured number, or null when the value was not measured. */
 function measuredOrNull(value) {
@@ -33,7 +31,7 @@ export const doraMetricsTool = createDeterministicToolHarness({
   mcpExecutors: {
     github: async (inputArgs) => {
       if (inputArgs.fetch_fresh_data === false) {
-        return null; // Force DB snapshot retrieval
+        return null; // Skip the live call (cached live result or unavailable)
       }
       try {
         const { owner, repo, repoId } = resolveGithubTarget(inputArgs);
@@ -67,53 +65,16 @@ export const doraMetricsTool = createDeterministicToolHarness({
       return null;
     },
   },
-  // Tier 2 Fallback: PostgreSQL Database Cache Snapshot
-  dbCacheFallback: async (source, inputArgs) => {
-    const snapshots = await databaseService.getDoraSnapshots(inputArgs.team_id || null).catch(swallow('agent.doraAgent.dbCacheFallback', []));
-    const issues = await databaseService.getGithubIssues({
-      ...(inputArgs.repo_id ? { repo: inputArgs.repo_id } : {}),
-      state: 'open',
-    }).catch(swallow('agent.doraAgent.dbCacheFallback', []));
-
-    const activeIssues = (issues || []).map((i) => ({
-      number: i.number,
-      title: i.title,
-      state: i.state || 'open',
-      html_url: i.html_url || `https://github.com/issues/${i.number}`,
-      assignee: i.assignee || 'unassigned',
-    }));
-
-    if (snapshots && snapshots.length > 0) {
-      const snap = snapshots[0];
-      const leadTime = Number(snap.lead_time_hours);
-      return {
-        repo_id: inputArgs.repo_id || null,
-        team_id: inputArgs.team_id || snap.team_id || null,
-        time_window: inputArgs.time_window || '30d',
-        deployment_frequency_per_week: Number(snap.deployment_frequency),
-        lead_time_hours: leadTime,
-        change_failure_rate_pct: Number(snap.change_failure_rate),
-        mttr_hours: Number(snap.mttr_hours),
-        // Snapshots store only the four DORA metrics; sub-metrics are unknown, not estimated.
-        review_wait_time_hours: null,
-        ci_build_time_hours: null,
-        active_issues: activeIssues,
-        is_cached: true,
-        synced_at: toSnapshotIso(snap.created_at), // when the snapshot was taken, not now
-        data_source: 'postgres_dora_snapshots',
-      };
-    }
-
-    return {
-      repo_id: inputArgs.repo_id || null,
-      team_id: inputArgs.team_id || null,
-      time_window: inputArgs.time_window || '30d',
-      active_issues: activeIssues,
-      is_cached: true,
-      data_availability: 'no_dora_snapshot',
-      data_source: 'none',
-    };
-  },
+  // Live data only (ADR-010). The harness first serves a cached live result (Redis, at most
+  // 5 minutes old); past that there is no data, never a stored PostgreSQL snapshot.
+  dbCacheFallback: async (source, inputArgs) => ({
+    repo_id: inputArgs.repo_id || null,
+    team_id: inputArgs.team_id || null,
+    time_window: inputArgs.time_window || '30d',
+    active_issues: [],
+    data_availability: 'live_data_unavailable',
+    data_source: 'none',
+  }),
   // Deterministic Anti-Vanity Math & Tier Classification Engine
   computeMath: async (sourceResults, inputArgs) => {
     const ghData = sourceResults.github?.data || sourceResults.default?.data || Object.values(sourceResults)[0]?.data || {};
@@ -135,11 +96,11 @@ export const doraMetricsTool = createDeterministicToolHarness({
         metrics: null,
         active_issues: activeIssues,
         github_issues: activeIssues,
-        data_availability: 'no_dora_snapshot',
+        data_availability: 'live_data_unavailable',
         data_source: ghData.data_source || 'none',
         summary: inputArgs.team_id
-          ? `### ⚠️ DORA Metrics Unavailable\n\nNo verified DORA operational snapshot exists for team '${inputArgs.team_id}'. Raw GitHub issue counts alone cannot determine Deployment Frequency, Lead Time, Change Failure Rate, or MTTR without release tag timestamps.`
-          : '### ⚠️ DORA Metrics Unavailable\n\nNo verified DORA operational snapshot exists. Raw GitHub issue counts alone cannot determine Deployment Frequency, Lead Time, Change Failure Rate, or MTTR without release tag timestamps.',
+          ? `### ⚠️ DORA Metrics Unavailable\n\nNo live DORA data from GitHub is available for team '${inputArgs.team_id}' right now. Raw GitHub issue counts alone cannot determine Deployment Frequency, Lead Time, Change Failure Rate, or MTTR without release tag timestamps.`
+          : '### ⚠️ DORA Metrics Unavailable\n\nNo live DORA data from GitHub is available right now. Raw GitHub issue counts alone cannot determine Deployment Frequency, Lead Time, Change Failure Rate, or MTTR without release tag timestamps.',
       };
     }
 
@@ -151,8 +112,8 @@ export const doraMetricsTool = createDeterministicToolHarness({
     const ciBuildTimeHours = measuredOrNull(ghData.ci_build_time_hours);
     const reviewWaitText = reviewWaitTimeHours === null ? 'not measured' : `${reviewWaitTimeHours} hours`;
     const ciBuildText = ciBuildTimeHours === null ? 'not measured' : `~${Math.round(ciBuildTimeHours * 60)} minutes`;
-    const dataSource = ghData.data_source || (ghData.is_cached ? 'postgres_dora_snapshots' : 'github_live_mcp');
-    const syncedAt = ghData.synced_at || null;
+    const dataSource = ghData.data_source || 'github_live_mcp';
+    const syncedAt = (ghData.is_cached ? ghData.cached_at : null) || ghData.synced_at || null;
 
     // Industry Benchmark 4-Tier Evaluation
     const rating = evaluateDoraTier({

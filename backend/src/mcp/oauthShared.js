@@ -1,27 +1,32 @@
 /**
  * Shared pieces of the Jira / GitHub / Notion OAuth flows:
- * - single-use `state` (CSRF guard) with a 10 minute lifetime, stored with the PKCE verifier
- * - token expiry bookkeeping and refresh-on-read
+ * - single-use `state` (CSRF guard) with a 10 minute lifetime, stored hashed with the PKCE verifier
+ * - token expiry bookkeeping and refresh-on-read, serialised across processes by a row lock
  *
+ * Storage lives in oauthStore.js (encrypted, integration_credentials table).
  * Tokens are never logged. Errors are logged by HTTP status / OAuth error code only.
  */
 import crypto from 'crypto';
-import legacyPreferenceRepository from '../persistence/legacy/LegacyPreferenceRepository.js';
+import oauthStore, { hashState } from './oauthStore.js';
 import { recordHandledError } from '../core/safe.js';
 
 export const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const REFRESH_SKEW_MS = 60 * 1000;
 
+/** Where an authorization request was started; the callback returns there. */
+export const OAUTH_RETURN_TARGETS = ['admin', 'chat'];
+
+export function normalizeReturnTo(value) {
+  return OAUTH_RETURN_TARGETS.includes(value) ? value : 'admin';
+}
+
 export class OAuthStateError extends Error {
-  constructor(message) {
+  constructor(message, { returnTo = null } = {}) {
     super(message);
     this.name = 'OAuthStateError';
     this.code = 'OAUTH_STATE_INVALID';
+    this.returnTo = returnTo;
   }
-}
-
-function pendingKey(provider) {
-  return `mcp.${provider}.oauth.pendingState`;
 }
 
 export function generateCodeVerifier() {
@@ -36,57 +41,59 @@ export function generateCodeChallenge(verifier) {
  * Creates and stores a fresh `state` for `provider`, replacing any earlier pending request.
  * @param {string} provider
  * @param {(state: string) => string} buildUrl builds the authorization URL for this state
- * @param {Record<string, any>} [extra] stored alongside (e.g. codeVerifier)
+ * @param {{ codeVerifier?: string, returnTo?: 'admin'|'chat' }} [extra] stored alongside (verifier encrypted)
  */
 export async function issueOAuthState(provider, buildUrl, extra = {}) {
   const state = crypto.randomBytes(16).toString('hex');
   const url = buildUrl(state);
-  await legacyPreferenceRepository.set(pendingKey(provider), {
-    ...extra,
-    state,
-    url,
-    createdAt: new Date().toISOString(),
-  });
+  await oauthStore.setPending(provider, { state, url, codeVerifier: extra.codeVerifier || null, returnTo: normalizeReturnTo(extra.returnTo) });
   return { state, url };
 }
 
 function isPendingFresh(pending, now) {
-  const createdAt = Date.parse(pending?.createdAt || '');
-  return Number.isFinite(createdAt) && now - createdAt <= OAUTH_STATE_TTL_MS;
+  return Number.isFinite(pending?.createdAt) && now - pending.createdAt <= OAUTH_STATE_TTL_MS;
 }
 
-/** The pending (not yet expired) authorization request, or null. */
+/** The pending (not yet expired) authorization request ({ url, createdAt }), or null. */
 export async function getPendingOAuthState(provider, now = Date.now()) {
-  const pending = await legacyPreferenceRepository.get(pendingKey(provider));
-  return pending?.state && isPendingFresh(pending, now) ? pending : null;
+  const pending = await oauthStore.getPending(provider);
+  return pending && isPendingFresh(pending, now) ? pending : null;
 }
 
 /**
  * Validates `state` from the callback and consumes the pending request (single use).
- * @returns {Promise<Record<string, any>>} the stored pending request (incl. codeVerifier)
- * @throws {OAuthStateError}
+ * @returns {Promise<{ url: string, createdAt: number, codeVerifier: string|null, returnTo: 'admin'|'chat' }>}
+ * @throws {OAuthStateError} carries `returnTo` of the consumed request, when there was one
  */
 export async function consumeOAuthState(provider, state, now = Date.now()) {
-  const key = pendingKey(provider);
-  const pending = await legacyPreferenceRepository.get(key);
-  await legacyPreferenceRepository.set(key, null);
-
-  if (!pending?.state) {
-    throw new OAuthStateError(`No pending ${provider} OAuth request. Start the connection again from Admin Settings.`);
+  const pending = await oauthStore.takePending(provider);
+  if (!pending?.stateHash) {
+    throw new OAuthStateError(`No pending ${provider} OAuth request. Start the connection again.`);
   }
-  const expected = Buffer.from(String(pending.state));
-  const received = Buffer.from(String(state || ''));
-  if (expected.length !== received.length || !crypto.timingSafeEqual(expected, received)) {
-    throw new OAuthStateError(`${provider} OAuth state did not match. Start the connection again from Admin Settings.`);
+  const returnTo = normalizeReturnTo(pending.returnTo);
+  const expected = Buffer.from(pending.stateHash, 'hex');
+  const received = Buffer.from(hashState(state), 'hex');
+  if (!state || expected.length !== received.length || !crypto.timingSafeEqual(expected, received)) {
+    throw new OAuthStateError(`${provider} OAuth state did not match. Start the connection again.`, { returnTo });
   }
   if (!isPendingFresh(pending, now)) {
-    throw new OAuthStateError(`${provider} OAuth request expired. Start the connection again from Admin Settings.`);
+    throw new OAuthStateError(`${provider} OAuth request expired. Start the connection again.`, { returnTo });
   }
-  return pending;
+  return { url: pending.url, createdAt: pending.createdAt, codeVerifier: pending.codeVerifier, returnTo };
+}
+
+/** Run the code exchange for a consumed request; errors carry its `returnTo` for the callback redirect. */
+export async function exchangeForPending(pending, fn) {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err && typeof err === 'object') err.returnTo = pending?.returnTo || 'admin';
+    throw err;
+  }
 }
 
 export async function clearPendingOAuthState(provider) {
-  await legacyPreferenceRepository.set(pendingKey(provider), null);
+  await oauthStore.clearPending(provider);
 }
 
 /** Adds `expires_at` (epoch ms) when the token response has `expires_in`. */
@@ -105,28 +112,59 @@ export function isTokenExpired(tokens, now = Date.now()) {
 const inflightRefresh = new Map();
 
 /**
+ * Refresh under the provider's row lock. Another process may have refreshed while we waited for
+ * the lock: re-read the row and only call the token endpoint when it is still expired.
+ */
+async function refreshUnderLock(name, provider) {
+  return oauthStore.withRefreshLock(name, async (locked) => {
+    const current = locked.getTokens();
+    if (!current?.access_token) return { status: 'disconnected', tokens: null };
+    if (!isTokenExpired(current)) return { status: 'connected', tokens: current };
+    if (!current.refresh_token) return { status: 'expired', tokens: null };
+    const fresh = await provider.requestRefresh(current.refresh_token);
+    // Providers that rotate refresh tokens return the new one; others keep the old one.
+    const saved = await locked.saveTokens(withExpiry({ refresh_token: current.refresh_token, ...fresh }));
+    return { status: 'connected', tokens: saved };
+  });
+}
+
+/**
  * Returns usable tokens for a provider, refreshing them when expired.
  * @param {string} name provider name (jira | github | notion)
- * @param {{ tokens: () => Promise<any>, refreshTokens: (refreshToken: string) => Promise<any> }} provider
+ * @param {{ requestRefresh: (refreshToken: string) => Promise<object> }} provider calls the token
+ *   endpoint and returns the raw token response (it does not store anything)
  * @returns {Promise<{ status: 'connected'|'expired'|'disconnected', tokens: any }>}
  */
 export async function resolveOAuthTokens(name, provider, now = Date.now()) {
-  const tokens = await provider.tokens();
+  const tokens = await oauthStore.getTokens(name);
   if (!tokens?.access_token) return { status: 'disconnected', tokens: null };
   if (!isTokenExpired(tokens, now)) return { status: 'connected', tokens };
   if (!tokens.refresh_token) return { status: 'expired', tokens: null };
 
-  // Refresh tokens may rotate: never run two refreshes for the same provider at once.
+  // One refresh per provider per process; the row lock covers other processes.
   if (!inflightRefresh.has(name)) {
-    inflightRefresh.set(name, provider.refreshTokens(tokens.refresh_token).finally(() => inflightRefresh.delete(name)));
+    inflightRefresh.set(name, refreshUnderLock(name, provider).finally(() => inflightRefresh.delete(name)));
   }
   try {
-    const refreshed = await inflightRefresh.get(name);
-    return { status: 'connected', tokens: refreshed };
+    return await inflightRefresh.get(name);
   } catch (err) {
-    recordHandledError(`mcp.${name}OAuth.refresh`, new Error(describeOAuthError(err)));
+    const reason = describeOAuthError(err);
+    recordHandledError(`mcp.${name}OAuth.refresh`, new Error(reason));
+    await oauthStore.updateMeta(name, { status: 'expired', lastError: reason.slice(0, 200) })
+      .catch((e) => recordHandledError(`mcp.${name}OAuth.refreshStatus`, e));
     return { status: 'expired', tokens: null };
   }
+}
+
+/**
+ * Non-secret connection details for a provider's status endpoint, or null when never connected.
+ * @returns {Promise<{ status, lastError, expiresAt, scope, hasRefreshToken, connectedAt, lastRefreshedAt } | null>}
+ */
+export async function getOAuthConnectionDetails(name) {
+  const record = await oauthStore.getRecord(name);
+  if (!record) return null;
+  const { account: _account, resources: _resources, ...details } = record;
+  return details;
 }
 
 /** A log-safe description of a token endpoint failure (status + OAuth error code, no secrets). */
