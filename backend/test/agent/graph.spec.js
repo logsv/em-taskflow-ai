@@ -1,6 +1,9 @@
 import sinon from 'sinon';
 import { expect } from 'chai';
 import { initializeAgent, executeAgentQuery, resetAgent } from '../../src/agent/graph.js';
+import { DynamicStructuredTool } from '@langchain/core/tools';
+import { createIntegrationReadTool } from '../../src/agent/integrationAgents.js';
+import { z } from 'zod';
 
 describe('Agent Graph', () => {
   let sandbox;
@@ -76,6 +79,47 @@ describe('Agent Graph', () => {
     expect(result.evidence).to.have.property('delivery');
     expect(result.evidence.delivery[0]).to.equal('Test evidence');
     expect(mockSupervisor.invoke.calledOnce).to.be.true;
+  }, 10000);
+
+  it('gives the supervisor read-only integration workers and returns their raw tool outputs as evidence', async () => {
+    const mockLlm = {
+      bind: function() { return this; },
+      bindTools: function() { return this; },
+      invoke: sandbox.stub().resolves({ content: '', tool_calls: [] }),
+    };
+    const jiraSearch = new DynamicStructuredTool({
+      name: 'jira_search',
+      description: 'search',
+      schema: z.object({ jql: z.string() }),
+      func: async () => JSON.stringify({ total: 7, issues: [] }),
+    });
+    const workerTool = createIntegrationReadTool('jira', [jiraSearch]);
+    let supervisorAgents = [];
+
+    await initializeAgent({
+      llm: mockLlm,
+      skipMcpInit: true,
+      integrationTools: { jira: [jiraSearch] },
+      createSupervisor: ({ agents }) => {
+        supervisorAgents = agents;
+        return {
+          // Stands in for the jira worker calling its one tool during the supervisor run.
+          invoke: async () => {
+            await workerTool.invoke({ action: 'jira_search', jql: 'project = WEB' });
+            return { messages: [{ role: 'assistant', name: 'jira_agent', content: 'There are 7 open issues in WEB.' }] };
+          },
+        };
+      },
+    });
+
+    const names = supervisorAgents.map((a) => a.name);
+    expect(names).to.include('jira_agent');
+    expect(names).to.not.include('slack_agent');
+    expect(names.length).to.equal(11);
+
+    const result = await executeAgentQuery('How many open issues in WEB?', { routingPlan: { domains: ['jira'], allow_rag: false } });
+    expect(result.toolOutputs).to.include(JSON.stringify({ total: 7, issues: [] }));
+    expect(result.response).to.equal('There are 7 open issues in WEB.');
   }, 10000);
 
   it('should isolate active turn messages from previous conversation turns', async () => {

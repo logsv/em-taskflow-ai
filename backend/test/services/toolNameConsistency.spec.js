@@ -4,6 +4,7 @@
  */
 import langGraphAgentService from '../../src/services/agentService.js';
 import { RAG_TOOL_NAME, getRagTool } from '../../src/agent/graph.js';
+import { createIntegrationReadTool } from '../../src/agent/integrationAgents.js';
 import { getGithubTools } from '../../src/mcp/github.js';
 import { getJiraTools } from '../../src/mcp/jira.js';
 import { getNotionTools } from '../../src/mcp/notion.js';
@@ -23,8 +24,12 @@ import { auditReportTool } from '../../src/agent/criticAgent.js';
 describe('Tool name consistency', () => {
   it('every non-handoff tool name in domainToolNames exists', async () => {
     const lists = await Promise.all([getGithubTools(), getJiraTools(), getNotionTools(), getGoogleTools(), getSlackTools()]);
+    const [github, jira, notion, calendar, slack] = lists;
+    const groups = { jira, github, notion, calendar, slack };
+    const integrationReadTools = Object.entries(groups).map(([integration, tools]) => createIntegrationReadTool(integration, tools));
     const real = new Set([
       ...lists.flat().map((t) => t.name),
+      ...integrationReadTools.map((t) => t.name),
       getRagTool().name,
       ...[doraMetricsTool, deliveryBottlenecksTool, sbiFeedbackTool, peopleGrowthTool, sprintPlanTool,
         sprintRetroTool, roadmapAlignmentTool, okrProgressTool, sopComplianceTool, auditReportTool].map((t) => t.name),

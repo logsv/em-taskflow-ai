@@ -1,6 +1,6 @@
-# High-Level Design & 8-Stage Workflow
+# High-Level Design & Request Workflow
 
-EM TaskFlow AI utilizes an **8-stage hybrid multi-agent pipeline** optimized for local Small Language Models (SLMs). This architecture balances low latency, accurate tool dispatching, token compression, and database resiliency.
+EM TaskFlow AI answers an Engineering Manager's questions from live workspace data (Jira, GitHub, Notion, Google Calendar, Slack), uploaded documents and chat context. All inference runs on a local Ollama model (default in `backend/src/llm/models.js`). This page shows how one chat request becomes one answer.
 
 ---
 
@@ -14,88 +14,70 @@ flowchart TD
     classDef agent fill:#1e1b4b,stroke:#a5b4fc,stroke-width:1px,color:#f8fafc;
     classDef storage fill:#0f172a,stroke:#64748b,stroke-width:1px,color:#94a3b8;
 
-    User(["👤 User Query & Context"]):::primary --> ExactCache{"⚡ Tier 0: L1 In-Memory Cache<br/>(<2ms)"}:::fast
-    
-    ExactCache -->|"Exact Hit"| FastResp0["🚀 Sub-millisecond Instant Response"]:::fast
-    ExactCache -->|"Miss"| SemanticCache{"⚡ Tier 1: L2 Redis Semantic Cache<br/>(Dual-Gate Anti-Hallucination)"}:::fast
-    
-    SemanticCache -->|"Semantic Hit (<30ms)"| FastResp1["⚡ Semantic Cache Response"]:::fast
-    SemanticCache -->|"Miss / Gate 2 Mismatch"| FastPath{"⚡ Fast-Path Pre-Classifier<br/>(<300ms SLA)"}:::primary
+    User(["👤 Chat request<br/>ChatApplicationService"]):::primary --> Cache{"⚡ L1 exact cache<br/>+ Redis semantic cache"}:::fast
+    Cache -->|"Hit"| UI
+    Cache -->|"Miss"| FastPath{"⚡ Fast-path classifier<br/>(rules, no LLM)"}:::primary
 
-    FastPath -->|"Chat / Code / Math"| DirectLLM["🤖 Local Ollama SLM (hermes3:8b)"]:::fast
-    FastPath -->|"Tool / RAG Intent"| Router["🧩 LLM Router & Fallback Parser"]:::primary
+    FastPath -->|"Greeting / code / math / follow-up / attachment"| DirectLLM["🤖 Direct local LLM answer"]:::fast
+    FastPath -->|"Anything else"| Planner["🧩 Planner: one schema-constrained<br/>LLM call (llmCall task 'plan')"]:::primary
 
-    Router -->|"Document Search Intent"| RAGService["🐍 Python AI RAG Engine<br/>(gRPC + HyDE + RRF Hybrid Search)"]:::core
-    Router -->|"Management & Workflow Intent"| Supervisor["👑 LangGraph Multi-Agent Supervisor"]:::core
+    Planner -->|"Low confidence"| Clarify["❓ Clarification question"]:::fast
+    Planner -->|"Documents (rag)"| RAG["🐍 Python AI service (REST :8000)<br/>hybrid retrieval + one LLM answer, figure-checked"]:::core
+    Planner -->|"Capability domains"| Pipeline["⚙️ Capability pipeline<br/>10 domain tools, run in parallel, no LLM"]:::core
+    Planner -->|"Integration-only domains"| Supervisor["👑 LangGraph supervisor<br/>5 read-only integration workers"]:::core
 
-    RAGService --> Synthesizer["📄 Single-Pass RAG Synthesizer"]:::core
+    Pipeline --> Summary["✍️ Summary agent (ADR-011)<br/>one answer, every figure checked"]:::core
+    Supervisor --> Summary
 
-    subgraph AgentsGroup ["🤖 10 Specialized Domain Micro-Agents (1-Tool Constraint)"]
-        direction TB
-        subgraph OpsCluster ["🚀 Delivery & Engineering Operations"]
-            direction LR
-            DORA["📊 DORA Metrics"]:::agent
-            Delivery["⚡ Delivery Bottlenecks"]:::agent
-            Sprint["🏃 Sprint Capacity"]:::agent
-            Roadmap["🗺️ Roadmap Alignment"]:::agent
-        end
-        subgraph PeopleCluster ["👥 People, Growth & Governance"]
-            direction LR
-            SBI["💬 SBI Feedback"]:::agent
-            People["🌱 Career & 1-on-1s"]:::agent
-            OKR["🎯 OKR Pacing"]:::agent
-            SOP["📜 SOP & ADRs"]:::agent
-        end
-        subgraph AuditCluster ["🕵️ Retrospectives & Dossier Audits"]
-            direction LR
-            Retro["🔄 Sprint Retro (HITL)"]:::agent
-            Critic["🔍 Report Critic"]:::agent
-        end
-    end
+    DirectLLM --> UI["💻 React chat, Action Hub & Admin Portal"]:::primary
+    Clarify --> UI
+    RAG --> UI
+    Summary --> UI
 
-    Supervisor --> OpsCluster
-    Supervisor --> PeopleCluster
-    Supervisor --> AuditCluster
-
-    Synthesizer --> Formatter["✨ Single-Pass Response Formatter & Non-Blocking Tracing"]:::core
-    OpsCluster --> Formatter
-    PeopleCluster --> Formatter
-    AuditCluster --> Formatter
-
-    DirectLLM --> UICockpit["💻 React Chat Cockpit, Action Hub & Admin Portal"]:::primary
-    FastResp0 --> UICockpit
-    FastResp1 --> UICockpit
-    Formatter --> UICockpit
-
-    subgraph DBCluster ["🗄️ Isolated Database-Per-Service Topology"]
+    subgraph DBCluster ["🗄️ Database per service"]
         direction LR
-        DB_Backend[("🐘 taskflow_backend<br/>Port 5432")]:::storage
-        DB_AI[("🤖 taskflow_ai (HNSW)<br/>Port 5432")]:::storage
-        DB_Temporal[("⏳ temporal<br/>Port 5432")]:::storage
-        DB_Langfuse[("📊 langfuse_db<br/>Port 5433")]:::storage
+        DB_Backend[("🐘 taskflow_backend<br/>app state")]:::storage
+        DB_AI[("🤖 taskflow_ai<br/>RAG vectors")]:::storage
+        DB_Temporal[("⏳ temporal")]:::storage
+        DB_Langfuse[("📊 langfuse_db<br/>port 5433")]:::storage
     end
 ```
 
 ---
 
-## 🧭 The 8-Stage Execution Lifecycle
+## 🧭 Request Lifecycle
 
-1. **Pre-LLM Preprocessing & Compression Stage**:
-   - Compresses large file uploads ($>15\text{k}$ characters) via LangChain Map-Reduce.
-   - Preserves 8 recent chat turns verbatim and state-anchors earlier turns into a compact Session Fact Matrix block.
-2. **5-Tier Production Caching Suite**:
-   - **Tier 0 L1 Exact Cache**: Normalized in-memory LRU cache ($<2\text{ms}$).
-   - **Tier 1 L2 Semantic Redis Cache**: Dual-Gate verification (Gate 1 cosine $\ge 0.95$ + Gate 2 Strict Anti-Hallucination Entity Alignment filter) in $<30\text{ms}$.
-   - **Tier 2 MCP Tool Cache**: Hash-keyed cache for read-only JQL, PRs, and pages.
-3. **Fast-Path Classifier (<300ms)**:
-   - High-priority pre-classifier intercepting pure math, coding scripts, conversational greetings, and direct attachment questions without routing overhead.
-4. **LLM Router & Resilient JSON Fallback Parser**:
-   - Analyzes domain intent across `VALID_DOMAINS`. Employs `parseStructuredDecision` to extract clean JSON even when the SLM injects markdown blocks.
-5. **Single-Pass RAG Engine & Python AI Service Delegation**:
-   - 100% of RAG operations execute in Python via gRPC (`ai_service_grpc.py`). Executes HyDE query transformation and Reciprocal Rank Fusion (RRF) against `taskflow_ai`. Formatter bypass skips secondary LLM formatting.
-6. **LangGraph Multi-Agent Supervisor**:
-   - Dispatches requests across 10 specialized domain micro-agents with bounded 1-tool execution.
-7. **Multi-Source MCP Integrations & DB Fallback**:
-   - Gathers live data from Jira, Notion, GitHub, Slack, and Google Calendar. Falls back to PostgreSQL cached snapshots if live endpoints are offline. Direct URL resolution eliminates fake domains.
-8. **Single-Pass Structured Response Formatter & Non-Blocking Telemetry**:
-   - Formats structured Markdown with executive summaries, GFM tables, and citations. Emits non-blocking telemetry traces to `langfuse_db` (port 5433).
+1. **Context preparation** (`application/chat/`, `services/preRouterRewriter.js`): large uploads are compressed before routing (see [Pre-LLM compression](./pre-llm-compression.md)), and a short confirmation ("yes", "go ahead") after a clarification is rewritten back to the original question and plan.
+2. **Caching** (`backend/src/cache/`): an L1 exact cache and a Redis semantic cache can answer a repeated question before any model runs.
+3. **Fast-path classifier** (`agent/llmRouter.js`, `classifyFastPath`): rules catch greetings, code and math questions, follow-ups over the chat history and questions about an attachment. These go straight to one local LLM call, with no tools.
+4. **Planner** (`agent/llmRouter.js`): everything else gets one schema-constrained LLM call that returns a routing plan: intent, domains, confidence, whether tools and RAG are needed. Below the confidence threshold the user is asked to clarify.
+5. **Integration check**: integrations the plan needs are checked first. If none of the planned domains can run, the answer is a prompt to connect the missing integration.
+6. **Dispatch** (`services/agentService.js`, `runEnforcedPolicy`), first match wins:
+   - **Documents** (`rag`): retrieval and answer in the Python AI service over REST. The answer's figures are checked against the retrieved chunks.
+   - **Capability domains** (`dora`, `delivery`, `sbi`, `people`, `sprint`, `retro`, `roadmap`, `okr`, `sop`, `critic`): the [capability pipeline](#capability-pipeline) runs the matching domain tools directly.
+   - **Integration-only domains** (`jira`, `github`, `notion`, `calendar`, `slack`): the [LangGraph supervisor](./langgraph-supervisor.md) hands off to read-only integration workers.
+   - Otherwise a RAG probe, or a neutral "could not gather tool-backed evidence" answer when tools were required.
+7. **Summary agent** (`agent/summaryAgent.js`, ADR-011): for the capability pipeline and the supervisor, one local LLM call writes a single answer from the deterministic draft and the tools' data. Every figure must appear in that evidence or the question; otherwise, or if the model is slow or down, the draft is shown unchanged. Cached-data notices, unverified-figure warnings and the "Not included" list are kept word for word.
+8. **Telemetry**: Langfuse traces and structured logs are written without blocking or failing the request.
+
+---
+
+## ⚙️ Capability Pipeline
+
+`backend/src/capabilities/registry.js` groups the 10 domain tools into 5 capabilities:
+
+| Capability | Domains (tools) |
+| :--- | :--- |
+| Delivery Health | `dora` (`calculate_dora_metrics`), `delivery` (`analyze_delivery_bottlenecks`) |
+| People & Coaching | `people` (`analyze_personnel_growth`), `sbi` (`format_sbi_feedback`) |
+| Sprint | `sprint` (`calculate_sprint_plan`), `retro` (`generate_sprint_retro`) |
+| Planning & Goals | `roadmap` (`get_roadmap_alignment`), `okr` (`evaluate_okr_progress`) |
+| Knowledge & Review | `sop` (`query_sop_compliance`), `critic` (`audit_em_report`) |
+
+`backend/src/pipeline/capabilityPipeline.js` runs the planned tools in parallel with a timeout, checks that each requested domain ran and returned data, and builds a deterministic draft from the tools' summaries. A source that failed is listed under "Not included" with its reason; when nothing succeeded the pipeline abstains. The tools themselves contain no LLM call: they read live data, compute in plain code and report missing data as "not measured".
+
+---
+
+## 🔌 Live Data
+
+Domain tools and integration workers read Jira, GitHub, Notion, Google Calendar and Slack live. A usable live result is kept in Redis for at most 5 minutes and served, with its time, only when the next live call fails (ADR-010). With neither, the source reports "unavailable". PostgreSQL holds app state only (settings, sessions, roster, SBI records, action items, audit runs, OAuth connections).
