@@ -28,6 +28,12 @@ import {
   getNotionOAuthStatus,
   disconnectNotionOAuth,
 } from '../../mcp/notionOAuth.js';
+import {
+  startGoogleOAuthFlow,
+  completeGoogleOAuthFlow,
+  getGoogleOAuthStatus,
+  disconnectGoogleOAuth,
+} from '../../mcp/googleOAuth.js';
 import { recordHandledError } from '../../core/safe.js';
 import { getPendingOAuthState, clearPendingOAuthState, normalizeReturnTo } from '../../mcp/oauthShared.js';
 import { warn } from '../../utils/logger.js';
@@ -52,6 +58,7 @@ const oauthProviders = {
   jira: { start: startJiraOAuthFlow, complete: completeJiraOAuthFlow, status: getJiraOAuthStatus, disconnect: disconnectJiraOAuth },
   github: { start: startGithubOAuthFlow, complete: completeGithubOAuthFlow, status: getGithubOAuthStatus, disconnect: disconnectGithubOAuth },
   notion: { start: startNotionOAuthFlow, complete: completeNotionOAuthFlow, status: getNotionOAuthStatus, disconnect: disconnectNotionOAuth },
+  google: { start: startGoogleOAuthFlow, complete: completeGoogleOAuthFlow, status: getGoogleOAuthStatus, disconnect: disconnectGoogleOAuth },
 };
 
 /**
@@ -70,14 +77,18 @@ function oauthCallbackHandler(name, complete) {
         : `${frontendBase}/admin?tab=settings&${query}`);
     };
     const { code, state, error: providerError } = req.query;
-    if (providerError) {
-      warn({ module: 'routes.v1', action: `${name}OAuthCallback`, providerError: String(providerError).slice(0, 64) }, `${name} OAuth was declined or failed at the provider`);
+    // A callback without a code ends the pending request, so its state can never be used later.
+    const abandon = async () => {
       const pending = await getPendingOAuthState(name).catch((e) => { recordHandledError(`routes.v1.${name}OAuthCallback.pending`, e); return null; });
       await clearPendingOAuthState(name).catch((e) => recordHandledError(`routes.v1.${name}OAuthCallback.clear`, e));
-      return back('error', 'denied', normalizeReturnTo(pending?.returnTo));
+      return normalizeReturnTo(pending?.returnTo);
+    };
+    if (providerError) {
+      warn({ module: 'routes.v1', action: `${name}OAuthCallback`, providerError: String(providerError).slice(0, 64) }, `${name} OAuth was declined or failed at the provider`);
+      return back('error', 'denied', await abandon());
     }
     if (!code || typeof code !== 'string') {
-      return back('error', 'missing_code');
+      return back('error', 'missing_code', await abandon());
     }
     try {
       const result = await complete(code, typeof state === 'string' ? state : '');

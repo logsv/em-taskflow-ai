@@ -185,11 +185,25 @@ describe('MCP OAuth flows (Jira, GitHub, Notion)', () => {
       expect((await getGithubOAuthStatus())).toEqual(jasmine.objectContaining({ authorized: true, mode: 'static_token' }));
     });
 
-    it('disconnect clears the GitHub token and pending request', async () => {
+    it('disconnect revokes the grant at GitHub and clears the token and pending request', async () => {
       db.seed('github', { access_token: 'gho' });
-      await disconnectGithubOAuth();
+      const del = sinon.stub(axios, 'delete').resolves({ status: 204 });
+      const res = await disconnectGithubOAuth();
+      expect(res.revokedAtProvider).toBeTrue();
+      expect(del.firstCall.args[0]).toBe('https://api.github.com/applications/gh-id/grant');
+      expect(del.firstCall.args[1]).toEqual(jasmine.objectContaining({ auth: { username: 'gh-id', password: 'gh-secret' }, data: { access_token: 'gho' } }));
       expect(db.tokens('github')).toBeNull();
       expect((await getGithubOAuthStatus()).oauthStatus).toBe('disconnected');
+    });
+  });
+
+  describe('GitHub revoke failure', () => {
+    it('still clears the local token when GitHub rejects the revoke', async () => {
+      db.seed('github', { access_token: 'gho' });
+      sinon.stub(axios, 'delete').rejects(Object.assign(new Error('nope'), { response: { status: 404 } }));
+      const res = await disconnectGithubOAuth();
+      expect(res.revokedAtProvider).toBeFalse();
+      expect(db.tokens('github')).toBeNull();
     });
   });
 

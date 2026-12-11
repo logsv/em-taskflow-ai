@@ -115,13 +115,13 @@ export class SlackClient extends BaseIntegrationClient {
     const targetChannel = channel || defaultChannel;
 
     if (!token || token.includes('dummy') || token.includes('placeholder')) {
+      // Nothing was sent: report it as unavailable, never as a simulated delivery.
       return {
         ok: false,
-        simulated: true,
+        status: 'UNAVAILABLE',
+        reason: 'SLACK_NOT_CONFIGURED',
         channel: targetChannel,
-        text,
-        ts: `${Date.now()}.000100`,
-        message: 'Slack token unconfigured (Simulated delivery)',
+        message: 'Slack is not configured (no SLACK_BOT_TOKEN). The message was not sent.',
       };
     }
 

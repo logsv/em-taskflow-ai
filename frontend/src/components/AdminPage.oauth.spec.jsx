@@ -50,6 +50,17 @@ describe('OAuthConnectPanel', () => {
     expect(onDisconnect).toHaveBeenCalled();
   });
 
+  it('shows only the setup hint for a client configured in .env (Google)', () => {
+    render(<OAuthConnectPanel {...baseProps} provider="google" credentialsFromEnv setupHint="Set GOOGLE_OAUTH_CLIENT_ID" status={{ oauthStatus: 'disconnected' }} onConnect={() => {}} onFieldChange={() => {}} />);
+    expect(screen.getByTestId('oauth-env-client-google')).toHaveTextContent('GOOGLE_OAUTH_CLIENT_ID');
+    expect(screen.queryByLabelText('Google OAuth Client ID')).toBeNull();
+    expect(screen.getByRole('button', { name: /Connect with Google/ })).toBeEnabled();
+  });
+
+  it('reads a Google OAuth callback result', () => {
+    expect(readOAuthResult('?google_oauth=success').message).toBe('Google connected via OAuth.');
+  });
+
   it('warns when the token expired', () => {
     render(<OAuthConnectPanel {...baseProps} provider="jira" status={{ oauthStatus: 'expired' }} onDisconnect={() => {}} />);
     expect(screen.getByText(/Atlassian Jira OAuth token expired/)).toBeInTheDocument();

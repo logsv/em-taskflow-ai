@@ -8,7 +8,9 @@ import {
   generateCodeChallenge,
   withExpiry,
   resolveOAuthTokens,
+  describeOAuthError,
 } from './oauthShared.js';
+import { recordHandledError } from '../core/safe.js';
 
 const PROVIDER = 'github';
 const AUTHORIZE_URL = 'https://github.com/login/oauth/authorize';
@@ -110,6 +112,28 @@ export class GithubOAuthProvider {
 
   async resolveTokens() {
     return resolveOAuthTokens(PROVIDER, this);
+  }
+
+  /**
+   * Revoke the whole OAuth grant at GitHub (DELETE /applications/{client_id}/grant), so the
+   * token stops working everywhere. Failures are logged, never thrown.
+   */
+  async revokeGrant() {
+    const tokens = await oauthStore.getTokens(PROVIDER);
+    if (!tokens?.access_token) return false;
+    try {
+      const { clientId, clientSecret } = this.clientCredentials();
+      await axios.delete(`https://api.github.com/applications/${encodeURIComponent(clientId)}/grant`, {
+        auth: { username: clientId, password: clientSecret },
+        headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+        data: { access_token: tokens.access_token },
+        timeout: 8000,
+      });
+      return true;
+    } catch (err) {
+      recordHandledError('mcp.githubOAuth.revoke', new Error(describeOAuthError(err)));
+      return false;
+    }
   }
 
   async invalidateCredentials() {
