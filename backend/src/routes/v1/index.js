@@ -78,10 +78,15 @@ function oauthCallbackHandler(name, complete) {
     };
     const { code, state, error: providerError } = req.query;
     // A callback without a code ends the pending request, so its state can never be used later.
+    // Jira and Notion may have started through the zero-setup MCP connection (`<name>_mcp`, ADR-013).
     const abandon = async () => {
-      const pending = await getPendingOAuthState(name).catch((e) => { recordHandledError(`routes.v1.${name}OAuthCallback.pending`, e); return null; });
-      await clearPendingOAuthState(name).catch((e) => recordHandledError(`routes.v1.${name}OAuthCallback.clear`, e));
-      return normalizeReturnTo(pending?.returnTo);
+      let returnTo = null;
+      for (const key of [name, `${name}_mcp`]) {
+        const pending = await getPendingOAuthState(key).catch((e) => { recordHandledError(`routes.v1.${name}OAuthCallback.pending`, e); return null; });
+        returnTo = returnTo || pending?.returnTo || null;
+        await clearPendingOAuthState(key).catch((e) => recordHandledError(`routes.v1.${name}OAuthCallback.clear`, e));
+      }
+      return normalizeReturnTo(returnTo);
     };
     if (providerError) {
       warn({ module: 'routes.v1', action: `${name}OAuthCallback`, providerError: String(providerError).slice(0, 64) }, `${name} OAuth was declined or failed at the provider`);

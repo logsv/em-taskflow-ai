@@ -92,6 +92,13 @@ describe('MCP OAuth routes (/mcp/<provider>/oauth/*)', () => {
         expect(missing.headers.location).toBe(`http://localhost:3000/admin?tab=settings&${provider}_oauth=error&reason=missing_code`);
       });
 
+      it('a declined zero-setup MCP connection is ended too and returns to chat', async () => {
+        db.pending.set(`${provider}_mcp`, { provider: `${provider}_mcp`, state_hash: 'h', code_verifier_enc: null, authorization_url: 'u', return_to: 'chat', created_at: new Date() });
+        const denied = await request.get(`/api/v1/mcp/${provider}/oauth/callback`).query({ error: 'access_denied' });
+        expect(denied.headers.location).toBe(`http://localhost:3000/oauth/done?provider=${provider}&${provider}_oauth=error&reason=denied`);
+        expect(db.pending.has(`${provider}_mcp`)).toBeFalse();
+      });
+
       it('a callback without a code ends the pending request and returns where it started', async () => {
         await request.get(`/api/v1/mcp/${provider}/oauth/start`).query({ return_to: 'chat' });
         expect(db.pending.has(provider)).toBeTrue();
