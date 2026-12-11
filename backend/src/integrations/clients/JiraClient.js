@@ -8,7 +8,7 @@ import { BaseIntegrationClient } from './BaseIntegrationClient.js';
 import settingsService from '../../services/settingsService.js';
 import { swallow, recordHandledError } from '../../core/safe.js';
 import { getJiraOAuthAccess } from '../../mcp/jiraOAuthProvider.js';
-import { remoteMcpClient } from './RemoteMcpClient.js';
+import { remoteMcpClient, RemoteMcpNotConnectedError } from './RemoteMcpClient.js';
 
 export class JiraClient extends BaseIntegrationClient {
   constructor() {
@@ -149,7 +149,8 @@ export class JiraClient extends BaseIntegrationClient {
       if (await remoteMcpClient.isConnected('jira')) {
         return remoteMcpClient.jiraSearchJql(effectiveJql, { maxResults: options.maxResults || 20, siteUrl: rawUrl });
       }
-      return { issues: [], total: 0 };
+      // Not connected is not "no issues": callers report Jira as unavailable.
+      throw new RemoteMcpNotConnectedError('jira');
     }
 
     const http = this.createAxiosInstance({
@@ -195,7 +196,7 @@ export class JiraClient extends BaseIntegrationClient {
     if (!issueKey) return null;
     if (!url || !authHeader) {
       if (await remoteMcpClient.isConnected('jira')) return remoteMcpClient.jiraGetIssue(issueKey, { siteUrl: rawUrl });
-      return null;
+      throw new RemoteMcpNotConnectedError('jira');
     }
 
     const http = this.createAxiosInstance({

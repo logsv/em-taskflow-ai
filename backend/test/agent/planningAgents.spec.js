@@ -4,6 +4,8 @@ import identityService from '../../src/services/identityService.js';
 import { sprintRetroTool, createRetroAgent } from '../../src/agent/retroAgent.js';
 import { roadmapAlignmentTool, createRoadmapAgent } from '../../src/agent/roadmapAgent.js';
 import { okrProgressTool, createOkrAgent } from '../../src/agent/okrAgent.js';
+import { jiraClient } from '../../src/integrations/clients/JiraClient.js';
+import { googleCalendarClient } from '../../src/integrations/clients/GoogleCalendarClient.js';
 
 describe('Phase 5 Planning & Strategy Agents Specs: Sprint, Retro, Roadmap, OKR', () => {
   let originalTimeout;
@@ -116,6 +118,18 @@ describe('Phase 5 Planning & Strategy Agents Specs: Sprint, Retro, Roadmap, OKR'
       expect(fallback.data_availability).toBe('live_data_unavailable');
       expect(fallback.data_source).toBe('none');
       expect(analytics).not.toHaveBeenCalled();
+    });
+
+    it('counts a Jira search with no matches as live, and an unreachable Jira as missing', async () => {
+      const search = spyOn(jiraClient, 'searchJql').and.resolveTo({ issues: [], total: 0 });
+      expect(await sprintPlanTool.mcpExecutors.jira()).toEqual(jasmine.objectContaining({ total_candidate_issues: 0, candidate_tickets: [], source: 'mcp_jira' }));
+      search.and.rejectWith(new Error('Jira is not connected'));
+      expect(await sprintPlanTool.mcpExecutors.jira()).toBeNull();
+    });
+
+    it('treats an unconfigured Google Calendar as missing, not as zero events', async () => {
+      spyOn(googleCalendarClient, 'getCredentials').and.returnValue({ apiKey: '' });
+      expect(await sprintPlanTool.mcpExecutors.googleCalendar()).toBeNull();
     });
 
     it('should create sprintAgent safely', () => {
@@ -236,6 +250,22 @@ describe('Phase 5 Planning & Strategy Agents Specs: Sprint, Retro, Roadmap, OKR'
       expect(fallback.drift_days).toBeNull();
     });
 
+    it('says Jira is connected but has no matching epics when the search finds none', async () => {
+      roadmapAlignmentTool.mcpExecutors.jira = originalJira;
+      const search = spyOn(jiraClient, 'searchJql').and.resolveTo({ issues: [], total: 0 });
+      const res = await roadmapAlignmentTool.invoke({ quarter: 'Q4', mode: 'ANALYZE', sources: ['jira'] });
+      expect(res.provenance.find((p) => p.source === 'jira').mode).toBe('live');
+      expect(res.data.summary).toContain('Jira is connected, but no epics have an unreleased fix version');
+      expect(res.data.summary).not.toContain('Connect Jira');
+
+      search.and.rejectWith(new Error('Jira is not connected'));
+      expect(await originalJira()).toBeNull();
+    });
+
+    it('does not list Linear, which has no integration, as a roadmap source', () => {
+      expect(roadmapAlignmentTool.schema.parse({}).sources).not.toContain('linear');
+    });
+
     it('lists raw epic items in LIST_RAW mode', async () => {
       withEpics(SAMPLE_EPICS);
       const res = await roadmapAlignmentTool.invoke({ quarter: 'Q4', mode: 'LIST_RAW', sources: ['jira'] });
@@ -334,6 +364,13 @@ describe('Phase 5 Planning & Strategy Agents Specs: Sprint, Retro, Roadmap, OKR'
       expect(res.status).toBe('SUCCESS');
       expect(res.data.mode).toBe('DRILL_DOWN');
       expect(res.data.summary).toContain('At-Risk Key Results & Gap Remediation');
+    });
+
+    it('reports an unreachable Jira as missing instead of zero resolved bugs', async () => {
+      const search = spyOn(jiraClient, 'searchJql').and.rejectWith(new Error('Jira is not connected'));
+      expect(await okrProgressTool.mcpExecutors.jira()).toBeNull();
+      search.and.resolveTo({ issues: [], total: 0 });
+      expect(await okrProgressTool.mcpExecutors.jira()).toEqual(jasmine.objectContaining({ total_resolved_bugs: 0, source: 'mcp_jira' }));
     });
 
     it('should create okrAgent safely with low temperature', () => {
