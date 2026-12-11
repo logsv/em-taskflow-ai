@@ -118,7 +118,7 @@ export function ExecutiveSummary({
             <span className="ah-summary-card-caret" aria-hidden="true">▾</span>
           </div>
           <div className="ah-summary-card-val">
-            {healthScore === null ? 'n/a' : healthScore}{healthScore !== null && <span className="ah-val-denom">/100</span>}
+            {healthScore === null ? 'Not enough data' : healthScore}{healthScore !== null && <span className="ah-val-denom">/100</span>}
           </div>
           <div className="ah-summary-card-sub">
             DORA tier: {fmt(m.doraTier)} · SOP: {fmt(complianceScore, '%')}

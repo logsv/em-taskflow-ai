@@ -125,8 +125,16 @@ export function verifyRuns(runs, requestedDomains = []) {
     failed: failed.map(failureOf),
     missingDomains,
     staleDomains: runs.filter((r) => r.staleData).map((r) => r.domain),
+    // What "stale" meant for each domain, read from its per-source provenance: a cached live
+    // result (Redis, at most 5 minutes old, ADR-010) or no data at all. Local app data (roster,
+    // saved feedback) is neither and gets no note.
+    cachedDomains: runs.filter((r) => r.staleData && hasProvenance(r, isCachedLive)).map((r) => r.domain),
+    unavailableDomains: runs.filter((r) => r.staleData && hasProvenance(r, (p) => p.mode === 'none')).map((r) => r.domain),
   };
 }
+
+const isCachedLive = (p) => p.mode === 'snapshot' && p.dataSource === 'redis_cache';
+const hasProvenance = (run, test) => (Array.isArray(run.provenance) ? run.provenance : []).some(test);
 
 /** Deterministic answer from tool summaries, with failures listed, or an abstention. */
 export function composeAnswer(runs, verification, notes = []) {
@@ -137,8 +145,13 @@ export function composeAnswer(runs, verification, notes = []) {
     const heading = parts.length > 0 ? '#### Not included: these sources returned no usable data' : '#### I could not get data for this request';
     parts.push(`${heading}\n${lines.join('\n')}\n\nCheck the integration in Admin, Settings, then ask again. Nothing above was estimated to fill the gap.`);
   }
-  if (verification.staleDomains.length > 0) {
-    parts.push(`> Some figures come from the last stored snapshot because the live source was unavailable: ${verification.staleDomains.join(', ')}.`);
+  const cached = verification.cachedDomains || [];
+  const unavailable = verification.unavailableDomains || [];
+  if (cached.length > 0) {
+    parts.push(`> Some figures are from a cached live result (up to 5 minutes old): ${cached.join(', ')}.`);
+  }
+  if (unavailable.length > 0) {
+    parts.push(`> Not available right now: ${unavailable.join(', ')}.`);
   }
   return parts.join('\n\n');
 }

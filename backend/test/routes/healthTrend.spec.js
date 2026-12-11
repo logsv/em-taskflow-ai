@@ -32,3 +32,27 @@ describe('GET /api/actions/health-trend', () => {
     expect(res.body.message).toContain('No completed audits');
   });
 });
+
+describe('Audit runs read from PostgreSQL', () => {
+  it('keep an empty health score empty, so the trend leaves the run out instead of plotting 0', async () => {
+    const row = (id, score) => ({
+      id, triggered_by: 'CRON_4H', status: 'COMPLETED', health_score: score, summary_markdown: '',
+      dora_summary: '{}', delivery_summary: '{}', people_summary: '{}', sprint_okr_summary: '{}',
+      sop_summary: '{}', slack_status: '{}', created_at: new Date(), completed_at: new Date(),
+    });
+    spyOn(databaseService, 'ensureInitialized').and.resolveTo();
+    const savedPool = databaseService.pool;
+    databaseService.pool = { query: jasmine.createSpy('query').and.resolveTo({ rows: [row(2, null), row(1, 70)] }) };
+    try {
+      const runs = await databaseService.listAuditRuns({ limit: 10 });
+      expect(runs.map((r) => r.healthScore)).toEqual([null, 70]);
+
+      const app = express();
+      app.use('/api', apiRouter);
+      const res = await supertest(app).get('/api/actions/health-trend?days=30').expect(200);
+      expect(res.body.points.map((p) => p.healthScore)).toEqual([70]);
+    } finally {
+      databaseService.pool = savedPool;
+    }
+  });
+});
