@@ -1,9 +1,8 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import ActionHubHeader from './actions/ActionHubHeader.jsx';
-import ExecutiveSummary from './actions/ExecutiveSummary.jsx';
-import NeedsAttentionSection from './actions/NeedsAttentionSection.jsx';
 import ActionWorkspaceControls from './actions/ActionWorkspaceControls.jsx';
 import ActionCard from './actions/ActionCard.jsx';
+import GroupedActionList from './actions/GroupedActionList.jsx';
 import ActionDetailsDrawer from './actions/ActionDetailsDrawer.jsx';
 import BulkActionBar from './actions/BulkActionBar.jsx';
 import WeeklyBriefModal from './actions/WeeklyBriefModal.jsx';
@@ -18,7 +17,7 @@ export function fmtMetric(value, suffix = '') {
 
 export default function ActionHubPage({ onBackToChat, onOpenAdmin }) {
   const [activeTab, setActiveTab] = useState('actions'); // 'actions' | 'sop' | 'people' | 'performance' | 'history'
-  const [viewMode, setViewMode] = useState('kanban'); // 'kanban' | 'table' | 'grid'
+  const [viewMode, setViewMode] = useState('list'); // 'list' (grouped by cause) | 'kanban'
   
   const [actionItems, setActionItems] = useState([]);
   const [summary, setSummary] = useState(null);
@@ -323,6 +322,23 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin }) {
 
   const healthScore = summary?.healthScore ?? null;
   const metrics = summary?.metrics || null;
+
+  const renderActionCard = (item) => (
+    <ActionCard
+      key={item.id}
+      item={item}
+      onInspect={() => setInspectingItem(item)}
+      onUpdateStatus={handleUpdateStatus}
+      onNudge={() => {
+        setNudgingItem(item);
+        setNudgeCustomNote(`Hi ${item.assigneeName || 'team'}, please look into: ${item.title}`);
+      }}
+      isSelected={selectedActionIds.includes(item.id)}
+      onToggleSelect={(id) =>
+        setSelectedActionIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+      }
+    />
+  );
   const healthTierClass = healthScore === null ? '' : healthScore >= 85 ? 'health-good' : healthScore >= 65 ? 'health-warn' : 'health-danger';
 
   return (
@@ -330,6 +346,7 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin }) {
       {/* 1. TOP HEADER & EM CONTROLS */}
       <ActionHubHeader
         lastAuditAt={summary?.lastAuditAt}
+        healthScore={summary?.healthScore ?? null}
         isAuditing={isAuditing}
         onTriggerAudit={handleTriggerAudit}
         onSendToSlack={() => setShowSlackModal(true)}
@@ -344,23 +361,6 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin }) {
           <span>{auditMessage}</span>
         </div>
       )}
-
-      {/* 2. DECISION-ORIENTED EXECUTIVE SUMMARY */}
-      <ExecutiveSummary
-        summary={summary}
-        actionItems={actionItems}
-        sopData={sopData}
-        onSelectSeverityFilter={(sev) => {
-          setSeverityFilter(sev);
-          setActiveTab('actions');
-        }}
-        onSelectStatusFilter={(st) => {
-          setStatusFilter(st);
-          setActiveTab('actions');
-        }}
-        activeSeverityFilter={severityFilter}
-        activeStatusFilter={statusFilter}
-      />
 
       {/* 3. TABS NAVIGATION */}
       <nav className="action-hub-tabs">
@@ -404,21 +404,6 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin }) {
       {/* TAB 1: ACTION ITEMS & TRIAGE */}
       {activeTab === 'actions' && (
         <div className="actions-tab-container">
-          {/* Top Priority Needs Attention Experience */}
-          <NeedsAttentionSection
-            actionItems={actionItems}
-            onInspect={(item) => setInspectingItem(item)}
-            onUpdateStatus={handleUpdateStatus}
-            onNudge={(item) => {
-              setNudgingItem(item);
-              setNudgeCustomNote(`Hi ${item.assigneeName || 'team'}, please look into: ${item.title}`);
-            }}
-            onViewAll={() => {
-              setStatusFilter('PENDING');
-              setSeverityFilter('ALL');
-            }}
-          />
-
           {/* Controls Bar: Search, Filters Popover, Active Chips, View Switcher */}
           <ActionWorkspaceControls
             searchQuery={searchQuery}
@@ -461,9 +446,10 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin }) {
           {/* Empty State */}
           {!isLoading && filteredActions.length === 0 && (
             <div className="empty-state">
-              <span className="empty-icon">🎉</span>
-              <h3>No Action Items Match Filters!</h3>
-              <p>All engineering pipelines, PR SLAs, 1-on-1 cadences, and SOP standards are healthy.</p>
+              <h3>{actionItems.length === 0 ? 'Nothing needs you right now' : 'No action items match these filters'}</h3>
+              <p>{actionItems.length === 0
+                ? 'The last audit raised no action items. Run an audit to check again.'
+                : 'Clear the filters to see every action item.'}</p>
               <button
                 type="button"
                 className="btn-primary"
@@ -583,109 +569,9 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin }) {
             </div>
           )}
 
-          {/* 2. DENSE TABLE VIEW */}
-          {!isLoading && filteredActions.length > 0 && viewMode === 'table' && (
-            <div className="dense-table-container">
-              <table className="dense-action-table">
-                <thead>
-                  <tr>
-                    <th style={{ width: '40px' }}>
-                      <input
-                        type="checkbox"
-                        checked={selectedActionIds.length === filteredActions.length && filteredActions.length > 0}
-                        onChange={(e) => {
-                          if (e.target.checked) setSelectedActionIds(filteredActions.map((a) => a.id));
-                          else setSelectedActionIds([]);
-                        }}
-                      />
-                    </th>
-                    <th>Severity</th>
-                    <th>Category</th>
-                    <th>Action Item & Description</th>
-                    <th>Assignee</th>
-                    <th>Status</th>
-                    <th>Suggested Next Step</th>
-                    <th style={{ textAlign: 'right' }}>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredActions.map((item) => (
-                    <tr key={item.id} className={`table-row-${item.severity?.toLowerCase()}`}>
-                      <td>
-                        <input
-                          type="checkbox"
-                          checked={selectedActionIds.includes(item.id)}
-                          onChange={() =>
-                            setSelectedActionIds((prev) =>
-                              prev.includes(item.id) ? prev.filter((x) => x !== item.id) : [...prev, item.id]
-                            )
-                          }
-                        />
-                      </td>
-                      <td>
-                        <span className={`badge-severity badge-${item.severity?.toLowerCase()}`}>
-                          {item.severity}
-                        </span>
-                      </td>
-                      <td>
-                        <span className="badge-category">{item.category}</span>
-                      </td>
-                      <td className="table-title-cell" onClick={() => setInspectingItem(item)}>
-                        <strong>{item.title}</strong>
-                        <p className="table-sub-desc">{item.description}</p>
-                      </td>
-                      <td>
-                        {item.assigneeName ? (
-                          <span className="assignee-pill">👤 @{item.assigneeName}</span>
-                        ) : (
-                          <span className="unassigned-pill">—</span>
-                        )}
-                      </td>
-                      <td>
-                        <span className={`badge-status status-${item.status?.toLowerCase()}`}>
-                          {item.status}
-                        </span>
-                      </td>
-                      <td className="table-suggested-cell">
-                        {item.suggestedAction || 'Review in EM Hub'}
-                      </td>
-                      <td style={{ textAlign: 'right' }}>
-                        <div className="table-action-btns">
-                          {item.status === 'PENDING' && (
-                            <button
-                              className="btn-status-action btn-in-progress"
-                              onClick={() => handleUpdateStatus(item, 'IN_PROGRESS')}
-                              title="Start progress"
-                            >
-                              ⏳ In Progress
-                            </button>
-                          )}
-                          {item.status !== 'COMPLETED' && (
-                            <button
-                              className="btn-status-action btn-complete"
-                              onClick={() => handleUpdateStatus(item, 'COMPLETED')}
-                              title="Resolve with notes"
-                            >
-                              ✅ Done
-                            </button>
-                          )}
-                          <button
-                            className="btn-table-nudge"
-                            onClick={() => {
-                              setNudgingItem(item);
-                              setNudgeCustomNote(`Hi ${item.assigneeName || 'team'}, please look into: ${item.title}`);
-                            }}
-                            title="Nudge on Slack"
-                          >
-                            💬
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+          {/* 2. LIST VIEW: one row per cause */}
+          {!isLoading && filteredActions.length > 0 && viewMode === 'list' && (
+            <GroupedActionList items={filteredActions} renderCard={renderActionCard} />
           )}
         </div>
       )}

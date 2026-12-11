@@ -182,8 +182,18 @@ export function ActionWorkspaceControls({
             )}
           </div>
 
-          {/* Segmented View Switcher (Kanban | List) */}
+          {/* Segmented View Switcher (List | Kanban) */}
           <div className="ah-view-switcher" role="group" aria-label="View switching">
+            <button
+              type="button"
+              className={`ah-view-btn ${viewMode === 'list' ? 'active' : ''}`}
+              onClick={() => onViewModeChange('list')}
+              title="One row per cause"
+              aria-pressed={viewMode === 'list'}
+            >
+              <span aria-hidden="true">📑</span>
+              <span>List</span>
+            </button>
             <button
               type="button"
               className={`ah-view-btn ${viewMode === 'kanban' ? 'active' : ''}`}
@@ -193,16 +203,6 @@ export function ActionWorkspaceControls({
             >
               <span aria-hidden="true">🗂️</span>
               <span>Kanban</span>
-            </button>
-            <button
-              type="button"
-              className={`ah-view-btn ${viewMode === 'table' ? 'active' : ''}`}
-              onClick={() => onViewModeChange('table')}
-              title="Dense Table / List View"
-              aria-pressed={viewMode === 'table'}
-            >
-              <span aria-hidden="true">📑</span>
-              <span>List</span>
             </button>
           </div>
         </div>

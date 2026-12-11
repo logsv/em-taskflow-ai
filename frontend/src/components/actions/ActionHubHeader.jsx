@@ -2,17 +2,17 @@ import React, { useState } from 'react';
 import { Button } from '../ui';
 import './ActionHubHeader.css';
 
-function formatRelativeSyncTime(dateInput) {
-  if (!dateInput) return 'Synced just now';
+/** When the last audit ran, from its timestamp only. No timestamp means no audit has run. */
+export function formatLastAudit(dateInput) {
+  if (!dateInput) return 'No audit yet';
   const date = new Date(dateInput);
-  if (isNaN(date.getTime())) return 'Synced just now';
-  const diffMs = Date.now() - date.getTime();
-  const diffMin = Math.floor(diffMs / 60000);
-  if (diffMin < 1) return 'Synced just now';
-  if (diffMin < 60) return `Synced ${diffMin}m ago`;
+  if (isNaN(date.getTime())) return 'No audit yet';
+  const diffMin = Math.floor((Date.now() - date.getTime()) / 60000);
+  if (diffMin < 1) return 'Last audit just now';
+  if (diffMin < 60) return `Last audit ${diffMin}m ago`;
   const diffHours = Math.floor(diffMin / 60);
-  if (diffHours < 24) return `Synced ${diffHours}h ago`;
-  return `Synced ${date.toLocaleDateString()}`;
+  if (diffHours < 24) return `Last audit ${diffHours}h ago`;
+  return `Last audit ${date.toLocaleDateString()}`;
 }
 
 /**
@@ -20,6 +20,7 @@ function formatRelativeSyncTime(dateInput) {
  */
 export function ActionHubHeader({
   lastAuditAt,
+  healthScore = null,
   isAuditing,
   onTriggerAudit,
   onSendToSlack,
@@ -27,7 +28,8 @@ export function ActionHubHeader({
   onOpenAdmin,
   onBackToChat,
 }) {
-  const syncLabel = formatRelativeSyncTime(lastAuditAt);
+  const syncLabel = formatLastAudit(lastAuditAt);
+  const healthLabel = healthScore === null || healthScore === undefined ? 'Health: not enough data' : `Health ${healthScore}/100`;
 
   return (
     <header className="ah-header">
@@ -59,22 +61,16 @@ export function ActionHubHeader({
       {/* Main Title & Action Bar */}
       <div className="ah-header-main-row">
         <div className="ah-header-identity">
-          <h1 className="ah-header-title">Action Hub</h1>
+          <h1 className="ah-header-title">Today</h1>
           <p className="ah-header-subtitle">
-            Engineering actions requiring management attention and team unblocking
+            {syncLabel} · {healthLabel}
           </p>
         </div>
 
         <div className="ah-header-controls">
-          {/* Compact Sync State Indicator */}
-          <div className="ah-sync-badge" title="Temporal 4-hour background harvest active">
-            <span className="ah-sync-dot" aria-hidden="true" />
-            <span className="ah-sync-text">{syncLabel}</span>
-          </div>
-
           {onOpenWeeklyBrief && (
             <Button
-              variant="secondary"
+              variant="primary"
               size="md"
               icon={<span aria-hidden="true">🗒</span>}
               onClick={onOpenWeeklyBrief}
@@ -84,9 +80,8 @@ export function ActionHubHeader({
             </Button>
           )}
 
-          {/* Secondary Send to Slack Action */}
           <Button
-            variant="slack"
+            variant="ghost"
             size="md"
             icon={<span aria-hidden="true">💬</span>}
             onClick={onSendToSlack}
@@ -95,16 +90,15 @@ export function ActionHubHeader({
             Send to Slack
           </Button>
 
-          {/* Primary Run Audit Action */}
           <Button
-            variant="primary"
+            variant="ghost"
             size="md"
             icon={!isAuditing ? <span aria-hidden="true">🚀</span> : null}
             loading={isAuditing}
             onClick={onTriggerAudit}
             title="Execute on-demand multi-agent audit across GitHub, Jira, Slack, and Notion"
           >
-            {isAuditing ? 'Auditing Tools...' : 'Run Audit'}
+            {isAuditing ? 'Running audit…' : 'Run audit'}
           </Button>
         </div>
       </div>

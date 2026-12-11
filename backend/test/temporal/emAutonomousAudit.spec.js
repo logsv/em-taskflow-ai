@@ -205,6 +205,34 @@ describe('Autonomous EM Task & Health Audit Engine Specs', () => {
       expect(latest.healthScore).toBeNull();
     });
 
+    it('asks the waiting reviewer, or asks for a reviewer, never the PR author about their own PR', async () => {
+      const res = await synthesizeAuditAndActionItemsActivity({
+        triggeredBy: 'ADMIN_MANUAL',
+        harvestResults: {
+          delivery: {
+            measured: true,
+            blockedTickets: [],
+            doraSummary: {},
+            openPrs: [
+              { id: '#201', title: 'With reviewer', author: 'logsv', reviewers: ['priya'], waitHours: 30, isStalled: true, url: 'https://github.com/a/b/pull/201' },
+              { id: '#202', title: 'No reviewer', author: 'logsv', reviewers: [], waitHours: 30, isStalled: true, url: 'https://github.com/a/b/pull/202' },
+            ],
+          },
+          people: { measured: false, overdue1on1s: [] },
+          sprintOkr: { measured: false, atRiskOkrs: [] },
+          sop: {},
+        },
+      });
+      const withReviewer = res.actionItems.find((i) => i.id === 'act_pr_201');
+      expect(withReviewer.suggestedAction).toBe('Nudge @priya');
+      expect(withReviewer.assigneeName).toBe('priya');
+      expect(withReviewer.description).toContain('from @priya');
+      const noReviewer = res.actionItems.find((i) => i.id === 'act_pr_202');
+      expect(noReviewer.suggestedAction).toBe('Request a reviewer');
+      expect(noReviewer.description).toContain('No reviewer is assigned.');
+      expect(noReviewer.suggestedAction).not.toMatch(/ping/i);
+    });
+
     it('scores from a single measured area', async () => {
       const res = await synthesizeAuditAndActionItemsActivity({
         triggeredBy: 'ADMIN_MANUAL',
