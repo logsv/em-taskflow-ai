@@ -1,5 +1,7 @@
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import { z } from 'zod';
+import { FakeListChatModel } from '@langchain/core/utils/testing';
+import { HumanMessage } from '@langchain/core/messages';
 import {
   INTEGRATIONS,
   createIntegrationAgents,
@@ -89,5 +91,25 @@ describe('Integration worker agents (ADR-012)', () => {
 
     // Outside a request there is nothing to record into, and the read still works.
     expect(await read.invoke({ action: 'search_issues', query: 'x' })).toContain('"query":"x"');
+  });
+
+  it("sends each worker's own rules to the model as its system prompt", async () => {
+    class RecordingModel extends FakeListChatModel {
+      seen = [];
+      bindTools() { return this; }
+      async _generate(messages, options, runManager) {
+        this.seen.push(messages);
+        return super._generate(messages, options, runManager);
+      }
+    }
+    const llm = new RecordingModel({ responses: ['done'] });
+    const tools = { github: [new DynamicStructuredTool({ name: 'search_issues', description: 'Search issues', schema: z.object({ query: z.string() }), func: async () => '[]' })] };
+    const [agent] = createIntegrationAgents(tools, { llm });
+    await agent.invoke({ messages: [new HumanMessage('List open GitHub issues')] });
+
+    const [first] = llm.seen[0];
+    expect(first._getType()).toBe('system');
+    expect(first.text).toContain('You are the GitHub specialist');
+    expect(first.text).toContain('Never invent IDs');
   });
 });

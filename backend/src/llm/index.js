@@ -47,6 +47,9 @@ function createChatModelForProvider(providerKey, options = {}) {
         baseURL,
       },
       temperature,
+      // Thinking off, as in the gateway: with it on, Qwen3 agents think for 40 s or more and
+      // often end without calling their tool.
+      modelKwargs: { reasoning_effort: 'none' },
     });
   } else if (providerKey === 'google') {
     const apiKey = provider.apiKey || process.env.GOOGLE_API_KEY;

@@ -5,6 +5,7 @@
  */
 
 import { createAgent } from 'langchain';
+import { renderTemplate } from '@langchain/core/prompts';
 import { getChatModel } from '../llm/index.js';
 import settingsService from '../services/settingsService.js';
 import identityService from '../services/identityService.js';
@@ -42,10 +43,26 @@ export function createMicroAgent({ name, defaultTool, promptTemplate, customTool
     model: llm,
     tools,
     name,
-    prompt: promptTemplate,
+    // createAgent reads only systemPrompt; a `prompt` option is silently ignored.
+    systemPrompt: systemPromptText(promptTemplate),
   });
 
   return agent.graph;
+}
+
+/**
+ * The agent's system prompt as text. Agent prompts are single system-message templates
+ * without variables; a variable left unfilled throws here instead of reaching the model.
+ * @param {any} promptTemplate a ChatPromptTemplate or a string
+ * @returns {string | undefined}
+ */
+export function systemPromptText(promptTemplate) {
+  if (!promptTemplate) return undefined;
+  if (typeof promptTemplate === 'string') return promptTemplate;
+  const parts = (promptTemplate.promptMessages || [])
+    .map((m) => (m?.prompt?.template ? renderTemplate(m.prompt.template, m.prompt.templateFormat, {}) : ''))
+    .filter(Boolean);
+  return parts.length > 0 ? parts.join('\n\n') : undefined;
 }
 
 /**
