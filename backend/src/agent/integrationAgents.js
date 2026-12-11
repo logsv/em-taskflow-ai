@@ -34,13 +34,14 @@ export const integrationAgentName = (integration) => `${integration}_agent`;
 const evidenceStore = new AsyncLocalStorage();
 
 /**
- * Run `fn` with a fresh evidence list; integration tool outputs produced inside it are collected.
- * @returns {Promise<{ result: any, outputs: string[] }>}
+ * Run `fn` with a fresh evidence list; integration tool outputs produced inside it are collected,
+ * with the names of the read tools that actually called the integration.
+ * @returns {Promise<{ result: any, outputs: string[], toolsUsed: string[] }>}
  */
 export async function runWithIntegrationEvidence(fn) {
-  const outputs = [];
-  const result = await evidenceStore.run(outputs, fn);
-  return { result, outputs };
+  const store = { outputs: [], toolsUsed: [] };
+  const result = await evidenceStore.run(store, fn);
+  return { result, outputs: store.outputs, toolsUsed: store.toolsUsed };
 }
 
 function shapeOf(tool) {
@@ -87,10 +88,12 @@ export function createIntegrationReadTool(integration, loadedTools = []) {
       const args = Object.fromEntries(Object.entries(rest).filter(([k, v]) => k in shape && isSet(v)));
       const missing = (spec.required?.[action] || []).filter((k) => !isSet(args[k]));
 
+      const store = evidenceStore.getStore();
       let text;
       if (missing.length > 0) {
         text = JSON.stringify({ status: 'INVALID_INPUT', service: integration, action, message: `Missing ${missing.join(', ')} for ${action}. Ask the user for it; do not guess.` });
       } else {
+        store?.toolsUsed.push(integrationToolName(integration));
         try {
           const out = await tool.invoke(args);
           text = typeof out === 'string' ? out : JSON.stringify(out);
@@ -99,7 +102,7 @@ export function createIntegrationReadTool(integration, loadedTools = []) {
           text = JSON.stringify({ status: 'FAILED', service: integration, action, message: String(err?.message || err).slice(0, 300) });
         }
       }
-      evidenceStore.getStore()?.push(text);
+      store?.outputs.push(text);
       return text;
     },
   });

@@ -93,6 +93,26 @@ describe('Integration worker agents (ADR-012)', () => {
     expect(await read.invoke({ action: 'search_issues', query: 'x' })).toContain('"query":"x"');
   });
 
+  it('records the read tool name only when the integration was actually called', async () => {
+    const search = fakeTool('search_issues', { query: z.string() });
+    const issue = fakeTool('jira_get_issue', { issue_key: z.string() });
+    const githubRead = createIntegrationReadTool('github', [search.tool]);
+    const jiraRead = createIntegrationReadTool('jira', [issue.tool]);
+
+    const ran = await runWithIntegrationEvidence(async () => githubRead.invoke({ action: 'search_issues', query: 'is:open' }));
+    expect(ran.toolsUsed).toEqual(['github_read']);
+
+    const failed = await runWithIntegrationEvidence(async () => {
+      const boom = fakeTool('search_issues', { query: z.string() }, async () => { throw new Error('socket hang up'); });
+      return createIntegrationReadTool('github', [boom.tool]).invoke({ action: 'search_issues', query: 'x' });
+    });
+    expect(failed.toolsUsed).toEqual(['github_read']);
+
+    const notRun = await runWithIntegrationEvidence(async () => jiraRead.invoke({ action: 'jira_get_issue' }));
+    expect(notRun.toolsUsed).toEqual([]);
+    expect(notRun.outputs.length).toBe(1);
+  });
+
   it("sends each worker's own rules to the model as its system prompt", async () => {
     class RecordingModel extends FakeListChatModel {
       seen = [];

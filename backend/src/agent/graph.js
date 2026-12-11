@@ -531,7 +531,7 @@ export async function executeAgentQuery(query, options = {}) {
 
     // Integration workers' raw tool outputs do not reach the supervisor's messages (last_message
     // mode), so they are collected alongside the run and returned as evidence.
-    const { result, outputs: integrationOutputs } = await runWithIntegrationEvidence(() => app.invoke(input, {
+    const { result, outputs: integrationOutputs, toolsUsed: integrationToolsUsed } = await runWithIntegrationEvidence(() => app.invoke(input, {
       configurable: {
         thread_id: runId,
       },
@@ -543,7 +543,8 @@ export async function executeAgentQuery(query, options = {}) {
     const currentTurn = getCurrentTurnMessages(messages);
     const candidateMessages = currentTurn.length > 0 ? currentTurn : messages;
     const lastMessage = messages[messages.length - 1];
-    const toolsUsed = collectToolsUsed(candidateMessages);
+    // Worker tool calls run inside subgraphs; add the integration reads that actually ran.
+    const toolsUsed = [...new Set([...collectToolsUsed(candidateMessages), ...integrationToolsUsed])];
     let responseText = "";
     for (let i = candidateMessages.length - 1; i >= 0; i--) {
       const msg = candidateMessages[i];
