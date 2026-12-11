@@ -58,7 +58,9 @@ export const INTEGRATION_READ_TOOLS = {
     label: 'Google Calendar',
     reads: [
       { tool: 'get_event_details', when: ['eventId'], use: 'eventId to read one event' },
-      { tool: 'get_calendar_events', fallback: true, use: 'lists events (time_window or timeMin/timeMax, calendarId, user)' },
+      // `user` stays hidden: it overrides calendarId, and the model filled it with "me" or a name from
+      // the chat, which Google answers with 404. calendarId already takes an engineer's email.
+      { tool: 'get_calendar_events', fallback: true, fields: ['calendarId', 'time_window', 'timeMin', 'timeMax', 'max_results'], use: 'lists your events (time_window or timeMin/timeMax; calendarId only for another person\'s email)' },
     ],
   },
   slack: {

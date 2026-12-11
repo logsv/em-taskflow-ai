@@ -85,6 +85,14 @@ describe('Integration worker agents (ADR-012)', () => {
     expect(createIntegrationReadTool('jira', [])).toBeNull();
   });
 
+  it('lists the signed-in user\'s calendar without a user field the model could fill with a name', async () => {
+    const events = fakeTool('get_calendar_events', { calendarId: z.string().default('primary'), user: z.string().optional(), time_window: z.string().default('7d') });
+    const read = createIntegrationReadTool('calendar', [events.tool]);
+    expect(Object.keys(read.schema.shape)).not.toContain('user');
+    const out = JSON.parse(await read.invoke({ time_window: '1d', user: 'logsv' }));
+    expect(out.args).toEqual({ calendarId: 'primary', time_window: '1d' });
+  });
+
   it('passes only the chosen read\'s own fields to the underlying tool', async () => {
     const search = fakeTool('search_issues', { query: z.string() });
     const issue = fakeTool('issue_read', { owner: z.string().optional(), repo: z.string().optional(), issue_number: z.number() });
