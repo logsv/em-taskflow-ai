@@ -30,10 +30,20 @@ export function createNativeGithubTools() {
           created_at: item.created_at,
           body: item.body ? item.body.substring(0, 200) : "",
         }));
-        return JSON.stringify(formatted, null, 2);
+        // total_count is GitHub's full match count; items holds at most 15 of them.
+        return JSON.stringify({
+          total_count: Number.isFinite(res?.total_count) ? res.total_count : formatted.length,
+          items: formatted,
+          source: "github_live_api",
+        }, null, 2);
       } catch (err) {
         warn({ module: "githubMCP", action: "search_issues_error", err: err.message }, "GitHub search_issues failed or unconfigured");
-        return JSON.stringify([], null, 2);
+        return JSON.stringify({
+          status: "UNAVAILABLE",
+          service: "github",
+          reason: "GITHUB_NOT_CONFIGURED_OR_UNREACHABLE",
+          message: `GitHub search failed: ${err.message}. Check the GitHub integration in Admin Settings.`,
+        }, null, 2);
       }
     },
   });
@@ -98,7 +108,6 @@ export function createNativeGithubTools() {
         });
 
         let totalLeadTimeHours = 0;
-        let totalReviewWaitHours = 0;
         let hotfixCount = 0;
 
         const prSummaries = mergedPulls.map((pr) => {
@@ -106,7 +115,6 @@ export function createNativeGithubTools() {
           const merged = new Date(pr.merged_at);
           const leadHours = Math.max(0.1, (merged - created) / (1000 * 60 * 60));
           totalLeadTimeHours += leadHours;
-          totalReviewWaitHours += leadHours * 0.7;
 
           const title = (pr.title || "").toLowerCase();
           const isHotfix = title.includes("hotfix") || title.includes("rollback") || title.includes("revert") || title.includes("patch") || title.includes("incident");
@@ -124,10 +132,10 @@ export function createNativeGithubTools() {
         const weeks = days / 7;
         const totalDeployments = Math.max(recentReleases.length, mergedPulls.length > 0 ? mergedPulls.length : 0);
         const deployFreqPerWeek = Number((totalDeployments / weeks).toFixed(2));
-        const avgLeadTime = mergedPulls.length > 0 ? Number((totalLeadTimeHours / mergedPulls.length).toFixed(2)) : 0;
-        const avgReviewWait = mergedPulls.length > 0 ? Number((totalReviewWaitHours / mergedPulls.length).toFixed(2)) : 0;
-        const cfrPct = totalDeployments > 0 ? Number(((hotfixCount / totalDeployments) * 100).toFixed(2)) : 0;
-        const mttrEstimate = hotfixCount > 0 ? 2.5 : 0.8;
+        // Only what the PR and release data measures. Review wait, MTTR and CI build time need
+        // review, incident and Actions timestamps this tool does not read, so they stay null.
+        const avgLeadTime = mergedPulls.length > 0 ? Number((totalLeadTimeHours / mergedPulls.length).toFixed(2)) : null;
+        const cfrPct = totalDeployments > 0 ? Number(((hotfixCount / totalDeployments) * 100).toFixed(2)) : null;
 
         const { owner: defaultOwner, repo: defaultRepo } = githubClient.getCredentials({ owner, repo });
 
@@ -137,9 +145,9 @@ export function createNativeGithubTools() {
           deployment_frequency_per_week: deployFreqPerWeek,
           lead_time_hours: avgLeadTime,
           change_failure_rate_pct: cfrPct,
-          mttr_hours: mttrEstimate,
-          review_wait_time_hours: avgReviewWait,
-          ci_build_time_hours: 0.25,
+          mttr_hours: null,
+          review_wait_time_hours: null,
+          ci_build_time_hours: null,
           pull_requests_analyzed: mergedPulls.length,
           releases_analyzed: recentReleases.length,
           is_cached: false,

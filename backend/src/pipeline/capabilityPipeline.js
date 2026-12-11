@@ -90,9 +90,25 @@ export function acceptsValue(tool, field, value) {
   return typeof fieldSchema?.safeParse === 'function' && fieldSchema.safeParse(value).success;
 }
 
+/** A sprint plan with neither capacity nor velocity measured has nothing to plan from (E2E S7). */
+function sprintWithoutData(run) {
+  const m = run.domain === 'sprint' ? run.data?.capacity_metrics : null;
+  if (!m) return false;
+  const measured = (x) => typeof x === 'number' && Number.isFinite(x);
+  return !measured(m.net_capacity_hours) && !measured(m.rolling_avg_velocity_points);
+}
+
 /** A run counts as grounded when it succeeded and produced something to show. */
 function isUsable(run) {
-  return run.status === 'SUCCESS' && !!(run.data?.summary || run.domain === 'sprint');
+  return run.status === 'SUCCESS' && !!run.data?.summary && !sprintWithoutData(run);
+}
+
+function failureOf(run) {
+  if (run.status === 'SUCCESS' && sprintWithoutData(run)) {
+    const gaps = Array.isArray(run.data?.data_gaps) ? run.data.data_gaps : [];
+    return { domain: run.domain, tool: run.toolName, status: 'NO_DATA', error: gaps.length > 0 ? gaps.join('; ') : 'no capacity or velocity data' };
+  }
+  return { domain: run.domain, tool: run.toolName, status: run.status, error: run.error };
 }
 
 /** Check the runs against the plan. */
@@ -106,21 +122,15 @@ export function verifyRuns(runs, requestedDomains = []) {
     grounded: usable.length > 0,
     complete: failed.length === 0 && missingDomains.length === 0,
     usableDomains: usable.map((r) => r.domain),
-    failed: failed.map((r) => ({ domain: r.domain, tool: r.toolName, status: r.status, error: r.error })),
+    failed: failed.map(failureOf),
     missingDomains,
     staleDomains: runs.filter((r) => r.staleData).map((r) => r.domain),
   };
 }
 
-function sprintFallbackSummary(data = {}) {
-  const m = data.capacity_metrics || {};
-  const v = (x) => (x === null || x === undefined ? 'unavailable' : x);
-  return `Sprint capacity: ${v(m.team_capacity_hours)} hours; target velocity: ${v(m.target_velocity_points)} points; recommended commitment: ${v(m.recommended_commitment_points)} points.`;
-}
-
 /** Deterministic answer from tool summaries, with failures listed, or an abstention. */
 export function composeAnswer(runs, verification, notes = []) {
-  const parts = runs.filter(isUsable).map((r) => r.data?.summary || sprintFallbackSummary(r.data));
+  const parts = runs.filter(isUsable).map((r) => r.data.summary);
   if (parts.length > 0) for (const n of notes.filter(Boolean)) parts.unshift(`> ${n}`);
   if (verification.failed.length > 0) {
     const lines = verification.failed.map((f) => `- **${f.domain}** (${f.tool}): ${f.status}${f.error ? ` (${String(f.error).slice(0, 160)})` : ''}`);
