@@ -346,8 +346,8 @@ function createSupervisorLlmWrapper(baseLlm) {
       const text = getMessageText(lastHuman).toLowerCase();
 
       // Check for active routing plan policy in system message
-      const systemMsg = inputArr.find(isSystemMsg);
-      const systemText = getMessageText(systemMsg);
+      // The supervisor prompt comes before the routing message, so read every system message.
+      const systemText = inputArr.filter(isSystemMsg).map(getMessageText).join("\n");
       const authorizedMatch = systemText.match(/Authorized worker domains for this query:\s*([a-z0-9_, ]+)/i);
       const authorizedDomains = authorizedMatch
         ? authorizedMatch[1].split(',').map((d) => d.trim().toLowerCase()).filter((d) => d !== 'none')

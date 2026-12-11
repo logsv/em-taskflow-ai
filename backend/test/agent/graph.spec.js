@@ -4,6 +4,7 @@ import { initializeAgent, executeAgentQuery, resetAgent } from '../../src/agent/
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import { createIntegrationReadTool } from '../../src/agent/integrationAgents.js';
 import { z } from 'zod';
+import { SystemMessage, HumanMessage } from '@langchain/core/messages';
 
 describe('Agent Graph', () => {
   let sandbox;
@@ -140,5 +141,43 @@ describe('Agent Graph', () => {
     const hasWorkerAfterRun = currentTurn.some(isWorkerOrAssistantMessage);
     expect(hasWorkerAfterRun).to.be.true;
   });
-});
 
+  describe('supervisor fallback when the model skips its handoff', () => {
+    async function supervisorLlm() {
+      let llm;
+      await initializeAgent({
+        llm: {
+          bind: function() { return this; },
+          bindTools: function() { return this; },
+          invoke: sandbox.stub().resolves({ content: '', tool_calls: [] }),
+        },
+        createSupervisor: (args) => { llm = args.llm; return { compile: () => ({}) }; },
+        integrationTools: {},
+        skipMcpInit: true,
+      });
+      return llm;
+    }
+
+    // LangGraph puts the supervisor prompt before the routing message from the pre-model hook.
+    const turn = (routing, question) => [
+      new SystemMessage('You are the engineering manager supervisor.'),
+      ...(routing ? [new SystemMessage(routing)] : []),
+      new HumanMessage(question),
+    ];
+
+    it('hands off to the planned domain even when the routing message is not the first system message', async () => {
+      const llm = await supervisorLlm();
+      const res = await llm.invoke(turn(
+        'Active Routing Plan Policy:\nAuthorized worker domains for this query: github.\nRAG allowed: NO.',
+        'List open GitHub issues in our repo',
+      ));
+      expect(res.tool_calls[0].name).to.equal('transfer_to_github_agent');
+    });
+
+    it('keeps the keyword fallback when there is no routing plan', async () => {
+      const llm = await supervisorLlm();
+      const res = await llm.invoke(turn(null, 'List open GitHub issues in our repo'));
+      expect(res.tool_calls[0].name).to.equal('transfer_to_delivery_agent');
+    });
+  });
+});
