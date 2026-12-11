@@ -149,6 +149,83 @@ export function OAuthConnectPanel({
   );
 }
 
+/**
+ * External tools linked from Admin → Operations. `checked` marks the ones the backend probes
+ * (GET /admin/system-status → services); only those get a status dot. The rest are plain links:
+ * nothing here checks them, so nothing claims they are up.
+ */
+export const SERVICE_CATALOG = [
+  { key: 'langfuse', checked: true, cardClass: 'card-langfuse', icon: '📊', title: 'Langfuse AI Telemetry', url: 'http://127.0.0.1:3001', href: 'http://127.0.0.1:3001', cta: 'Launch Langfuse Dashboard ↗', desc: 'Multi-agent LangGraph traces, prompt execution latency, token cost metrics, and user feedback logs.' },
+  { key: 'promptfoo', checked: false, cardClass: 'card-promptfoo', icon: '🧪', title: 'Promptfoo Managed Cloud', url: 'https://www.promptfoo.app', href: 'https://www.promptfoo.app', cta: 'Open Cloud Workspace ↗', desc: 'Cloud prompt matrix comparison, LLM red-teaming vulnerabilities, and shared evaluation dashboard (emtaskflow-ai).' },
+  { key: 'adminer', checked: true, cardClass: 'card-db', icon: '🗄️', title: 'Adminer (Postgres Explorer)', url: 'http://127.0.0.1:8080', href: 'http://127.0.0.1:8080/', cta: 'Launch Postgres Explorer ↗', desc: 'Browse PostgreSQL tables (`pdf_chunks`, `github_issues`). Sign in with the database credentials from your environment.' },
+  { key: 'temporal', checked: true, cardClass: 'card-temporal', icon: '⏳', title: 'Temporal Web UI', url: 'http://127.0.0.1:8233', href: 'http://127.0.0.1:8233', cta: 'Launch Temporal UI ↗', desc: 'Durable workflow execution dashboard for tracking RAG document ingestion activities, retries, and execution DAGs.' },
+  { key: 'sentry', checked: false, cardClass: 'card-sentry', icon: '🛡️', title: 'Sentry Cloud (Error Tracking)', url: 'https://sentry.io', href: 'https://sentry.io', cta: 'Launch Sentry Portal ↗', desc: 'Cloud exception monitoring and error stack traces across both Node.js backend and Python AI microservices.' },
+  { key: 'newrelic', checked: false, cardClass: 'card-newrelic', icon: '⚡', title: 'New Relic APM (Cloud Telemetry)', url: 'https://one.newrelic.com', href: 'https://one.newrelic.com', cta: 'Launch New Relic One ↗', desc: 'Full-stack APM latency breakdown, route profiling, and event loop metrics for Node.js and Python services.' },
+  { key: 'axiom', checked: false, cardClass: 'card-axiom', icon: '📝', title: 'Axiom Cloud (Log Analytics)', url: 'https://app.axiom.co', href: 'https://app.axiom.co', cta: 'Launch Axiom Logs ↗', desc: 'Serverless log search, stream analytics, and Pino JSON log ingestion with 500 GB/mo free quota.' },
+  { key: 'swagger', checked: false, cardClass: 'card-docs', icon: '⚡', title: 'Swagger API Explorer', url: 'http://127.0.0.1:4000/api/docs', href: '/api/docs', cta: 'Launch Swagger Explorer ↗', desc: 'Interactive OpenAPI 3.1 REST API test explorer for testing chat, sessions, DORA, and MCP integration endpoints.' },
+];
+
+/** Probe result for a checked service: 'online' | 'offline', or null when not known yet. */
+function probedStatus(services, key) {
+  const status = services?.[key]?.status;
+  return status === 'online' || status === 'offline' ? status : null;
+}
+
+/**
+ * The Operations service catalog. Dots and the "N of M online" badge come only from probe
+ * results; a service that is not probed, or whose probe has not answered yet, shows no dot.
+ */
+export function ServiceCatalog({ services }) {
+  const probed = SERVICE_CATALOG.filter((svc) => svc.checked).map((svc) => probedStatus(services, svc.key)).filter(Boolean);
+  const onlineCount = probed.filter((st) => st === 'online').length;
+  return (
+    <>
+      <div className="section-header">
+        <div>
+          <h2>🚀 Readymade External Service Hub</h2>
+          <p className="section-subdesc">One-click external observability, database, and telemetry services for EM TaskFlow AI.</p>
+        </div>
+        {probed.length > 0 && (
+          <span className="section-badge">{onlineCount} of {probed.length} online</span>
+        )}
+      </div>
+      <div className="service-grid">
+        {SERVICE_CATALOG.map((svc) => {
+          const status = svc.checked ? probedStatus(services, svc.key) : null;
+          return (
+            <div key={svc.key} className={`service-card ${svc.cardClass}`} data-testid={`service-${svc.key}`}>
+              <div className="card-top">
+                <span className="service-icon">{svc.icon}</span>
+                {status && (
+                  <span
+                    className={`status-dot ${status === 'online' ? 'status-online' : 'status-offline'}`}
+                    role="img"
+                    aria-label={status === 'online' ? 'Online' : 'Offline'}
+                    title={status === 'online' ? 'Online' : 'Offline'}
+                  ></span>
+                )}
+              </div>
+              <h3>{svc.title}</h3>
+              <p className="service-url">{svc.url}</p>
+              <p className="service-desc">{svc.desc}</p>
+              <a href={svc.href} target="_blank" rel="noopener noreferrer" className="launch-btn">
+                {svc.cta}
+              </a>
+            </div>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+/** Storage panel value from a real check only: Connected / Unavailable, else "Not checked". */
+export function storageCheckText(value, label) {
+  if (value === 'up') return `${label} (Connected)`;
+  if (value === 'down') return `${label} (Unavailable)`;
+  return `${label} (Not checked)`;
+}
+
 function AdminPage({ onBackToChat }) {
   const [systemStatus, setSystemStatus] = useState(null);
   const [documents, setDocuments] = useState([]);
@@ -1178,6 +1255,7 @@ function AdminPage({ onBackToChat }) {
       adminSettings={adminSettings}
       documentsCount={documents.length}
       teamCount={teamMembers.length}
+      serviceCatalogCount={SERVICE_CATALOG.length}
       onTestAllConnections={handleTestAllConnections}
       isTestingConnections={isTestingAll}
       connTestStatus={connTestStatus}
@@ -1287,12 +1365,14 @@ function AdminPage({ onBackToChat }) {
                 <div className="eval-card">
                   <div className="eval-card-top">
                     <span className="eval-card-icon">💚</span>
-                    <span className="eval-badge badge-pass">
-                      {auditStatus?.latestAudit?.healthScore ?? 'n/a'}/100
-                    </span>
+                    {auditStatus?.latestAudit?.healthScore != null && (
+                      <span className="eval-badge badge-pass">
+                        {auditStatus.latestAudit.healthScore}/100
+                      </span>
+                    )}
                   </div>
                   <div className="eval-card-value">
-                    {auditStatus?.latestAudit?.healthScore ?? 'n/a'}%
+                    {auditStatus?.latestAudit?.healthScore ?? 'Not enough data'}
                   </div>
                   <div className="eval-card-title">Engineering Health Score</div>
                   <div className="eval-card-sub">Weighted multi-tool health rating</div>
@@ -2356,176 +2436,7 @@ function AdminPage({ onBackToChat }) {
       {/* TAB 3: READYMADE EXTERNAL SERVICE HUB */}
         {activeTab === 'services' && (
           <section className="admin-section">
-            <div className="section-header">
-              <div>
-                <h2>🚀 Readymade External Service Hub</h2>
-                <p className="section-subdesc">One-click external observability, database, and telemetry services for EM TaskFlow AI.</p>
-              </div>
-              <span className="section-badge">7 Portals Active</span>
-            </div>
-            <div className="service-grid">
-              <div className="service-card card-langfuse">
-                <div className="card-top">
-                  <span className="service-icon">📊</span>
-                  <span className={`status-dot ${systemStatus?.services?.langfuse?.status === 'online' ? 'status-online' : 'status-offline'}`}></span>
-                </div>
-                <h3>Langfuse AI Telemetry</h3>
-                <p className="service-url">http://127.0.0.1:3001</p>
-                <p className="service-desc">
-                  Multi-agent LangGraph traces, prompt execution latency, token cost metrics, and user feedback logs.
-                </p>
-                <a
-                  href="http://127.0.0.1:3001"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="launch-btn"
-                >
-                  Launch Langfuse Dashboard ↗
-                </a>
-              </div>
-
-              <div className="service-card card-promptfoo">
-                <div className="card-top">
-                  <span className="service-icon">🧪</span>
-                  <span className="status-dot status-online"></span>
-                </div>
-                <h3>Promptfoo Managed Cloud</h3>
-                <p className="service-url">https://www.promptfoo.app</p>
-                <p className="service-desc">
-                  Cloud prompt matrix comparison, LLM red-teaming vulnerabilities, and shared evaluation dashboard (emtaskflow-ai).
-                </p>
-                <div className="card-btn-group">
-                  <a
-                    href="https://www.promptfoo.app"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="launch-btn"
-                  >
-                    Open Cloud Workspace ↗
-                  </a>
-                </div>
-              </div>
-
-              <div className="service-card card-db">
-                <div className="card-top">
-                  <span className="service-icon">🗄️</span>
-                  <span className={`status-dot ${systemStatus?.services?.adminer?.status === 'online' ? 'status-online' : 'status-offline'}`}></span>
-                </div>
-                <h3>Adminer (Postgres Explorer)</h3>
-                <p className="service-url">http://127.0.0.1:8080</p>
-                <p className="service-desc">
-                  Browse PostgreSQL tables (`pdf_chunks`, `github_issues`). Pre-selected with PostgreSQL & server `postgres`. Password: <strong>taskflow</strong>.
-                </p>
-                <a
-                  href="http://127.0.0.1:8080/?pgsql=postgres&username=taskflow&db=taskflow_backend"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="launch-btn"
-                >
-                  Launch Postgres Explorer ↗
-                </a>
-              </div>
-
-              <div className="service-card card-temporal">
-                <div className="card-top">
-                  <span className="service-icon">⏳</span>
-                  <span className={`status-dot ${systemStatus?.services?.temporal?.status === 'online' ? 'status-online' : 'status-offline'}`}></span>
-                </div>
-                <h3>Temporal Web UI</h3>
-                <p className="service-url">http://127.0.0.1:8233</p>
-                <p className="service-desc">
-                  Durable workflow execution dashboard for tracking RAG document ingestion activities, retries, and execution DAGs.
-                </p>
-                <a
-                  href="http://127.0.0.1:8233"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="launch-btn"
-                >
-                  Launch Temporal UI ↗
-                </a>
-              </div>
-
-              <div className="service-card card-sentry">
-                <div className="card-top">
-                  <span className="service-icon">🛡️</span>
-                  <span className="status-dot status-online"></span>
-                </div>
-                <h3>Sentry Cloud (Error Tracking)</h3>
-                <p className="service-url">https://sentry.io</p>
-                <p className="service-desc">
-                  Cloud exception monitoring and error stack traces across both Node.js backend and Python AI microservices.
-                </p>
-                <a
-                  href="https://sentry.io"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="launch-btn"
-                >
-                  Launch Sentry Portal ↗
-                </a>
-              </div>
-
-              <div className="service-card card-newrelic">
-                <div className="card-top">
-                  <span className="service-icon">⚡</span>
-                  <span className="status-dot status-online"></span>
-                </div>
-                <h3>New Relic APM (Cloud Telemetry)</h3>
-                <p className="service-url">https://one.newrelic.com</p>
-                <p className="service-desc">
-                  Full-stack APM latency breakdown, route profiling, and event loop metrics for Node.js and Python services.
-                </p>
-                <a
-                  href="https://one.newrelic.com"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="launch-btn"
-                >
-                  Launch New Relic One ↗
-                </a>
-              </div>
-
-              <div className="service-card card-axiom">
-                <div className="card-top">
-                  <span className="service-icon">📝</span>
-                  <span className="status-dot status-online"></span>
-                </div>
-                <h3>Axiom Cloud (Log Analytics)</h3>
-                <p className="service-url">https://app.axiom.co</p>
-                <p className="service-desc">
-                  Serverless log search, stream analytics, and Pino JSON log ingestion with 500 GB/mo free quota.
-                </p>
-                <a
-                  href="https://app.axiom.co"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="launch-btn"
-                >
-                  Launch Axiom Logs ↗
-                </a>
-              </div>
-
-              <div className="service-card card-docs">
-                <div className="card-top">
-                  <span className="service-icon">⚡</span>
-                  <span className="status-dot status-online"></span>
-                </div>
-                <h3>Swagger API Explorer</h3>
-                <p className="service-url">http://127.0.0.1:4000/api/docs</p>
-                <p className="service-desc">
-                  Interactive OpenAPI 3.1 REST API test explorer for testing chat, sessions, DORA, and MCP integration endpoints.
-                </p>
-                <a
-                  href="/api/docs"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="launch-btn"
-                >
-                  Launch Swagger Explorer ↗
-                </a>
-              </div>
-            </div>
+            <ServiceCatalog services={systemStatus?.services} />
           </section>
         )}
 
@@ -3034,22 +2945,24 @@ function AdminPage({ onBackToChat }) {
                   <div className="status-item">
                     <span className="status-label">Primary DB (5432)</span>
                     <span className="status-val">
-                      {systemStatus?.health?.details?.database === 'up' || systemStatus?.status === 'online'
-                        ? 'PostgreSQL 16 (Connected)'
-                        : 'PostgreSQL 16 (Connecting...)'}
+                      {storageCheckText(systemStatus?.health?.details?.database, 'PostgreSQL 16')}
                     </span>
                   </div>
                   <div className="status-item">
                     <span className="status-label">Analytics DB (5433)</span>
                     <span className="status-val">
-                      {systemStatus?.health?.details?.analyticsDb === 'up' || systemStatus?.status === 'online'
-                        ? 'Langfuse DB (Connected)'
-                        : 'Langfuse DB (Connected)'}
+                      {storageCheckText(systemStatus?.health?.details?.analyticsDb, 'Langfuse DB')}
                     </span>
                   </div>
                   <div className="status-item">
                     <span className="status-label">Vector Store</span>
-                    <span className="status-val">taskflow_ai HNSW (Active)</span>
+                    <span className="status-val">
+                      {systemStatus?.rag?.ready === true
+                        ? 'taskflow_ai HNSW (Ready)'
+                        : systemStatus?.rag?.ready === false
+                          ? 'taskflow_ai HNSW (Not ready)'
+                          : 'taskflow_ai HNSW (Not checked)'}
+                    </span>
                   </div>
                 </div>
               </div>

@@ -16,6 +16,7 @@ export function AdminShell({
   adminSettings,
   documentsCount = 0,
   teamCount = 0,
+  serviceCatalogCount = 0,
   onTestAllConnections,
   isTestingConnections = false,
   connTestStatus = {},
@@ -31,7 +32,6 @@ export function AdminShell({
   // Derive system health status
   // Healthy = the API answered and its database is up. (DORA scores are not system health.)
   const isHealthy = systemStatus?.status === 'online' && systemStatus?.health?.details?.database !== 'down';
-  const serviceCount = systemStatus?.services ? Object.keys(systemStatus.services).length : null;
   // Evaluation tooling is a developer feature (ENABLE_DEV_EVAL_ROUTES on the backend).
   const showQuality = !!systemStatus?.features?.devEvalRoutes;
 
@@ -56,7 +56,7 @@ export function AdminShell({
     { id: 'overview', label: 'Overview', icon: '📊' },
     { id: 'people', label: 'People', icon: '👥', badge: teamCount ? String(teamCount) : null },
     { id: 'ai-platform', label: 'AI Platform', icon: '🤖' },
-    { id: 'operations', label: 'Operations', icon: '🚀', badge: serviceCount ? `${serviceCount} Services` : null },
+    { id: 'operations', label: 'Operations', icon: '🚀', badge: serviceCatalogCount ? `${serviceCatalogCount} Services` : null },
     ...(showQuality ? [{ id: 'quality', label: 'Quality', icon: '🧪' }] : []),
   ];
 
@@ -102,7 +102,7 @@ export function AdminShell({
     {
       label: 'Adminer Postgres ↗',
       icon: '🗄️',
-      href: 'http://127.0.0.1:8080/?pgsql=postgres&username=taskflow&db=taskflow_backend',
+      href: 'http://127.0.0.1:8080/',
     },
     { divider: true },
     {
@@ -213,7 +213,7 @@ export function AdminShell({
             className={`admin-subnav-pill ${activeTab === 'services' || currentSubTab === 'services' ? 'active' : ''}`}
             onClick={() => onSubTabChange ? onSubTabChange('services') : onTabChange('services')}
           >
-            🚀 Service Catalog (8)
+            🚀 Service Catalog{serviceCatalogCount ? ` (${serviceCatalogCount})` : ''}
           </button>
           <button
             type="button"

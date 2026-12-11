@@ -369,6 +369,11 @@
   box-shadow: 0 0 8px #10b981;
 }
 
+/* A probed service that did not answer: a quiet grey dot, not an invisible one. */
+.status-offline {
+  background-color: var(--text-muted);
+}
+
 .service-card h3 {
   font-size: 16px;
   font-weight: 600;
