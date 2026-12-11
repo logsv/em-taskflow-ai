@@ -3002,5 +3002,209 @@
     "success_criteria_gates": {
       "min_domain_precision": 1
     }
+  },
+  {
+    "eval_id": "EVAL-INTEG-001",
+    "user_query": "What open GitHub issues do we have?",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "github"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "github_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1
+    }
+  },
+  {
+    "eval_id": "EVAL-INTEG-002",
+    "user_query": "List the open pull requests in our GitHub repository.",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "github"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "github_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1
+    }
+  },
+  {
+    "eval_id": "EVAL-INTEG-003",
+    "user_query": "Show me GitHub issue #12.",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "github"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "github_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1
+    }
+  },
+  {
+    "eval_id": "EVAL-INTEG-004",
+    "user_query": "Which Jira tickets are assigned to me?",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "jira"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "jira_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1
+    }
+  },
+  {
+    "eval_id": "EVAL-INTEG-005",
+    "user_query": "Show the blocked Jira tickets.",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "jira"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "jira_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1
+    }
+  },
+  {
+    "eval_id": "EVAL-INTEG-006",
+    "user_query": "Open Jira ticket ENG-104 and tell me its status.",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "jira"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "jira_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1
+    }
+  },
+  {
+    "eval_id": "EVAL-INTEG-007",
+    "user_query": "Find the onboarding checklist page in Notion.",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "notion"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "notion_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1
+    }
+  },
+  {
+    "eval_id": "EVAL-INTEG-008",
+    "user_query": "What is on the engineering roadmap database in Notion? Just list the entries.",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "notion"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "notion_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1
+    }
+  },
+  {
+    "eval_id": "EVAL-INTEG-009",
+    "user_query": "What meetings do I have on my calendar tomorrow?",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "calendar"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "calendar_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1
+    }
+  },
+  {
+    "eval_id": "EVAL-INTEG-010",
+    "user_query": "List my calendar events for this week.",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "calendar"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "calendar_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1
+    }
+  },
+  {
+    "eval_id": "EVAL-INTEG-011",
+    "user_query": "Search Slack for the message about the deploy freeze.",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "slack"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "slack_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1
+    }
+  },
+  {
+    "eval_id": "EVAL-INTEG-012",
+    "user_query": "Which Slack channels can you read?",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "slack"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "slack_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1
+    }
   }
 ]

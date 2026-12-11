@@ -39,7 +39,10 @@ CRITICAL ROUTING & DISAMBIGUATION RULES:
 11. Career skills + SBI feedback: If combining career progression evaluation with drafting SBI feedback: set domains: ["people", "sbi"], must_use_tools: true, allow_rag: false, confidence: 0.95.
 12. Roadmap drift, roadmap alignment, milestones and initiative dependencies (including drift between Jira epics and a Notion roadmap): set domains: ["roadmap"] only, must_use_tools: true, allow_rag: false, confidence: 0.95. Add "sprint" only when the user explicitly asks to compare against sprint deliverables or sprint capacity.
 13. Technical dependencies and blockers for Q4 roadmap: set domains: ["roadmap"], must_use_tools: true, allow_rag: false, confidence: 0.95.
-14. Conversational Follow-Up & Deep Dive: If the query is an open-ended conversational follow-up, deep-dive explanation, tactical resolution plan, or talking script on metrics already discussed in prior conversation context: set domains: [], must_use_tools: false, allow_rag: false, confidence: 0.95.
+14. Conversational Follow-Up & Deep Dive: Only when the query points back at the previous answer (e.g. "tell me more about that", "why is it so high?", "how do we fix those?", "explain the above") and names no new system, metric, person or deliverable: set domains: [], must_use_tools: false, allow_rag: false, confidence: 0.95. A complete, standalone question is routed by the rules above even when prior conversation context is shown; prior context never turns a new question into a follow-up.
+15. Integration reads (use only when no rule above applies): when the whole request is to list, show, find or open records of one system - Jira tickets, GitHub issues or pull requests, Notion pages, calendar events or Slack messages - set domains to that one system: ["jira"], ["github"], ["notion"], ["calendar"] or ["slack"], must_use_tools: true, allow_rag: false, confidence: 0.95 (e.g. "What open GitHub issues do we have?" is ["github"], "Show the blocked Jira tickets" and "Open ENG-104" are ["jira"], "Find the onboarding page in Notion" is ["notion"], "What meetings do I have tomorrow?" is ["calendar"], "Search Slack for the deploy freeze message" is ["slack"]). Never add one of these to another domain: a system named as a data source or destination (Notion notes, a Slack channel, Jira deliverables, calendar PTO, session memory) never adds its domain. Sending a Slack nudge or reminder about a PR or ticket is ["delivery"]; showing PRs or engineers from session memory is ["delivery"].
+
+16. Vague requests: if the request names no system, metric, person, document or deliverable and prior context supplies none (e.g. "fix the thing", "check that stuff for me", "do the usual"): set domains: [], must_use_tools: false, allow_rag: false, confidence: 0.3. A general question that needs no workspace data is not vague.
 
 Output a flat JSON object with these exact keys: "domains", "must_use_tools", "allow_rag", "confidence", "reasoning_summary".
 `;
@@ -269,6 +272,22 @@ export function getDeterministicFallbackPlan(query, reason = "router_llm_json_fa
   const isCritic = 
     hasKeyword(q, "critic") || hasKeyword(q, "audit") || hasKeyword(q, "critique") || hasKeyword(q, "dossier") || q.includes("audit this em report");
 
+  // 12. Integration reads: list/show/find records of one named system, with no analysis asked
+  // (rule 0a of the planner prompt). Metrics and risks stay on the capability domains.
+  const namedSystems = ["jira", "github", "notion", "calendar", "slack"].filter((s) => hasKeyword(q, s));
+  const asksToRead = /\b(list|show|find|open|read|search|look up|lookup|which|what)\b/.test(q);
+  const asksForAnalysis = /\b(risks?|bottlenecks?|metrics?|wip|violations?|stalled|stalls?|throughput|velocity|capacity|cycle time|lead time|turnaround|trends?|analy[sz]e|analysis|delivery|dora|deployment frequency|retro\w*|okrs?|roadmap|sprint|feedback|sbi|burnout|health|performance)\b/.test(q);
+  if (namedSystems.length === 1 && asksToRead && !asksForAnalysis && !isDocumentLookup) {
+    return {
+      intent_type: "DOMAIN_WORKFLOW",
+      domains: namedSystems,
+      must_use_tools: true,
+      allow_rag: false,
+      confidence,
+      reasoning_summary: `Deterministic intent analyzer fallback (${reason}): ${namedSystems[0]} read.`,
+    };
+  }
+
   // Build domains list with multi-domain synergy
   if (isDora) domains.push("dora");
   if (isDelivery) domains.push("delivery");
@@ -346,8 +365,13 @@ export const RouterPlanSchema = zv4.object({
   reasoning_summary: zv4.string().max(300),
 });
 
+const INTEGRATION_DOMAINS = new Set(["jira", "github", "notion", "calendar", "slack"]);
+
 function normalisePlan(parsed) {
-  const domains = Array.isArray(parsed.domains) ? parsed.domains : [];
+  const planned = Array.isArray(parsed.domains) ? parsed.domains : [];
+  // An integration domain is a raw read of one system. Next to a capability domain (or rag)
+  // the system is only a data source or destination, so it is dropped (rule 15).
+  const domains = planned.some((d) => !INTEGRATION_DOMAINS.has(d)) ? planned.filter((d) => !INTEGRATION_DOMAINS.has(d)) : planned;
   const hasNonRagDomain = domains.some((d) => d !== "rag");
   return {
     ...parsed,
