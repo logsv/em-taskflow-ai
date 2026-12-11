@@ -285,7 +285,9 @@ export function supervisorPostModelHook(state) {
     }
   }
 
-  if (lastMessage && typeof lastMessage.content === "string") {
+  // A handoff has empty text; replacing it would drop the tool call and the worker would never run.
+  const isToolCall = Array.isArray(lastMessage?.tool_calls) && lastMessage.tool_calls.length > 0;
+  if (lastMessage && typeof lastMessage.content === "string" && !isToolCall) {
     const evidence = extractEvidenceContent(messages);
     if (
       evidence &&

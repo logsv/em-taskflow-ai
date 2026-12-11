@@ -1,10 +1,10 @@
 import sinon from 'sinon';
 import { expect } from 'chai';
-import { initializeAgent, executeAgentQuery, resetAgent } from '../../src/agent/graph.js';
+import { initializeAgent, executeAgentQuery, resetAgent, supervisorPostModelHook } from '../../src/agent/graph.js';
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import { createIntegrationReadTool } from '../../src/agent/integrationAgents.js';
 import { z } from 'zod';
-import { SystemMessage, HumanMessage } from '@langchain/core/messages';
+import { SystemMessage, HumanMessage, AIMessage } from '@langchain/core/messages';
 
 describe('Agent Graph', () => {
   let sandbox;
@@ -179,5 +179,15 @@ describe('Agent Graph', () => {
       const res = await llm.invoke(turn(null, 'List open GitHub issues in our repo'));
       expect(res.tool_calls[0].name).to.equal('transfer_to_delivery_agent');
     });
+  });
+
+  it('keeps a handoff to an authorised worker instead of replacing it with placeholder evidence', () => {
+    const handoff = new AIMessage({ content: '', tool_calls: [{ id: 'call_1', name: 'transfer_to_github_agent', args: {} }] });
+    const update = supervisorPostModelHook({
+      messages: [new HumanMessage('List open GitHub issues in our repo'), handoff],
+      routingPlan: { domains: ['github'] },
+    });
+    expect(update.messages).to.equal(undefined);
+    expect(handoff.tool_calls.map((c) => c.name)).to.deep.equal(['transfer_to_github_agent']);
   });
 });
