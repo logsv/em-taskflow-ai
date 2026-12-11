@@ -155,7 +155,7 @@ describe('Integration gate before tools run', () => {
     expect(dora).not.toHaveBeenCalled();
     expect(d.selectedPath).toBe('auth-required');
     expect(d.authRequired[0]).toEqual(jasmine.objectContaining({ provider: 'github', reason: 'disconnected', blocking: true }));
-    expect(res.answer).toContain('Connect GitHub');
+    expect(res.answer).toBe('I need GitHub to answer this.');
     expect(db.pending.get('github').return_to).toBe('chat');
   });
 

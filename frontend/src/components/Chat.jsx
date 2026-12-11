@@ -1,13 +1,23 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { useAuiState } from '@assistant-ui/react';
-import { useGithubSync } from '../hooks/useGithubSync.js';
-import { ALL_WORKFLOWS, WORKFLOW_CATEGORIES, FEATURED_WORKFLOW_IDS } from '../constants/agentPrompts.js';
+import { ALL_WORKFLOWS } from '../constants/agentPrompts.js';
 import AgentPromptPalette from './AgentPromptPalette.jsx';
 import { apiUrl } from '../services/apiClient.js';
 import logger from '../utils/logger.js';
 import './Chat.css';
-import ProvenanceStrip from './ProvenanceStrip';
 import ConnectIntegrationCard from './ConnectIntegrationCard';
+
+/** The three Quick Actions shown above the chat box, with short labels. The rest live in ⌘K. */
+const QUICK_ACTIONS = [
+  { id: 'team-health-audit', label: 'Team health' },
+  { id: 'people', label: '1:1 prep' },
+  { id: 'delivery', label: 'Delivery bottlenecks' },
+]
+  .map((qa) => {
+    const wf = ALL_WORKFLOWS.find((w) => w.id === qa.id);
+    return wf ? { ...qa, text: wf.text, description: wf.shortDescription } : null;
+  })
+  .filter(Boolean);
 
 function formatRelativeTime(dateInput) {
   if (!dateInput) return null;
@@ -49,7 +59,6 @@ function Chat({
   useAdvancedMode,
   setUseAdvancedMode,
   sourcesMap,
-  provenanceMap = {},
   authRequiredMap = {},
   setSourcesMap,
   traceMap,
@@ -67,8 +76,6 @@ function Chat({
   const paletteOpen = typeof setIsPaletteOpen === 'function' ? isPaletteOpen : internalPaletteOpen;
   const setPaletteOpen = typeof setIsPaletteOpen === 'function' ? setIsPaletteOpen : setInternalPaletteOpen;
 
-  const [welcomeCategory, setWelcomeCategory] = useState('all');
-  const [welcomeSearch, setWelcomeSearch] = useState('');
   const fileInputRef = useRef(null);
   const messagesEndRef = useRef(null);
   const textareaRef = useRef(null);
@@ -79,25 +86,6 @@ function Chat({
   const rawMessages = useAuiState((s) => s?.thread?.messages);
   const isRunning = useAuiState((s) => s?.thread?.isRunning) || false;
   const messages = Array.isArray(rawMessages) ? rawMessages : [];
-
-  const { syncStatus, triggerSync, isSyncing } = useGithubSync();
-
-  const filteredWelcomeWorkflows = useMemo(() => {
-    const q = welcomeSearch.trim().toLowerCase();
-    if (q) {
-      return ALL_WORKFLOWS.filter((wf) =>
-        wf.title.toLowerCase().includes(q) ||
-        (wf.domain || '').toLowerCase().includes(q) ||
-        (wf.shortDescription || '').toLowerCase().includes(q) ||
-        (wf.text || '').toLowerCase().includes(q) ||
-        wf.keywords?.some((k) => k.toLowerCase().includes(q))
-      ).slice(0, 4);
-    }
-    if (welcomeCategory === 'all') {
-      return ALL_WORKFLOWS.filter((wf) => FEATURED_WORKFLOW_IDS.includes(wf.id));
-    }
-    return ALL_WORKFLOWS.filter((wf) => wf.category === welcomeCategory).slice(0, 4);
-  }, [welcomeCategory, welcomeSearch]);
 
   // Recent work (excluding current active session if empty)
   const recentWork = useMemo(() => {
@@ -416,9 +404,30 @@ function Chat({
     return safeText;
   };
 
-  const lastSyncDate = syncStatus?.postgresql?.lastSyncedAt
-    ? formatRelativeTime(syncStatus.postgresql.lastSyncedAt)
-    : null;
+  const quickActionsRow = (centered = false) => (
+    <div className={`quick-actions-row${centered ? ' centered' : ''}`} aria-label="Quick Actions">
+      {QUICK_ACTIONS.map((qa) => (
+        <button
+          key={qa.id}
+          type="button"
+          className="quick-action-chip"
+          onClick={() => sendMessage(qa.text)}
+          disabled={isRunning}
+          title={qa.description}
+        >
+          {qa.label}
+        </button>
+      ))}
+      <button
+        type="button"
+        className="quick-action-chip"
+        onClick={() => setPaletteOpen(true)}
+        title="All workflows"
+      >
+        More <kbd className="quick-action-kbd">⌘K</kbd>
+      </button>
+    </div>
+  );
 
   return (
     <div className="chat-container">
@@ -426,36 +435,6 @@ function Chat({
       <header className="chat-header">
         <div className="chat-header-title">
           <h2>🤖 EM TaskFlow AI</h2>
-        </div>
-
-        <div className="chat-header-actions">
-          {/* Quiet GitHub Sync Indicator */}
-          <div className="github-sync-indicator">
-            <span className={`sync-status-dot ${isSyncing ? 'syncing' : ''}`} />
-            <span className="sync-status-text">
-              {isSyncing ? 'Syncing...' : lastSyncDate ? `GitHub Synced ${lastSyncDate}` : 'GitHub Connected'}
-            </span>
-            <button
-              type="button"
-              className="github-sync-refresh-btn"
-              onClick={triggerSync}
-              disabled={isSyncing}
-              title="Refresh GitHub DB cache"
-            >
-              ↻
-            </button>
-          </div>
-
-          <button
-            type="button"
-            className="header-quick-actions-btn"
-            onClick={() => setPaletteOpen(true)}
-            title="Open Quick Actions (⌘K)"
-          >
-            <span>⚡</span>
-            <span>Quick Actions</span>
-            <kbd className="header-kbd">⌘K</kbd>
-          </button>
         </div>
       </header>
 
@@ -472,15 +451,7 @@ function Chat({
             {/* Primary Composer inside Home View */}
             <div className="welcome-composer-card">
               <div className="chat-input-bar">
-                <button 
-                  type="button"
-                  className="input-tool-btn"
-                  onClick={() => setPaletteOpen(true)}
-                  title="Quick Actions (⚡)"
-                >
-                  ⚡
-                </button>
-                <button 
+                <button
                   type="button"
                   className="input-tool-btn"
                   onClick={() => fileInputRef.current?.click()}
@@ -493,7 +464,7 @@ function Chat({
                   value={input}
                   onChange={e => setInput(e.target.value)}
                   onKeyPress={handleKeyPress}
-                  placeholder="Ask about delivery bottlenecks, DORA metrics, people coaching, sprint capacity..."
+                  placeholder="Ask about your team"
                   rows="1"
                   disabled={isRunning}
                 />
@@ -512,60 +483,7 @@ function Chat({
               )}
             </div>
 
-            {/* Quick Actions Section */}
-            <div className="welcome-section">
-              <div className="welcome-section-header">
-                <div className="section-title-group">
-                  <span className="section-title">Quick Actions</span>
-                </div>
-                <div className="welcome-category-pills">
-                  {WORKFLOW_CATEGORIES.map((cat) => (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      className={`welcome-pill ${welcomeCategory === cat.id ? 'active' : ''}`}
-                      onClick={() => setWelcomeCategory(cat.id)}
-                    >
-                      <span>{cat.label}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* 4 Concise Workflow Cards */}
-              <div className="workflow-starter-grid">
-                {filteredWelcomeWorkflows.map((wf) => (
-                  <button
-                    key={wf.id}
-                    type="button"
-                    className="workflow-starter-card"
-                    onClick={() => sendMessage(wf.text)}
-                    disabled={isRunning}
-                    title={wf.shortDescription}
-                  >
-                    <div className="starter-card-top">
-                      <span className="starter-card-icon">{wf.icon}</span>
-                      <span className="starter-card-domain">{wf.domain}</span>
-                    </div>
-                    <div className="starter-card-title">{wf.title}</div>
-                    <div className="starter-card-desc">{wf.shortDescription}</div>
-                    <div className="starter-card-cta">
-                      <span>Run →</span>
-                    </div>
-                  </button>
-                ))}
-              </div>
-
-              <div className="welcome-palette-cta-row">
-                <button 
-                  type="button"
-                  className="browse-all-workflows-btn"
-                  onClick={() => setPaletteOpen(true)}
-                >
-                  <span>⚡ Browse All Workflows ({ALL_WORKFLOWS.length})</span>
-                </button>
-              </div>
-            </div>
+            {quickActionsRow(true)}
 
             {/* Recent Work Section */}
             {recentWork.length > 0 && (
@@ -629,10 +547,6 @@ function Chat({
                       className="message-text"
                       dangerouslySetInnerHTML={{ __html: formatMessage(textContent) }}
                     />
-
-                    {role === 'assistant' && (
-                      <ProvenanceStrip provenance={provenanceMap[idx]} onRefresh={triggerSync} refreshing={isSyncing} />
-                    )}
 
                     {role === 'assistant' && authRequiredMap[idx] && (
                       <ConnectIntegrationCard
@@ -741,43 +655,11 @@ function Chat({
             </div>
           )}
           
-          {/* Quick Predefined Workflow Chips */}
-          <div className="quick-prompt-chips">
-            <button
-              type="button"
-              className="chip-btn all-agents-chip"
-              onClick={() => setPaletteOpen(true)}
-              title="Open Quick Actions (⌘K)"
-            >
-              <span>⚡</span>
-              <span>Quick Actions ▾</span>
-            </button>
-            {ALL_WORKFLOWS.slice(0, 6).map((wf) => (
-              <button
-                key={wf.id}
-                type="button"
-                className="chip-btn"
-                onClick={() => sendMessage(wf.text)}
-                disabled={isRunning}
-                title={wf.shortDescription}
-              >
-                <span>{wf.icon}</span>
-                <span>{wf.title}</span>
-              </button>
-            ))}
-          </div>
+          {quickActionsRow()}
 
           <div className="chat-input-wrapper">
             <div className="chat-input-bar">
-              <button 
-                type="button"
-                className="input-tool-btn"
-                onClick={() => setPaletteOpen(true)}
-                title="Quick Actions (⚡)"
-              >
-                ⚡
-              </button>
-              <button 
+              <button
                 type="button"
                 className="input-tool-btn"
                 onClick={() => fileInputRef.current?.click()}
@@ -789,7 +671,7 @@ function Chat({
                 value={input}
                 onChange={e => setInput(e.target.value)}
                 onKeyPress={handleKeyPress}
-                placeholder="Ask about delivery, people, planning, metrics (or ⚡ for Quick Actions)..."
+                placeholder="Ask about your team"
                 rows="1"
                 disabled={isRunning}
               />
@@ -803,10 +685,6 @@ function Chat({
                 {isRunning ? '⏳' : '➤'}
               </button>
             </div>
-          </div>
-          
-          <div className="input-footer">
-            <p>EM TaskFlow AI • Workflows & Engineering Management Copilot</p>
           </div>
         </div>
       )}
