@@ -50,6 +50,19 @@ describe('OAuthConnectPanel', () => {
     expect(onDisconnect).toHaveBeenCalled();
   });
 
+  it('says Jira needs no setup when Connect uses the official MCP server', () => {
+    render(<OAuthConnectPanel {...baseProps} provider="jira" status={{ oauthStatus: 'disconnected', connectMode: 'remote_mcp' }} onConnect={() => {}} onFieldChange={() => {}} />);
+    expect(screen.getByTestId('oauth-zero-setup-jira')).toHaveTextContent(/No setup needed/);
+    expect(screen.getByRole('button', { name: /Connect with Atlassian Jira/ })).toBeEnabled();
+  });
+
+  it('shows a remote MCP connection as connected', () => {
+    render(<OAuthConnectPanel {...baseProps} provider="notion" status={{ oauthStatus: 'disconnected', connectMode: 'remote_mcp', remoteMcp: { status: 'connected' } }} onDisconnect={() => {}} />);
+    expect(screen.getByText(/Connected via the official Notion MCP server/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Disconnect OAuth' })).toBeInTheDocument();
+    expect(screen.queryByTestId('oauth-zero-setup-notion')).toBeNull();
+  });
+
   it('warns when the token expired', () => {
     render(<OAuthConnectPanel {...baseProps} provider="jira" status={{ oauthStatus: 'expired' }} onDisconnect={() => {}} />);
     expect(screen.getByText(/Atlassian Jira OAuth token expired/)).toBeInTheDocument();

@@ -18,6 +18,8 @@ EM TaskFlow AI integrates with external developer platforms using the **Model Co
 
 ## 🔐 OAuth connection storage (Jira, GitHub, Notion)
 
+Step-by-step setup for every integration: [Setting up authentication](./auth-setup.md). Jira and Notion connect with no setup through the official MCP servers (ADR-013).
+
 Connect from **Admin → Settings** (`/api/v1/mcp/<provider>/oauth/start` → provider → `/oauth/callback`).
 
 - **Where tokens live:** `taskflow_backend.integration_credentials`, one row per provider (migration `005`). Access and refresh tokens are encrypted (AES-256-GCM) by `backend/src/mcp/oauthCrypto.js`; the table also holds expiry, scope, Jira sites (`resources`), `status` (`connected`, `expired`, `error`) and `last_error`. Pending authorization requests are in `oauth_pending_states`: the `state` is stored as a SHA-256 hash and used once.

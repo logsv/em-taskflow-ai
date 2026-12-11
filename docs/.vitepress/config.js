@@ -62,6 +62,7 @@ export default withMermaid(
           text: 'MCP Integrations ▾',
           items: [
             { text: 'MCP Architecture & Circuit Breakers', link: '/mcp-integrations/overview' },
+            { text: 'Setting Up Auth for Every Integration', link: '/mcp-integrations/auth-setup' },
             { text: 'Atlassian Jira OAuth 2.0 PKCE', link: '/mcp-integrations/jira' },
             { text: 'Notion REST API & OAuth', link: '/mcp-integrations/notion' },
             { text: 'GitHub Scoped PAT & OAuth', link: '/mcp-integrations/github' },
@@ -152,6 +153,7 @@ export default withMermaid(
             text: '🔌 Multi-Source MCP Suite',
             items: [
               { text: 'MCP Architecture & Circuit Breakers', link: '/mcp-integrations/overview' },
+              { text: 'Setting Up Auth for Every Integration', link: '/mcp-integrations/auth-setup' },
               { text: 'Atlassian Jira OAuth 2.0 PKCE', link: '/mcp-integrations/jira' },
               { text: 'Notion REST API & OAuth', link: '/mcp-integrations/notion' },
               { text: 'GitHub Scoped PAT & OAuth', link: '/mcp-integrations/github' },

@@ -8,6 +8,7 @@ import { BaseIntegrationClient } from './BaseIntegrationClient.js';
 import settingsService from '../../services/settingsService.js';
 import { swallow, recordHandledError } from '../../core/safe.js';
 import { getJiraOAuthAccess } from '../../mcp/jiraOAuthProvider.js';
+import { remoteMcpClient } from './RemoteMcpClient.js';
 
 export class JiraClient extends BaseIntegrationClient {
   constructor() {
@@ -136,12 +137,19 @@ export class JiraClient extends BaseIntegrationClient {
    * @param {Record<string, any>} options
    */
   async searchJql(jql, options = {}) {
-    const { url, authHeader, projectKey } = await this.resolveCredentials(options);
-    if (!url || !authHeader) return { issues: [], total: 0 };
+    const { url, authHeader, projectKey, rawUrl } = await this.resolveCredentials(options);
 
     let effectiveJql = jql || 'order by created DESC';
     if (projectKey && !effectiveJql.includes('project')) {
       effectiveJql = `project = "${projectKey}" AND (${effectiveJql})`;
+    }
+
+    if (!url || !authHeader) {
+      // No API token or OAuth app token: use the zero-setup Atlassian MCP connection (ADR-013).
+      if (await remoteMcpClient.isConnected('jira')) {
+        return remoteMcpClient.jiraSearchJql(effectiveJql, { maxResults: options.maxResults || 20, siteUrl: rawUrl });
+      }
+      return { issues: [], total: 0 };
     }
 
     const http = this.createAxiosInstance({
@@ -183,8 +191,12 @@ export class JiraClient extends BaseIntegrationClient {
    * @param {Record<string, any>} options
    */
   async getIssue(issueKey, options = {}) {
-    const { url, authHeader } = await this.resolveCredentials(options);
-    if (!url || !authHeader || !issueKey) return null;
+    const { url, authHeader, rawUrl } = await this.resolveCredentials(options);
+    if (!issueKey) return null;
+    if (!url || !authHeader) {
+      if (await remoteMcpClient.isConnected('jira')) return remoteMcpClient.jiraGetIssue(issueKey, { siteUrl: rawUrl });
+      return null;
+    }
 
     const http = this.createAxiosInstance({
       Authorization: authHeader,

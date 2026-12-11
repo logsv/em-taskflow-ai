@@ -1,0 +1,164 @@
+/**
+ * RemoteMcpClient (GoF Adapter)
+ * Calls tools on the official remote MCP servers (Atlassian, Notion) with the token from the
+ * zero-setup OAuth connection (src/mcp/remoteMcpOAuth.js, ADR-013), and adapts the results to
+ * the REST response shapes JiraClient / NotionClient already return, so the agent tools are
+ * unchanged.
+ *
+ * Used only when an integration has no API token / integration secret / OAuth app token.
+ * Without a connection every method throws, so callers report "unavailable", never empty data.
+ */
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { BaseIntegrationClient } from './BaseIntegrationClient.js';
+import { getRemoteMcpAccess, REMOTE_MCP_SERVERS } from '../../mcp/remoteMcpOAuth.js';
+import { recordHandledError } from '../../core/safe.js';
+
+export class RemoteMcpNotConnectedError extends Error {
+  constructor(name) {
+    super(`${REMOTE_MCP_SERVERS[name]?.label || name} is not connected`);
+    this.name = 'RemoteMcpNotConnectedError';
+    this.code = 'REMOTE_MCP_NOT_CONNECTED';
+  }
+}
+
+/** Text content of an MCP tool result, parsed as JSON when it is JSON. */
+export function parseToolResult(result) {
+  if (result?.isError) {
+    const text = (result.content || []).map((c) => c?.text || '').join(' ').trim();
+    throw new Error(`MCP tool error: ${text.slice(0, 200) || 'unknown'}`);
+  }
+  if (result?.structuredContent) return result.structuredContent;
+  const text = (result?.content || []).filter((c) => c?.type === 'text').map((c) => c.text).join('\n').trim();
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+export class RemoteMcpClient extends BaseIntegrationClient {
+  constructor() {
+    super('remoteMcp', 15000);
+    /** @type {Map<string, { client: Client, token: string }>} */
+    this.sessions = new Map();
+    this.cloudIds = new Map();
+    this.connectFn = (name, url, token) => this.openSession(url, token);
+  }
+
+  async openSession(url, token) {
+    const client = new Client({ name: 'em-taskflow-ai', version: '1.0.0' });
+    const transport = new StreamableHTTPClientTransport(new URL(url), {
+      requestInit: { headers: { Authorization: `Bearer ${token}` } },
+    });
+    await client.connect(transport);
+    return client;
+  }
+
+  /** True when the zero-setup connection for `name` is usable. */
+  async isConnected(name) {
+    try {
+      const access = await getRemoteMcpAccess(name);
+      return access.status === 'connected';
+    } catch (err) {
+      recordHandledError(`integrations.clients.RemoteMcpClient.isConnected.${name}`, err);
+      return false;
+    }
+  }
+
+  async session(name) {
+    const access = await getRemoteMcpAccess(name);
+    if (access.status !== 'connected') throw new RemoteMcpNotConnectedError(name);
+    const current = this.sessions.get(name);
+    if (current && current.token === access.accessToken) return current.client;
+    if (current) await this.closeSession(name);
+    const client = await this.connectFn(name, REMOTE_MCP_SERVERS[name].serverUrl(), access.accessToken);
+    this.sessions.set(name, { client, token: access.accessToken });
+    return client;
+  }
+
+  async closeSession(name) {
+    const current = this.sessions.get(name);
+    this.sessions.delete(name);
+    this.cloudIds.delete(name);
+    if (current) await current.client.close().catch((e) => recordHandledError('integrations.clients.RemoteMcpClient.close', e));
+  }
+
+  /** Call one tool; a failed call drops the session so the next call reconnects. */
+  async callTool(name, tool, args = {}) {
+    return this.execute(`${name}.${tool}`, async () => {
+      const client = await this.session(name);
+      try {
+        return parseToolResult(await client.callTool({ name: tool, arguments: args }));
+      } catch (err) {
+        await this.closeSession(name);
+        throw err;
+      }
+    }, { tool });
+  }
+
+  // ---- Jira (Atlassian Rovo MCP server) ----
+
+  async jiraCloudId(preferredSiteUrl = '') {
+    if (this.cloudIds.has('jira')) return this.cloudIds.get('jira');
+    const sites = await this.callTool('jira', 'getAccessibleAtlassianResources');
+    const list = Array.isArray(sites) ? sites : (sites?.resources || []);
+    const normalize = (u) => String(u || '').replace(/\/$/, '').toLowerCase();
+    const site = list.find((s) => preferredSiteUrl && normalize(s.url) === normalize(preferredSiteUrl)) || list[0];
+    if (!site?.id) throw new Error('Atlassian returned no Jira site for this account');
+    this.cloudIds.set('jira', site.id);
+    return site.id;
+  }
+
+  /** @returns {Promise<{ issues: any[], total: number }>} the REST search shape */
+  async jiraSearchJql(jql, { maxResults = 20, siteUrl = '' } = {}) {
+    const cloudId = await this.jiraCloudId(siteUrl);
+    const res = await this.callTool('jira', 'searchJiraIssuesUsingJql', {
+      cloudId,
+      jql,
+      maxResults,
+      fields: ['summary', 'status', 'assignee', 'priority', 'issuetype', 'created', 'updated', 'duedate', 'issuelinks'],
+    });
+    if (!Array.isArray(res?.issues)) throw new Error('Unexpected Jira MCP search response');
+    return { ...res, total: Number.isFinite(res.total) ? res.total : res.issues.length };
+  }
+
+  async jiraGetIssue(issueKey, { siteUrl = '' } = {}) {
+    const cloudId = await this.jiraCloudId(siteUrl);
+    const res = await this.callTool('jira', 'getJiraIssue', { cloudId, issueIdOrKey: issueKey });
+    if (!res?.key) throw new Error('Unexpected Jira MCP issue response');
+    return res;
+  }
+
+  // ---- Notion (Notion MCP server) ----
+
+  /** @returns {Promise<{ results: any[] }>} the REST search shape the notion tools read */
+  async notionSearch(query, { pageSize = 10 } = {}) {
+    const res = await this.callTool('notion', 'notion-search', { query: query || '', query_type: 'internal' });
+    const items = Array.isArray(res?.results) ? res.results : null;
+    if (!items) throw new Error('Unexpected Notion MCP search response');
+    return {
+      results: items.slice(0, pageSize).map((r) => ({
+        id: r.id,
+        object: r.type || r.object || 'page',
+        title: [{ plain_text: r.title || 'Untitled Page' }],
+        url: r.url,
+        last_edited_time: r.timestamp || r.last_edited_time || null,
+      })),
+    };
+  }
+
+  /** @returns {Promise<{ id, url, title, blocks_count, blocks }>} the shape NotionClient.getPageContent returns */
+  async notionGetPage(pageId) {
+    const res = await this.callTool('notion', 'notion-fetch', { id: pageId });
+    const text = typeof res === 'string' ? res : (res?.text || res?.content || '');
+    const title = (typeof res === 'object' && res?.title) || text.match(/^#\s+(.+)$/m)?.[1] || 'Untitled Notion Page';
+    const lines = String(text).split('\n').map((l) => l.trim()).filter(Boolean);
+    if (lines.length === 0) throw new Error('Notion MCP returned no page content');
+    const blocks = lines.map((line) => ({ type: 'paragraph', paragraph: { rich_text: [{ plain_text: line }] } }));
+    return { id: pageId, url: (typeof res === 'object' && res?.url) || null, title, blocks_count: blocks.length, blocks };
+  }
+}
+
+export const remoteMcpClient = new RemoteMcpClient();
+export default remoteMcpClient;
