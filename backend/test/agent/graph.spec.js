@@ -1,6 +1,6 @@
 import sinon from 'sinon';
 import { expect } from 'chai';
-import { initializeAgent, executeAgentQuery, resetAgent, supervisorPostModelHook } from '../../src/agent/graph.js';
+import { initializeAgent, executeAgentQuery, resetAgent, supervisorPostModelHook, supervisorPreModelHook } from '../../src/agent/graph.js';
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import { createIntegrationReadTool } from '../../src/agent/integrationAgents.js';
 import { z } from 'zod';
@@ -189,5 +189,18 @@ describe('Agent Graph', () => {
     });
     expect(update.messages).to.equal(undefined);
     expect(handoff.tool_calls.map((c) => c.name)).to.deep.equal(['transfer_to_github_agent']);
+  });
+
+  it('after a worker returns, tells the supervisor to use only links that are in the evidence', () => {
+    const { llmInputMessages } = supervisorPreModelHook({
+      messages: [
+        new HumanMessage('List open GitHub issues in our repo'),
+        new AIMessage({ content: 'Found 0 open issues in logsv/em-taskflow-ai.', name: 'github_agent' }),
+      ],
+      routingPlan: { domains: ['github'] },
+    });
+    const routing = llmInputMessages[0].content;
+    expect(routing).to.include('STOP DELEGATING');
+    expect(routing).to.include('never write a link or URL that is not in the evidence');
   });
 });

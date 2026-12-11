@@ -135,7 +135,7 @@ Authorized worker domains for this query: ${allowed.length > 0 ? allowed.join(",
 RAG allowed: ${state.routingPlan?.allow_rag ? "YES" : "NO"}.
 ${
   hasWorkerRun
-    ? `STOP DELEGATING: A worker specialist has ALREADY returned evidence:\n${evidence}\n\nYou MUST synthesize this exact evidence into your response under 'Evidence by Source -> github:' and output clickable Markdown links.`
+    ? `STOP DELEGATING: A worker specialist has ALREADY returned evidence:\n${evidence}\n\nYou MUST synthesize this exact evidence into your response under 'Evidence by Source -> github:'. Use only links that appear in the evidence, as clickable Markdown; never write a link or URL that is not in the evidence.`
     : "Delegate to authorized worker domains by calling the appropriate transfer tool."
 }`;
 
