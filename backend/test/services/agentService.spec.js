@@ -5,6 +5,7 @@ import { deliveryBottlenecksTool } from '../../src/agent/deliveryAgent.js';
 import { sbiFeedbackTool } from '../../src/agent/sbiAgent.js';
 
 import db from '../../src/db/index.js';
+import { setChatModel, resetChatModel } from '../../src/llm/index.js';
 
 describe('Agent Service', () => {
   let sandbox;
@@ -140,5 +141,38 @@ describe('Agent Service', () => {
     });
   });
 
-});
+  // E2E 2026-12-08 (S9, S11, S14): the direct path showed "No response generated." in long threads.
+  describe('empty model reply on the direct path', () => {
+    let service;
+    const history = [
+      { role: 'user', content: 'How is delivery?' },
+      { role: 'assistant', content: '### Delivery Bottleneck Scorecard ...' },
+    ];
 
+    beforeEach(() => { service = new LangGraphAgentService(); });
+    afterEach(() => resetChatModel());
+
+    it('retries once without the conversation history and returns that answer', async () => {
+      const invoke = jasmine.createSpy('invoke').and.returnValues(
+        Promise.resolve({ content: '<think>long reasoning that never finished', response_metadata: { finish_reason: 'length' } }),
+        Promise.resolve({ content: 'Here are the open issues.' }),
+      );
+      setChatModel({ invoke });
+      const res = await service.runLlmExecutor('What open GitHub issues do we have?', { messages: history });
+      expect(res.answer).toBe('Here are the open issues.');
+      expect(invoke).toHaveBeenCalledTimes(2);
+      const retryMessages = invoke.calls.argsFor(1)[0];
+      expect(retryMessages.length).toBe(2);
+      expect(retryMessages[1].content).toBe('What open GitHub issues do we have?');
+    });
+
+    it('says it could not answer, never "No response generated.", when the retry is empty too', async () => {
+      setChatModel({ invoke: async () => ({ content: '<think>still thinking</think>' }) });
+      const decision = { reasons: [] };
+      const res = await service.runEnforcedPolicy('Post the retro to #eng', { domains: [], must_use_tools: false, allow_rag: false, intent_type: 'DIRECT_LLM' }, decision, { messages: history });
+      expect(res.answer).toContain('I could not produce an answer');
+      expect(res.answer).not.toContain('No response generated');
+      expect(decision.reasons).toContain('empty_llm_answer');
+    });
+  });
+});

@@ -310,7 +310,9 @@ export class LangGraphAgentService {
     if (routingPlan?.intent_type === "DIRECT_LLM" || routingPlan?.intent_type === "ATTACHMENT_DIRECT" || routingPlan?.intent_type === "CONTEXTUAL_SYNTHESIS" || (Array.isArray(routingPlan?.domains) && routingPlan.domains.length === 0 && !routingPlan.must_use_tools && !routingPlan.allow_rag)) {
       decision.selectedPath = routingPlan?.intent_type === "CONTEXTUAL_SYNTHESIS" ? "contextual-synthesis" : "direct-llm-fastpath";
       info({ module: "agentService", action: "fastPathExecution", selectedPath: decision.selectedPath, querySnippet: query.slice(0, 40) }, `Fast-path execution (${decision.selectedPath}) for query`);
-      return this.runLlmExecutor(query, options);
+      const direct = await this.runLlmExecutor(query, options);
+      if (direct.emptyAnswer) decision.reasons.push("empty_llm_answer");
+      return direct;
     }
 
     // Integrations this plan needs live data from. Their connect prompts go back with the answer
@@ -831,12 +833,36 @@ export class LangGraphAgentService {
       ...inputMessages,
     ];
 
-    const response = await llm.invoke(finalMessages, { callbacks });
-    const answer = typeof response.content === "string" ? response.content : String(response.content || "");
-    return {
-      answer: answer || "No response generated.",
-      sources: [],
+    // Reasoning models can spend the whole reply on <think> blocks and return no answer text
+    // (E2E 2026-12-08, long threads). The visible answer is what is left after stripping them.
+    const ask = async (messages) => {
+      const response = await llm.invoke(messages, { callbacks });
+      const raw = typeof response.content === "string" ? response.content : String(response.content || "");
+      return { response, raw, answer: raw.replace(/<think>[\s\S]*?(<\/think>|$)/gi, "").trim() };
     };
+
+    let reply = await ask(finalMessages);
+    if (!reply.answer) {
+      const meta = reply.response?.response_metadata || {};
+      warn({
+        module: "agentService",
+        action: "emptyLlmAnswer",
+        finishReason: meta.finish_reason ?? meta.done_reason ?? null,
+        rawChars: reply.raw.length,
+        reasoningChars: String(reply.response?.additional_kwargs?.reasoning_content || "").length,
+        historyMessages: inputMessages.length - 1,
+      }, "Model returned no answer text; retrying once without the conversation history");
+      reply = await ask([finalMessages[0], inputMessages[inputMessages.length - 1]]);
+    }
+    if (!reply.answer) {
+      recordHandledError("services.agentService.runLlmExecutor", new Error("EMPTY_LLM_ANSWER: no answer text after one retry without history"));
+      return {
+        answer: "I could not produce an answer to this question. Please rephrase it or ask it in a new chat.",
+        sources: [],
+        emptyAnswer: true,
+      };
+    }
+    return { answer: reply.answer, sources: [] };
   }
 
   async tryRag(query, ragMode, options = {}) {
