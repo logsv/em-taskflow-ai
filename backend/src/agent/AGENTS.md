@@ -2,6 +2,8 @@
 
 10 domain micro-agents (`dora`, `delivery`, `sbi`, `people`, `sprint`, `retro`, `roadmap`, `okr`, `sop`, `critic`). The planner in `llmRouter.js` picks domains; their tools run through `src/capabilities/registry.js` and `src/pipeline/`. The LangGraph supervisor in `graph.js` only runs for integration-only plans (jira/github/notion/calendar/slack). Background: `docs/architecture/langgraph-supervisor.md`, ADR-002.
 
+The supervisor's workers for those plans are 5 read-only integration agents in `integrationAgents.js` (ADR-012): one tool each, `<integration>_read`, which dispatches to an explicit allowlist of that integration's read tools. Never add a write tool to that allowlist; writes go through Temporal approval.
+
 ## Pattern every agent follows (copy an existing agent, e.g. `criticAgent.js`)
 
 1. **One tool per agent.** Local 8B models lose tool-call accuracy with more tools. Never give a sub-agent a second tool.

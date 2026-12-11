@@ -25,6 +25,7 @@ import { createSopAgent } from "./sopAgent.js";
 import { createRoadmapAgent } from "./roadmapAgent.js";
 import { createOkrAgent } from "./okrAgent.js";
 import { createCriticAgent } from "./criticAgent.js";
+import { createIntegrationAgents, runWithIntegrationEvidence } from "./integrationAgents.js";
 import { supervisorAgentPromptTemplate } from "./prompts.js";
 
 /** Name of the knowledge-base search tool. Imported by the policy layer so names cannot drift. */
@@ -452,10 +453,16 @@ export async function initializeAgent(options = {}) {
 
     const baseAgents = [dora, sbi, people, delivery, retro, sprint, sop, roadmap, okr, critic];
 
+    // Read-only integration workers (ADR-012): one per integration with tools loaded.
+    const integrationTools = options.integrationTools || {
+      jira: jiraTools, github: githubTools, notion: notionTools, calendar: calendarTools, slack: slackTools,
+    };
+    const integrationAgents = createIntegrationAgents(integrationTools, agentOptions);
+
     const createSupervisorFn = options.createSupervisor || createSupervisor;
 
     const workflow = createSupervisorFn({
-      agents: baseAgents,
+      agents: [...baseAgents, ...integrationAgents],
       llm,
       prompt: systemMessage,
       stateSchema: SupervisorState,
@@ -468,7 +475,7 @@ export async function initializeAgent(options = {}) {
     const compiled = workflow && typeof workflow.compile === "function" ? workflow.compile() : workflow;
     compiledGraph = compiled;
     initialized = true;
-    info("Supervisor multi-agent system initialized");
+    info("Supervisor multi-agent system initialized", { domainAgents: baseAgents.length, integrationAgents: integrationAgents.length });
   } catch (err) {
     logError("Failed to initialize supervisor agent system", { err: err?.message });
     throw err;
@@ -520,13 +527,15 @@ export async function executeAgentQuery(query, options = {}) {
       });
     }
 
-    const result = await app.invoke(input, {
+    // Integration workers' raw tool outputs do not reach the supervisor's messages (last_message
+    // mode), so they are collected alongside the run and returned as evidence.
+    const { result, outputs: integrationOutputs } = await runWithIntegrationEvidence(() => app.invoke(input, {
       configurable: {
         thread_id: runId,
       },
       recursionLimit: maxIterations,
       callbacks,
-    });
+    }));
 
     const messages = Array.isArray(result.messages) ? result.messages : [];
     const currentTurn = getCurrentTurnMessages(messages);
@@ -558,7 +567,7 @@ export async function executeAgentQuery(query, options = {}) {
     return {
       response: responseText,
       toolsUsed,
-      toolOutputs: collectToolOutputs(messages),
+      toolOutputs: [...collectToolOutputs(messages), ...integrationOutputs],
       messageCount: messages.length,
       evidence: result.evidence || {},
     };

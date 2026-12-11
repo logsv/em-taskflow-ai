@@ -22,6 +22,15 @@ describe('Agent Service', () => {
     expect(agentService.constructor.name).toBe('LangGraphAgentService');
   });
 
+  it('counts an integration worker\'s handoff and read tool as that integration, not a domain', () => {
+    const service = new LangGraphAgentService();
+    for (const integration of ['jira', 'github', 'notion', 'calendar', 'slack']) {
+      const policy = service.validatePolicy({ domains: [integration] }, [`transfer_to_${integration}_agent`, `${integration}_read`], true);
+      expect(policy.violations).withContext(integration).toEqual([]);
+      expect(policy.invokedDomains).withContext(integration).toEqual([integration]);
+    }
+  });
+
   describe('processQuery confirmation bypass', () => {
     let service;
 

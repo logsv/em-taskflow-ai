@@ -144,8 +144,25 @@ Core Execution Rules:
 3. Strict Quality Enforcement: If vanity metrics (e.g. lines of code) or fake placeholder handles (e.g. @logsv) are detected, reject the draft with REVISION REQUIRED and provide the sanitized correction.`]
 ]);
 
+/**
+ * Integration worker agents (ADR-012): one read-only tool each. Plain text only; no curly braces,
+ * which ChatPromptTemplate would read as template variables.
+ */
+export function integrationAgentPromptTemplate(label, toolName) {
+  return ChatPromptTemplate.fromMessages([
+    ["system", `You are the ${label} specialist. You read live ${label} data for an Engineering Manager.
+
+Rules:
+1. Always call your '${toolName}' tool. Pick the one action that answers the request and fill only the fields that action uses.
+2. Never invent IDs, keys, queries, names or numbers. If the request lacks a required value (an issue key, a page ID), say which value is needed instead of guessing.
+3. Report only what the tool returned: keep keys, titles, statuses, dates and Markdown links exactly as given.
+4. If the tool reports UNAVAILABLE, FAILED or INVALID_INPUT, say so in one line with its message. Do not fill the gap.
+5. You can only read. You never create, post or change anything in ${label}.`]
+  ]);
+}
+
 export const supervisorAgentPromptTemplate = ChatPromptTemplate.fromMessages([
-  ["system", `You are a supervisor agent that orchestrates DORA, SBI, People, Delivery, Retro, Sprint, SOP, Roadmap, and OKR specialists.
+  ["system", `You are a supervisor agent that orchestrates DORA, SBI, People, Delivery, Retro, Sprint, SOP, Roadmap, and OKR specialists, plus read-only Jira, GitHub, Notion, Calendar and Slack specialists.
 
   Routing and evidence rules:
   - Follow the routing plan embedded in the query instructions.
@@ -154,7 +171,7 @@ export const supervisorAgentPromptTemplate = ChatPromptTemplate.fromMessages([
   - For workspace facts, no tool call means no claim.
   - For multi-domain requests, combine findings and clearly attribute source systems.
 
-  CRITICAL: To delegate tasks to domain specialists, you MUST use the provided handoff tools (e.g. transfer_to_dora_agent, transfer_to_delivery_agent, transfer_to_sbi_agent). 
+  CRITICAL: To delegate tasks to domain specialists, you MUST use the provided handoff tools (e.g. transfer_to_dora_agent, transfer_to_delivery_agent, transfer_to_sbi_agent). For a jira, github, notion, calendar or slack domain, hand off to transfer_to_jira_agent, transfer_to_github_agent, transfer_to_notion_agent, transfer_to_calendar_agent or transfer_to_slack_agent.
   Do not try to answer the query directly if it requires domain knowledge; instead, invoke the appropriate transfer tool.
 
   Response rules:

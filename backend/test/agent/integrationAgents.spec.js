@@ -1,0 +1,93 @@
+import { DynamicStructuredTool } from '@langchain/core/tools';
+import { z } from 'zod';
+import {
+  INTEGRATIONS,
+  createIntegrationAgents,
+  createIntegrationReadTool,
+  runWithIntegrationEvidence,
+} from '../../src/agent/integrationAgents.js';
+import { getJiraTools } from '../../src/mcp/jira.js';
+import { getGithubTools } from '../../src/mcp/github.js';
+import { getNotionTools } from '../../src/mcp/notion.js';
+import { getGoogleTools } from '../../src/mcp/google.js';
+import { getSlackTools } from '../../src/mcp/slack.js';
+
+const mockLlm = { bind() { return this; }, bindTools() { return this; }, invoke: async () => ({ content: '' }) };
+
+function fakeTool(name, shape, impl) {
+  const spy = jasmine.createSpy(name).and.callFake(impl || (async (args) => JSON.stringify({ source: name, args })));
+  const tool = new DynamicStructuredTool({ name, description: `${name} tool`, schema: z.object(shape), func: spy });
+  return { tool, spy };
+}
+
+async function realToolGroups() {
+  const [jira, github, notion, calendar, slack] = await Promise.all([getJiraTools(), getGithubTools(), getNotionTools(), getGoogleTools(), getSlackTools()]);
+  return { jira, github, notion, calendar, slack };
+}
+
+describe('Integration worker agents (ADR-012)', () => {
+  it('builds one read tool per integration and never exposes a write tool', async () => {
+    const groups = await realToolGroups();
+    for (const integration of INTEGRATIONS) {
+      const tool = createIntegrationReadTool(integration, groups[integration]);
+      expect(tool.name).toBe(`${integration}_read`);
+    }
+    expect(createIntegrationReadTool('slack', groups.slack).schema.safeParse({ action: 'slack_post_message' }).success).toBeFalse();
+    expect(createIntegrationReadTool('calendar', groups.calendar).schema.safeParse({ action: 'create_calendar_event' }).success).toBeFalse();
+    expect(createIntegrationReadTool('slack', groups.slack).schema.safeParse({ action: 'slack_list_channels' }).success).toBeTrue();
+  });
+
+  it('creates one worker per integration that has tools, each named for its router domain', async () => {
+    const groups = await realToolGroups();
+    expect(createIntegrationAgents(groups, { llm: mockLlm }).map((a) => a.name))
+      .toEqual(['jira_agent', 'github_agent', 'notion_agent', 'calendar_agent', 'slack_agent']);
+    expect(createIntegrationAgents({ jira: groups.jira }, { llm: mockLlm }).map((a) => a.name)).toEqual(['jira_agent']);
+    expect(createIntegrationReadTool('jira', [])).toBeNull();
+  });
+
+  it('passes only the chosen action\'s own fields to the underlying tool', async () => {
+    const search = fakeTool('jira_search', { jql: z.string().default('status = Open'), max_results: z.number().default(20) });
+    const issue = fakeTool('jira_get_issue', { issue_key: z.string().default('ENG-104') });
+    const read = createIntegrationReadTool('jira', [search.tool, issue.tool]);
+
+    const out = JSON.parse(await read.invoke({ action: 'jira_search', jql: 'project = WEB', issue_key: 'WEB-1' }));
+    expect(out.source).toBe('jira_search');
+    expect(out.args).toEqual({ jql: 'project = WEB', max_results: 20 });
+    expect(issue.spy).not.toHaveBeenCalled();
+  });
+
+  it('asks for a missing issue key instead of falling back to a default one', async () => {
+    const issue = fakeTool('jira_get_issue', { issue_key: z.string().default('ENG-104') });
+    const read = createIntegrationReadTool('jira', [issue.tool]);
+    const out = JSON.parse(await read.invoke({ action: 'jira_get_issue' }));
+    expect(out.status).toBe('INVALID_INPUT');
+    expect(out.message).toContain('issue_key');
+    expect(issue.spy).not.toHaveBeenCalled();
+  });
+
+  it('reports a failing read as FAILED instead of throwing', async () => {
+    const broken = fakeTool('slack_list_channels', { limit: z.number().default(20) }, async () => { throw new Error('socket hang up'); });
+    const read = createIntegrationReadTool('slack', [broken.tool]);
+    const out = JSON.parse(await read.invoke({ action: 'slack_list_channels' }));
+    expect(out).toEqual(jasmine.objectContaining({ status: 'FAILED', service: 'slack', action: 'slack_list_channels' }));
+    expect(out.message).toContain('socket hang up');
+  });
+
+  it('records raw outputs for the request it runs in, and only that request', async () => {
+    const search = fakeTool('search_issues', { query: z.string() });
+    const read = createIntegrationReadTool('github', [search.tool]);
+
+    const [a, b] = await Promise.all([
+      runWithIntegrationEvidence(async () => read.invoke({ action: 'search_issues', query: 'is:open label:a' })),
+      runWithIntegrationEvidence(async () => read.invoke({ action: 'search_issues', query: 'is:open label:b' })),
+    ]);
+    expect(a.outputs.length).toBe(1);
+    expect(a.outputs[0]).toContain('label:a');
+    expect(b.outputs.length).toBe(1);
+    expect(b.outputs[0]).toContain('label:b');
+    expect(a.result).toBe(a.outputs[0]);
+
+    // Outside a request there is nothing to record into, and the read still works.
+    expect(await read.invoke({ action: 'search_issues', query: 'x' })).toContain('"query":"x"');
+  });
+});

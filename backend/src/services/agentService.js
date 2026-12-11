@@ -61,11 +61,12 @@ export class LangGraphAgentService {
       okr: new Set(["evaluate_okr_progress", "transfer_to_okr_agent"]),
       sop: new Set(["query_sop_compliance", "transfer_to_sop_agent"]),
       critic: new Set(["audit_em_report", "transfer_to_critic_agent"]),
-      jira: new Set(["jira_search", "transfer_to_jira_agent"]),
-      github: new Set(["search_issues", "issue_read", "get_pull_requests", "get_dora_events", "transfer_to_github_agent"]),
-      notion: new Set(["notion_search", "transfer_to_notion_agent"]),
-      calendar: new Set(["get_calendar_events", "get_event_details", "transfer_to_calendar_agent"]),
-      slack: new Set(["slack_search_messages", "slack_post_message", "slack_list_channels", "transfer_to_slack_agent"]),
+      // `<integration>_read` is the one tool of each integration worker agent (ADR-012).
+      jira: new Set(["jira_search", "jira_read", "transfer_to_jira_agent"]),
+      github: new Set(["search_issues", "issue_read", "get_pull_requests", "get_dora_events", "github_read", "transfer_to_github_agent"]),
+      notion: new Set(["notion_search", "notion_read", "transfer_to_notion_agent"]),
+      calendar: new Set(["get_calendar_events", "get_event_details", "calendar_read", "transfer_to_calendar_agent"]),
+      slack: new Set(["slack_search_messages", "slack_post_message", "slack_list_channels", "slack_read", "transfer_to_slack_agent"]),
       rag: new Set([RAG_TOOL_NAME]),
     };
     this.runtimeMetrics = {
