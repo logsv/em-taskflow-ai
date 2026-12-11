@@ -5,6 +5,19 @@ import { Button } from './ui/Button.jsx';
 import './adminTokens.css';
 import './AdminShell.css';
 
+/**
+ * Header status from real checks only: whether the API answered, and how many of the services
+ * the backend probes are up. No agent counts or fixed "healthy".
+ */
+export function healthPill(systemStatus) {
+  if (!systemStatus) return { ok: false, label: 'Checking…' };
+  if (systemStatus.status !== 'online') return { ok: false, label: 'API not responding' };
+  const probed = Object.values(systemStatus.services || {}).filter((svc) => svc?.status === 'online' || svc?.status === 'offline');
+  if (probed.length === 0) return { ok: true, label: 'API online' };
+  const up = probed.filter((svc) => svc.status === 'online').length;
+  return { ok: up === probed.length, label: `${up} of ${probed.length} services up` };
+}
+
 export function AdminShell({
   activeTab = 'overview',
   activeSubTab = null,
@@ -31,13 +44,15 @@ export function AdminShell({
 
   // Derive system health status
   // Healthy = the API answered and its database is up. (DORA scores are not system health.)
-  const isHealthy = systemStatus?.status === 'online' && systemStatus?.health?.details?.database !== 'down';
+  const pill = healthPill(systemStatus);
   // Evaluation tooling is a developer feature (ENABLE_DEV_EVAL_ROUTES on the backend).
   const showQuality = !!systemStatus?.features?.devEvalRoutes;
 
   // Resolve main tab ID for nav highlighting
   const currentMainTab =
-    activeTab === 'team' || activeTab === 'people'
+    activeTab === 'integrations'
+      ? 'integrations'
+      : activeTab === 'team' || activeTab === 'people'
       ? 'people'
       : activeTab === 'settings' || activeTab === 'models' || activeTab === 'tools' || activeTab === 'ai-platform'
       ? 'ai-platform'
@@ -53,7 +68,8 @@ export function AdminShell({
     (activeTab === 'tools' ? 'tools' : activeTab === 'storage' ? 'storage' : activeTab === 'services' ? 'services' : 'models');
 
   const mainNavTabs = [
-    { id: 'overview', label: 'Overview', icon: '📊' },
+    { id: 'integrations', label: 'Integrations', icon: '🔌' },
+    { id: 'overview', label: 'Team metrics', icon: '📊' },
     { id: 'people', label: 'People', icon: '👥', badge: teamCount ? String(teamCount) : null },
     { id: 'ai-platform', label: 'AI Platform', icon: '🤖' },
     { id: 'operations', label: 'Operations', icon: '🚀', badge: serviceCatalogCount ? `${serviceCatalogCount} Services` : null },
@@ -130,13 +146,12 @@ export function AdminShell({
             type="button"
             className="admin-health-pill-btn"
             onClick={() => setStatusDrawerOpen(true)}
-            title="Click to inspect live system health & 10 domain agents diagnostics"
+            title="System status details"
           >
             <span
-              className={`health-pill-dot ${isHealthy ? 'health-pill-dot-healthy' : 'health-pill-dot-warning'}`}
+              className={`health-pill-dot ${pill.ok ? 'health-pill-dot-healthy' : 'health-pill-dot-warning'}`}
             />
-            <span>{isHealthy ? 'System Healthy' : 'System Notice'}</span>
-            <span className="health-pill-sub">[10 Agents Active]</span>
+            <span>{pill.label}</span>
           </button>
 
           {/* Quick Actions Dropdown */}
