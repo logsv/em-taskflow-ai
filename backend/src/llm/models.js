@@ -9,7 +9,7 @@
  * This module must not import config.js, so config.js can import it.
  */
 
-export const DEFAULT_CHAT_MODEL = 'qwen3:8b-q8_0';
+export const DEFAULT_CHAT_MODEL = 'qwen3:8b';
 export const DEFAULT_EMBEDDING_MODEL = 'nomic-embed-text';
 
 /** Chat models offered in the Admin settings dropdown. */
@@ -20,7 +20,7 @@ export const DEFAULT_AVAILABLE_CHAT_MODELS = [DEFAULT_CHAT_MODEL];
  * of these was never chosen by the owner, so it is migrated to DEFAULT_CHAT_MODEL
  * when settings are loaded. An explicit later choice in Admin → Settings is kept.
  */
-export const LEGACY_DEFAULT_CHAT_MODELS = ['hermes3:8b'];
+export const LEGACY_DEFAULT_CHAT_MODELS = ['hermes3:8b', 'qwen3:8b-q8_0'];
 
 /**
  * Models that used to be pre-listed in the settings dropdown but are not installed
@@ -29,6 +29,7 @@ export const LEGACY_DEFAULT_CHAT_MODELS = ['hermes3:8b'];
  */
 export const RETIRED_CHAT_MODELS = [
   'hermes3:8b',
+  'qwen3:8b-q8_0',
   'qwen2.5:14b',
   'mistral-small:24b',
   'qwen2.5:32b',

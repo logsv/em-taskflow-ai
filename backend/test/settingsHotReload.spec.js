@@ -147,3 +147,36 @@ describe('SettingsService & LLM Model Hot-Reload Contract', () => {
     expect(masked.mcp.notion.okrPageId).toBe('page_okr_999');
   });
 });
+
+describe('Retired qwen3:8b-q8_0 default', () => {
+  let savedEnv;
+  beforeEach(() => { savedEnv = { ...process.env }; });
+  afterEach(() => { process.env = savedEnv; });
+
+  it('is not the default chat model', () => {
+    expect(DEFAULT_CHAT_MODEL).toBe('qwen3:8b');
+  });
+
+  it('migrates a stored qwen3:8b-q8_0 default and drops it from the dropdown', () => {
+    delete process.env.LLM_DEFAULT_MODEL;
+    delete process.env.OLLAMA_MODEL;
+    delete process.env.DEFAULT_LLM_MODEL;
+    const raw = { llm: { defaultModel: 'qwen3:8b-q8_0', availableModels: ['qwen3:8b-q8_0'] } };
+    expect(settingsService.migrateLegacyModelSettings(raw)).toBeTrue();
+    expect(raw.llm.defaultModel).toBe('qwen3:8b');
+    expect(raw.llm.availableModels).toEqual(['qwen3:8b']);
+  });
+
+  it('still migrates to qwen3:8b when LLM_DEFAULT_MODEL in .env names the retired model', () => {
+    process.env.LLM_DEFAULT_MODEL = 'qwen3:8b-q8_0';
+    const raw = { llm: { defaultModel: 'qwen3:8b-q8_0' } };
+    settingsService.migrateLegacyModelSettings(raw);
+    expect(raw.llm.defaultModel).toBe('qwen3:8b');
+  });
+
+  it('keeps a model the owner chose explicitly', () => {
+    const raw = { llm: { defaultModel: 'llama3.2:3b', availableModels: ['llama3.2:3b'] } };
+    expect(settingsService.migrateLegacyModelSettings(raw)).toBeFalse();
+    expect(raw.llm.defaultModel).toBe('llama3.2:3b');
+  });
+});

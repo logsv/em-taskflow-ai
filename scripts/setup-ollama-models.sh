@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Set up local Ollama models for EM TaskFlow AI on the Mac mini (M4, 16 GB).
 #
-#   1. Pulls the models the app needs: qwen3:8b-q8_0 (chat) and nomic-embed-text (embeddings).
+#   1. Pulls the models the app needs: qwen3:8b (chat) and nomic-embed-text (embeddings).
 #   2. Removes every other local Ollama model (asks first; --yes skips the prompt).
 #   3. Applies the 16 GB Ollama settings (macOS app: via launchctl).
 #   4. Points backend/.env at the new chat model.
@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-CHAT_MODEL="${LLM_DEFAULT_MODEL:-qwen3:8b-q8_0}"
+CHAT_MODEL="${LLM_DEFAULT_MODEL:-qwen3:8b}"
 EMBED_MODEL="${RAG_EMBEDDING_MODEL:-nomic-embed-text}"
 OLLAMA_URL="${OLLAMA_HOST_URL:-http://localhost:11434}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
