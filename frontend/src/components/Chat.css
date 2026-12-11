@@ -37,101 +37,6 @@
   gap: var(--space-2);
 }
 
-.chat-header-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-/* Quiet GitHub Sync Indicator */
-.github-sync-indicator {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-  padding: 4px 10px;
-  border-radius: var(--radius-full);
-  font-size: var(--font-size-xs);
-  color: var(--text-secondary);
-}
-
-.sync-status-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-full);
-  background: var(--status-success);
-  flex-shrink: 0;
-}
-
-.sync-status-dot.syncing {
-  background: var(--status-warning);
-  animation: pulse-dot 1.2s infinite ease-in-out;
-}
-
-@keyframes pulse-dot {
-  0%, 100% { opacity: 0.4; transform: scale(0.9); }
-  50% { opacity: 1; transform: scale(1.1); }
-}
-
-.sync-status-text {
-  font-size: var(--font-size-xs);
-  white-space: nowrap;
-}
-
-.github-sync-refresh-btn {
-  background: none;
-  border: none;
-  color: var(--text-muted);
-  font-size: 13px;
-  cursor: pointer;
-  padding: 0 2px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: color var(--transition-fast);
-}
-
-.github-sync-refresh-btn:hover:not(:disabled) {
-  color: var(--text-primary);
-}
-
-.github-sync-refresh-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-/* Header Quick Actions Button */
-.header-quick-actions-btn {
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-medium);
-  color: var(--text-primary);
-  padding: 5px 12px;
-  font-size: var(--font-size-xs);
-  font-weight: 500;
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  transition: all var(--transition-fast);
-}
-
-.header-quick-actions-btn:hover {
-  background: var(--bg-hover);
-  border-color: var(--border-active);
-}
-
-.header-kbd {
-  font-size: 10px;
-  font-weight: 600;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-muted);
-  padding: 1px 5px;
-  border-radius: var(--radius-sm);
-}
-
 /* Welcome Screen */
 .welcome-screen {
   flex: 1;
@@ -289,21 +194,6 @@
   border-radius: var(--radius-sm);
 }
 
-/* Quick Actions Section */
-.welcome-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.welcome-section-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
 .section-title {
   font-size: var(--font-size-xs);
   font-weight: 600;
@@ -312,139 +202,7 @@
   letter-spacing: 0.5px;
 }
 
-.welcome-category-pills {
-  display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.welcome-category-pills::-webkit-scrollbar {
-  display: none;
-}
-
-.welcome-pill {
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
-  font-size: var(--font-size-xs);
-  font-weight: 500;
-  padding: 3px 10px;
-  border-radius: var(--radius-full);
-  cursor: pointer;
-  transition: all var(--transition-fast);
-  white-space: nowrap;
-}
-
-.welcome-pill:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-  border-color: var(--border-medium);
-}
-
-.welcome-pill.active {
-  background: var(--accent-surface);
-  border-color: var(--accent-primary);
-  color: #ffffff;
-  font-weight: 600;
-}
-
 /* 4 Concise Workflow Cards */
-.workflow-starter-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: var(--space-3);
-}
-
-.workflow-starter-card {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  padding: var(--space-4);
-  text-align: left;
-  cursor: pointer;
-  transition: all var(--transition-fast);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.workflow-starter-card:hover {
-  background: var(--bg-elevated);
-  border-color: var(--border-active);
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-sm);
-}
-
-.starter-card-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.starter-card-icon {
-  font-size: 1.25rem;
-}
-
-.starter-card-domain {
-  font-size: 10px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.3px;
-  color: var(--text-muted);
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-subtle);
-  padding: 1px 6px;
-  border-radius: var(--radius-sm);
-}
-
-.starter-card-title {
-  font-size: var(--font-size-sm);
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.starter-card-desc {
-  font-size: var(--font-size-xs);
-  color: var(--text-secondary);
-  line-height: 1.4;
-  flex: 1;
-}
-
-.starter-card-cta {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  color: #c4b5fd;
-  font-size: var(--font-size-xs);
-  font-weight: 600;
-  padding-top: var(--space-1);
-}
-
-.welcome-palette-cta-row {
-  display: flex;
-  justify-content: center;
-  padding-top: var(--space-1);
-}
-
-.browse-all-workflows-btn {
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
-  font-size: var(--font-size-xs);
-  font-weight: 500;
-  padding: 6px 16px;
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  transition: all var(--transition-fast);
-}
-
-.browse-all-workflows-btn:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-  border-color: var(--border-medium);
-}
-
 /* Recent Work Section */
 .welcome-recent-section {
   display: flex;
@@ -845,43 +603,46 @@
   flex-shrink: 0;
 }
 
-.quick-prompt-chips {
+/* Quick Actions: three chips above the chat box (centred under it on the empty screen) */
+.quick-actions-row {
   display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  scrollbar-width: none;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 
-.quick-prompt-chips::-webkit-scrollbar {
-  display: none;
+.quick-actions-row.centered {
+  justify-content: center;
 }
 
-.chip-btn {
-  background: var(--bg-elevated);
+.quick-action-chip {
+  background: transparent;
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
-  font-size: 11px;
-  font-weight: 500;
-  padding: 3px 8px;
-  border-radius: var(--radius-sm);
+  font-size: var(--font-size-xs);
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
   cursor: pointer;
   white-space: nowrap;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   transition: all var(--transition-fast);
 }
 
-.chip-btn:hover:not(:disabled) {
-  background: var(--bg-hover);
+.quick-action-chip:hover:not(:disabled) {
   color: var(--text-primary);
   border-color: var(--border-medium);
 }
 
-.chip-btn.all-agents-chip {
-  background: var(--accent-surface);
-  border-color: var(--accent-border);
-  color: #c4b5fd;
+.quick-action-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.quick-action-kbd {
+  font-family: inherit;
+  font-size: 10px;
+  color: var(--text-muted);
 }
 
 .chat-input-wrapper {
@@ -890,22 +651,8 @@
   gap: var(--space-2);
 }
 
-.input-footer {
-  text-align: center;
-}
-
-.input-footer p {
-  margin: 0;
-  font-size: 10px;
-  color: var(--text-muted);
-}
-
 /* Responsive adjustments */
 @media (max-width: 768px) {
-  .workflow-starter-grid {
-    grid-template-columns: 1fr;
-  }
-  
   .recent-work-grid {
     grid-template-columns: 1fr;
   }

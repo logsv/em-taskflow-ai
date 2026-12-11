@@ -86,12 +86,18 @@ export async function checkIntegrationAccess(providers = []) {
   return results.filter(Boolean);
 }
 
-/** Chat text for a question that cannot run because none of its integrations are usable. */
+/**
+ * Chat text for a question that cannot run because none of its integrations are usable.
+ * Plain and short: the Connect card under the answer carries the action.
+ */
 export function describeBlockedIntegrations(requirements = []) {
-  const lines = requirements.map((r) => (r.reason === 'not_configured'
-    ? `- **${r.label}** is not set up. Add its OAuth app or token in Admin → Settings.`
-    : `- **${r.label}** ${r.reason === 'disconnected' ? 'is not connected' : 'needs to be reconnected'}. Use **Connect ${r.label}** below.`));
-  const canConnect = requirements.some((r) => r.authorizationUrl);
-  const next = canConnect ? "I'll ask again automatically once you connect." : 'Ask again once it is set up.';
-  return `### 🔌 Connect an integration to answer this\n\nI need live data from ${requirements.map((r) => r.label).join(' and ')} for this question, and none of them can be used right now:\n\n${lines.join('\n')}\n\n${next} Nothing was estimated.`;
+  const join = (list) => list.map((r) => r.label).join(' and ');
+  const notSetUp = requirements.filter((r) => r.reason === 'not_configured');
+  const connectable = requirements.filter((r) => r.reason !== 'not_configured');
+  const sentences = [];
+  if (connectable.length > 0) sentences.push(`I need ${join(connectable)} to answer this.`);
+  if (notSetUp.length > 0) {
+    sentences.push(`${join(notSetUp)} ${notSetUp.length > 1 ? "aren't" : "isn't"} set up yet. Ask your admin.`);
+  }
+  return sentences.join(' ');
 }

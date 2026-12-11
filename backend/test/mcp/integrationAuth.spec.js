@@ -89,10 +89,18 @@ describe('integrationAuth: what a chat question can use before tools run', () =>
 
   it('describes blocked integrations and only promises a retry when a connect link exists', () => {
     const connect = describeBlockedIntegrations([{ provider: 'github', label: 'GitHub', reason: 'disconnected', authorizationUrl: 'u' }]);
-    expect(connect).toContain('Connect GitHub');
-    expect(connect).toContain("I'll ask again automatically");
+    expect(connect).toBe('I need GitHub to answer this.');
+    const expired = describeBlockedIntegrations([
+      { provider: 'jira', label: 'Jira', reason: 'expired', authorizationUrl: 'u' },
+      { provider: 'github', label: 'GitHub', reason: 'disconnected', authorizationUrl: 'u' },
+    ]);
+    expect(expired).toBe('I need Jira and GitHub to answer this.');
     const setup = describeBlockedIntegrations([{ provider: 'notion', label: 'Notion', reason: 'not_configured', authorizationUrl: null }]);
-    expect(setup).toContain('Admin → Settings');
-    expect(setup).not.toContain("I'll ask again automatically");
+    expect(setup).toBe("Notion isn't set up yet. Ask your admin.");
+    const mixed = describeBlockedIntegrations([
+      { provider: 'github', label: 'GitHub', reason: 'disconnected', authorizationUrl: 'u' },
+      { provider: 'notion', label: 'Notion', reason: 'not_configured', authorizationUrl: null },
+    ]);
+    expect(mixed).toBe("I need GitHub to answer this. Notion isn't set up yet. Ask your admin.");
   });
 });
