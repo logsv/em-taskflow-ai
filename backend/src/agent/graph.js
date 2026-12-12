@@ -135,7 +135,7 @@ Authorized worker domains for this query: ${allowed.length > 0 ? allowed.join(",
 RAG allowed: ${state.routingPlan?.allow_rag ? "YES" : "NO"}.
 ${
   hasWorkerRun
-    ? `STOP DELEGATING: A worker specialist has ALREADY returned evidence:\n${evidence}\n\nYou MUST synthesize this exact evidence into your response under 'Evidence by Source -> github:' and output clickable Markdown links.`
+    ? `STOP DELEGATING: A worker specialist has ALREADY returned evidence:\n${evidence}\n\nYou MUST synthesize this exact evidence into your response under 'Evidence by Source -> github:'. Use only links that appear in the evidence, as clickable Markdown; never write a link or URL that is not in the evidence.`
     : "Delegate to authorized worker domains by calling the appropriate transfer tool."
 }`;
 
@@ -285,7 +285,9 @@ export function supervisorPostModelHook(state) {
     }
   }
 
-  if (lastMessage && typeof lastMessage.content === "string") {
+  // A handoff has empty text; replacing it would drop the tool call and the worker would never run.
+  const isToolCall = Array.isArray(lastMessage?.tool_calls) && lastMessage.tool_calls.length > 0;
+  if (lastMessage && typeof lastMessage.content === "string" && !isToolCall) {
     const evidence = extractEvidenceContent(messages);
     if (
       evidence &&
@@ -346,8 +348,8 @@ function createSupervisorLlmWrapper(baseLlm) {
       const text = getMessageText(lastHuman).toLowerCase();
 
       // Check for active routing plan policy in system message
-      const systemMsg = inputArr.find(isSystemMsg);
-      const systemText = getMessageText(systemMsg);
+      // The supervisor prompt comes before the routing message, so read every system message.
+      const systemText = inputArr.filter(isSystemMsg).map(getMessageText).join("\n");
       const authorizedMatch = systemText.match(/Authorized worker domains for this query:\s*([a-z0-9_, ]+)/i);
       const authorizedDomains = authorizedMatch
         ? authorizedMatch[1].split(',').map((d) => d.trim().toLowerCase()).filter((d) => d !== 'none')
@@ -529,7 +531,7 @@ export async function executeAgentQuery(query, options = {}) {
 
     // Integration workers' raw tool outputs do not reach the supervisor's messages (last_message
     // mode), so they are collected alongside the run and returned as evidence.
-    const { result, outputs: integrationOutputs } = await runWithIntegrationEvidence(() => app.invoke(input, {
+    const { result, outputs: integrationOutputs, toolsUsed: integrationToolsUsed } = await runWithIntegrationEvidence(() => app.invoke(input, {
       configurable: {
         thread_id: runId,
       },
@@ -541,7 +543,8 @@ export async function executeAgentQuery(query, options = {}) {
     const currentTurn = getCurrentTurnMessages(messages);
     const candidateMessages = currentTurn.length > 0 ? currentTurn : messages;
     const lastMessage = messages[messages.length - 1];
-    const toolsUsed = collectToolsUsed(candidateMessages);
+    // Worker tool calls run inside subgraphs; add the integration reads that actually ran.
+    const toolsUsed = [...new Set([...collectToolsUsed(candidateMessages), ...integrationToolsUsed])];
     let responseText = "";
     for (let i = candidateMessages.length - 1; i >= 0; i--) {
       const msg = candidateMessages[i];

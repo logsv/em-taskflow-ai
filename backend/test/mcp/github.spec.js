@@ -40,4 +40,11 @@ describe('GitHub MCP tools: measured figures only (E2E 2026-12-08)', () => {
     expect(out.items).toBeUndefined();
     expect(out.total_count).toBeUndefined();
   });
+
+  it('tells the model owner and repo default to the configured repository, so it does not ask for them', () => {
+    expect(tool('search_issues').description).toContain('repository configured in Admin');
+    for (const name of ['issue_read', 'get_pull_requests', 'get_dora_events']) {
+      expect(tool(name).description).toContain('default to the repository configured in Admin');
+    }
+  });
 });

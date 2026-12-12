@@ -11,9 +11,9 @@ import { info, warn, debug } from "../utils/logger.js";
 export function createNativeGithubTools() {
   const searchIssuesTool = new DynamicStructuredTool({
     name: "search_issues",
-    description: "Search GitHub issues and pull requests across user repositories.",
+    description: "Search GitHub issues and pull requests. Searches the repository configured in Admin → Settings unless the query names another with repo:owner/name. Example query for open issues: is:issue is:open",
     schema: z.object({
-      query: z.string().describe("GitHub search query string e.g. is:issue is:open repo:org/repo"),
+      query: z.string().describe("GitHub search query string, e.g. is:issue is:open (the configured repository is added automatically)"),
     }),
     func: async ({ query }) => {
       try {
@@ -50,7 +50,7 @@ export function createNativeGithubTools() {
 
   const issueReadTool = new DynamicStructuredTool({
     name: "issue_read",
-    description: "Read details of a specific GitHub issue by owner, repo, and issue_number.",
+    description: "Read details of a specific GitHub issue by issue_number. Owner and repo default to the repository configured in Admin → Settings: leave them empty unless the user names another repository.",
     schema: z.object({
       owner: z.string().optional().describe("GitHub repository owner/username"),
       repo: z.string().optional().describe("GitHub repository name"),
@@ -82,7 +82,7 @@ export function createNativeGithubTools() {
 
   const getDoraEventsTool = new DynamicStructuredTool({
     name: "get_dora_events",
-    description: "Fetch pull request lifecycles, release tags, and deployment events from GitHub for DORA metrics analysis.",
+    description: "Fetch pull request lifecycles, release tags, and deployment events from GitHub for DORA metrics analysis. Owner and repo default to the repository configured in Admin → Settings: leave them empty unless the user names another repository.",
     schema: z.object({
       owner: z.string().optional().describe("GitHub repository owner/organization"),
       repo: z.string().optional().describe("GitHub repository name"),
@@ -164,7 +164,7 @@ export function createNativeGithubTools() {
 
   const getPullRequestsTool = new DynamicStructuredTool({
     name: "get_pull_requests",
-    description: "Fetch pull requests from GitHub for code review queues and delivery tracking.",
+    description: "Fetch pull requests from GitHub for code review queues and delivery tracking. Owner and repo default to the repository configured in Admin → Settings: leave them empty unless the user names another repository.",
     schema: z.object({
       owner: z.string().optional().describe("GitHub repository owner/username"),
       repo: z.string().optional().describe("GitHub repository name"),

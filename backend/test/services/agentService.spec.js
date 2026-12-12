@@ -32,6 +32,13 @@ describe('Agent Service', () => {
     }
   });
 
+  it('rejects an integration answer when the worker was only handed off to and read nothing', () => {
+    const service = new LangGraphAgentService();
+    const handoffsOnly = ['transfer_to_github_agent', 'supervisor', 'github_agent', 'transfer_back_to_supervisor'];
+    expect(service.validatePolicy({ domains: ['github'] }, handoffsOnly, true).violations).toContain('required_tool_call_missing');
+    expect(service.validatePolicy({ domains: ['github'] }, [...handoffsOnly, 'github_read'], true).violations).toEqual([]);
+  });
+
   describe('processQuery confirmation bypass', () => {
     let service;
 

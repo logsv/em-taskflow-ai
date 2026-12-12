@@ -42,17 +42,17 @@ flowchart TD
 Small local models lose tool-calling accuracy as the number of tools grows. Every worker therefore has exactly one tool:
 
 - **Domain agents** have their domain tool, such as `calculate_dora_metrics`.
-- **Integration agents** have `<integration>_read`. Its `action` field picks one of that integration's read tools, and the call goes to the existing MCP tool unchanged (`backend/src/agent/integrationAgents.js`).
+- **Integration agents** have `<integration>_read`. The fields the call fills pick one of that integration's read tools, and the call goes to the existing MCP tool unchanged (`backend/src/agent/integrationAgents.js`). There is no `action` field: Qwen3 called action names such as `search_issues` as tools of their own, and Ollama drops calls to tools it was not given.
 
-| Worker | Tool | Actions |
+| Worker | Tool | Field filled → read (first match wins) |
 | :--- | :--- | :--- |
-| `jira_agent` | `jira_read` | `jira_search`, `jira_get_issue`, `jira_get_sprint_report` |
-| `github_agent` | `github_read` | `search_issues`, `issue_read`, `get_pull_requests`, `get_dora_events` |
-| `notion_agent` | `notion_read` | `notion_search`, `notion_get_page`, `notion_query_database` |
-| `calendar_agent` | `calendar_read` | `get_calendar_events`, `get_event_details` |
-| `slack_agent` | `slack_read` | `slack_search_messages`, `slack_list_channels` |
+| `jira_agent` | `jira_read` | `issue_key` → `jira_get_issue`; `sprint_id`/`board_id` → `jira_get_sprint_report`; `jql` → `jira_search` |
+| `github_agent` | `github_read` | `query` → `search_issues`; `issue_number` → `issue_read`; `time_window` → `get_dora_events`; none → `get_pull_requests` (open; `state` hidden: for "open issues" the model filled `state: open`) |
+| `notion_agent` | `notion_read` | `query` → `notion_search`; `page_id` → `notion_get_page`; `database_id` → `notion_query_database` |
+| `calendar_agent` | `calendar_read` | `eventId` → `get_event_details`; none → `get_calendar_events` (`user` hidden: it overrides `calendarId`, and the model filled it with names from the chat) |
+| `slack_agent` | `slack_read` | `query` → `slack_search_messages`; none → `slack_list_channels` |
 
-The actions are an explicit allowlist. Write tools (`slack_post_message`, `create_calendar_event`) are never given to a chat worker; writes go through Temporal human approval. Values that identify a record (a Jira issue key, a Notion search query) must come from the question: if one is missing the tool returns `INVALID_INPUT` instead of using a default.
+The tool description names fields, never tool names, so the model has no other tool name to call. The reads are an explicit allowlist. Write tools (`slack_post_message`, `create_calendar_event`) are never given to a chat worker; writes go through Temporal human approval. Values that identify a record (a Jira issue key, a Notion page ID) must come from the question: a call that fills none of an integration's fields and has no default read returns `INVALID_INPUT` instead of using a default.
 
 ---
 

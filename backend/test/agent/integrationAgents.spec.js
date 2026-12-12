@@ -1,5 +1,7 @@
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import { z } from 'zod';
+import { FakeListChatModel } from '@langchain/core/utils/testing';
+import { HumanMessage } from '@langchain/core/messages';
 import {
   INTEGRATIONS,
   createIntegrationAgents,
@@ -32,9 +34,47 @@ describe('Integration worker agents (ADR-012)', () => {
       const tool = createIntegrationReadTool(integration, groups[integration]);
       expect(tool.name).toBe(`${integration}_read`);
     }
-    expect(createIntegrationReadTool('slack', groups.slack).schema.safeParse({ action: 'slack_post_message' }).success).toBeFalse();
-    expect(createIntegrationReadTool('calendar', groups.calendar).schema.safeParse({ action: 'create_calendar_event' }).success).toBeFalse();
-    expect(createIntegrationReadTool('slack', groups.slack).schema.safeParse({ action: 'slack_list_channels' }).success).toBeTrue();
+  });
+
+  it('never runs a write tool, even when one is loaded next to the reads', async () => {
+    const post = fakeTool('slack_post_message', { channel: z.string(), text: z.string() });
+    const list = fakeTool('slack_list_channels', { limit: z.number().default(20) });
+    const read = createIntegrationReadTool('slack', [post.tool, list.tool]);
+    expect(Object.keys(read.schema.shape)).not.toContain('text');
+    await read.invoke({ channel: 'eng', text: 'hello' });
+    expect(post.spy).not.toHaveBeenCalled();
+    expect(list.spy).toHaveBeenCalled();
+  });
+
+  it('describes reads by their fields, never by a tool name the model could call instead', async () => {
+    const groups = await realToolGroups();
+    for (const integration of INTEGRATIONS) {
+      const tool = createIntegrationReadTool(integration, groups[integration]);
+      expect(Object.keys(tool.schema.shape)).withContext(integration).not.toContain('action');
+      for (const loaded of groups[integration]) {
+        expect(tool.description).withContext(integration).not.toContain(loaded.name);
+      }
+    }
+  });
+
+  it('picks the read from the fields the call fills', async () => {
+    const search = fakeTool('jira_search', { jql: z.string(), max_results: z.number().default(20) });
+    const issue = fakeTool('jira_get_issue', { issue_key: z.string() });
+    const sprint = fakeTool('jira_get_sprint_report', { sprint_id: z.string(), board_id: z.string().optional() });
+    const read = createIntegrationReadTool('jira', [search.tool, issue.tool, sprint.tool]);
+
+    expect(JSON.parse(await read.invoke({ issue_key: 'SCRUM-5' })).source).toBe('jira_get_issue');
+    expect(JSON.parse(await read.invoke({ sprint_id: 'active' })).source).toBe('jira_get_sprint_report');
+    expect(JSON.parse(await read.invoke({ jql: 'project = WEB' })).source).toBe('jira_search');
+  });
+
+  it('lists open pull requests when a GitHub call fills no search, issue or time field', async () => {
+    const prs = fakeTool('get_pull_requests', { owner: z.string().optional(), repo: z.string().optional(), state: z.string().default('open') });
+    const read = createIntegrationReadTool('github', [prs.tool]);
+    expect(Object.keys(read.schema.shape)).not.toContain('state');
+    const out = JSON.parse(await read.invoke({ owner: '', repo: '' }));
+    expect(out.source).toBe('get_pull_requests');
+    expect(out.args).toEqual({ state: 'open' });
   });
 
   it('creates one worker per integration that has tools, each named for its router domain', async () => {
@@ -45,21 +85,29 @@ describe('Integration worker agents (ADR-012)', () => {
     expect(createIntegrationReadTool('jira', [])).toBeNull();
   });
 
-  it('passes only the chosen action\'s own fields to the underlying tool', async () => {
-    const search = fakeTool('jira_search', { jql: z.string().default('status = Open'), max_results: z.number().default(20) });
-    const issue = fakeTool('jira_get_issue', { issue_key: z.string().default('ENG-104') });
-    const read = createIntegrationReadTool('jira', [search.tool, issue.tool]);
+  it('lists the signed-in user\'s calendar without a user field the model could fill with a name', async () => {
+    const events = fakeTool('get_calendar_events', { calendarId: z.string().default('primary'), user: z.string().optional(), time_window: z.string().default('7d') });
+    const read = createIntegrationReadTool('calendar', [events.tool]);
+    expect(Object.keys(read.schema.shape)).not.toContain('user');
+    const out = JSON.parse(await read.invoke({ time_window: '1d', user: 'logsv' }));
+    expect(out.args).toEqual({ calendarId: 'primary', time_window: '1d' });
+  });
 
-    const out = JSON.parse(await read.invoke({ action: 'jira_search', jql: 'project = WEB', issue_key: 'WEB-1' }));
-    expect(out.source).toBe('jira_search');
-    expect(out.args).toEqual({ jql: 'project = WEB', max_results: 20 });
+  it('passes only the chosen read\'s own fields to the underlying tool', async () => {
+    const search = fakeTool('search_issues', { query: z.string() });
+    const issue = fakeTool('issue_read', { owner: z.string().optional(), repo: z.string().optional(), issue_number: z.number() });
+    const read = createIntegrationReadTool('github', [search.tool, issue.tool]);
+
+    const out = JSON.parse(await read.invoke({ query: 'is:issue is:open', owner: 'acme', issue_number: 7 }));
+    expect(out.source).toBe('search_issues');
+    expect(out.args).toEqual({ query: 'is:issue is:open' });
     expect(issue.spy).not.toHaveBeenCalled();
   });
 
   it('asks for a missing issue key instead of falling back to a default one', async () => {
     const issue = fakeTool('jira_get_issue', { issue_key: z.string().default('ENG-104') });
     const read = createIntegrationReadTool('jira', [issue.tool]);
-    const out = JSON.parse(await read.invoke({ action: 'jira_get_issue' }));
+    const out = JSON.parse(await read.invoke({}));
     expect(out.status).toBe('INVALID_INPUT');
     expect(out.message).toContain('issue_key');
     expect(issue.spy).not.toHaveBeenCalled();
@@ -68,7 +116,7 @@ describe('Integration worker agents (ADR-012)', () => {
   it('reports a failing read as FAILED instead of throwing', async () => {
     const broken = fakeTool('slack_list_channels', { limit: z.number().default(20) }, async () => { throw new Error('socket hang up'); });
     const read = createIntegrationReadTool('slack', [broken.tool]);
-    const out = JSON.parse(await read.invoke({ action: 'slack_list_channels' }));
+    const out = JSON.parse(await read.invoke({}));
     expect(out).toEqual(jasmine.objectContaining({ status: 'FAILED', service: 'slack', action: 'slack_list_channels' }));
     expect(out.message).toContain('socket hang up');
   });
@@ -78,8 +126,8 @@ describe('Integration worker agents (ADR-012)', () => {
     const read = createIntegrationReadTool('github', [search.tool]);
 
     const [a, b] = await Promise.all([
-      runWithIntegrationEvidence(async () => read.invoke({ action: 'search_issues', query: 'is:open label:a' })),
-      runWithIntegrationEvidence(async () => read.invoke({ action: 'search_issues', query: 'is:open label:b' })),
+      runWithIntegrationEvidence(async () => read.invoke({ query: 'is:open label:a' })),
+      runWithIntegrationEvidence(async () => read.invoke({ query: 'is:open label:b' })),
     ]);
     expect(a.outputs.length).toBe(1);
     expect(a.outputs[0]).toContain('label:a');
@@ -88,6 +136,46 @@ describe('Integration worker agents (ADR-012)', () => {
     expect(a.result).toBe(a.outputs[0]);
 
     // Outside a request there is nothing to record into, and the read still works.
-    expect(await read.invoke({ action: 'search_issues', query: 'x' })).toContain('"query":"x"');
+    expect(await read.invoke({ query: 'x' })).toContain('"query":"x"');
+  });
+
+  it('records the read tool name only when the integration was actually called', async () => {
+    const search = fakeTool('search_issues', { query: z.string() });
+    const issue = fakeTool('jira_get_issue', { issue_key: z.string() });
+    const githubRead = createIntegrationReadTool('github', [search.tool]);
+    const jiraRead = createIntegrationReadTool('jira', [issue.tool]);
+
+    const ran = await runWithIntegrationEvidence(async () => githubRead.invoke({ query: 'is:open' }));
+    expect(ran.toolsUsed).toEqual(['github_read']);
+
+    const failed = await runWithIntegrationEvidence(async () => {
+      const boom = fakeTool('search_issues', { query: z.string() }, async () => { throw new Error('socket hang up'); });
+      return createIntegrationReadTool('github', [boom.tool]).invoke({ query: 'x' });
+    });
+    expect(failed.toolsUsed).toEqual(['github_read']);
+
+    const notRun = await runWithIntegrationEvidence(async () => jiraRead.invoke({}));
+    expect(notRun.toolsUsed).toEqual([]);
+    expect(notRun.outputs.length).toBe(1);
+  });
+
+  it("sends each worker's own rules to the model as its system prompt", async () => {
+    class RecordingModel extends FakeListChatModel {
+      seen = [];
+      bindTools() { return this; }
+      async _generate(messages, options, runManager) {
+        this.seen.push(messages);
+        return super._generate(messages, options, runManager);
+      }
+    }
+    const llm = new RecordingModel({ responses: ['done'] });
+    const tools = { github: [new DynamicStructuredTool({ name: 'search_issues', description: 'Search issues', schema: z.object({ query: z.string() }), func: async () => '[]' })] };
+    const [agent] = createIntegrationAgents(tools, { llm });
+    await agent.invoke({ messages: [new HumanMessage('List open GitHub issues')] });
+
+    const [first] = llm.seen[0];
+    expect(first._getType()).toBe('system');
+    expect(first.text).toContain('You are the GitHub specialist');
+    expect(first.text).toContain('Never invent IDs');
   });
 });
