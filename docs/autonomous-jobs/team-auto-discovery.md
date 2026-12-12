@@ -1,6 +1,6 @@
 # 👥 Cross-Platform Team Auto-Discovery & Reconciliation
 
-EM TaskFlow AI features an autonomous **Team Auto-Discovery & Cross-Source Identity Reconciliation Workflow** powered by **Temporal** (`teamAutoDiscoveryWorkflow`) and an in-process background worker (`teamSyncWorker.js`).
+EM TaskFlow AI features an autonomous **Team Auto-Discovery & Cross-Source Identity Reconciliation Workflow** powered by **Temporal** (`teamAutoDiscoveryWorkflow`). It runs every 6 hours on the `team-sync-schedule`, once at worker startup, and from **Sync** in Admin. Without Temporal it does not run (ADR-014).
 
 ---
 
