@@ -218,10 +218,11 @@ for (const c of cases) {
   console.log(`${c.id}: ${c.tool.name} → ${summary.length} chars`);
 }
 
-// The session memory block the chat path builds from the DORA answer above.
+// The thread-state memory block the chat path saves after the DORA turn above. It is built from
+// the turn's routing decision, not from the answer text, so it carries no figures (ADR-010).
 const doraCase = cases.find((c) => c.id === 'dora_scorecard');
-const matrix = factMatrix.mergeFactMatrix({}, factMatrix.extractFactDelta(doraCase.input, fixtures.dora_scorecard.actual_output, {}));
-fixtures.dora_scorecard.session_fact_matrix = factMatrix.formatMatrixAsSystemPrompt(matrix);
+const state = factMatrix.buildStateDelta({ query: doraCase.input, decision: { routingPlan: { domains: ['dora'] } } });
+fixtures.dora_scorecard.session_fact_matrix = factMatrix.formatMatrixAsSystemPrompt(state);
 
 mkdirSync(dirname(outFile), { recursive: true });
 writeFileSync(outFile, `${JSON.stringify(fixtures, null, 2)}\n`);

@@ -150,6 +150,33 @@ describe('PostgreSQL migrations and transactions (integration)', () => {
     expect(messages.slice(-2).map((m) => m.content)).toEqual(['q30', 'a30']);
   });
 
+  it('merges concurrent thread-state writes and replaces a state of another version', async () => {
+    useDb();
+    await pool.query(`INSERT INTO chat_threads (id, title, context_matrix) VALUES ('th_state', 'State', '{"repository":"org/old","dora":{"tier":"HIGH"}}')`);
+
+    const first = await db.mergeThreadContextMatrix('th_state', { version: 2, domains: ['people'], engineer: { id: 'mem_1', name: 'A' } });
+    expect(first).toEqual({ version: 2, domains: ['people'], engineer: { id: 'mem_1', name: 'A' } });
+
+    await Promise.all([
+      db.mergeThreadContextMatrix('th_state', { version: 2, domains: ['dora'] }),
+      db.mergeThreadContextMatrix('th_state', { version: 2, lastQuestion: 'q' }),
+    ]);
+    const { rows } = await pool.query("SELECT context_matrix FROM chat_threads WHERE id = 'th_state'");
+    expect(rows[0].context_matrix).toEqual({ version: 2, domains: ['dora'], lastQuestion: 'q', engineer: { id: 'mem_1', name: 'A' } });
+    expect(await db.mergeThreadContextMatrix('th_missing', { version: 2 })).toBeNull();
+  });
+
+  it('saves a rolling summary only when no other writer moved it first', async () => {
+    useDb();
+    await pool.query("INSERT INTO chat_threads (id, title) VALUES ('th_sum', 'Summary')");
+    expect(await db.getThreadSummary('th_sum')).toEqual({ summary: null, summarizedThroughId: null });
+
+    expect(await db.saveThreadSummary('th_sum', 'first', 6, null)).toBeTrue();
+    expect(await db.saveThreadSummary('th_sum', 'stale writer', 6, null)).toBeFalse();
+    expect(await db.saveThreadSummary('th_sum', 'second', 12, 6)).toBeTrue();
+    expect(await db.getThreadSummary('th_sum')).toEqual({ summary: 'second', summarizedThroughId: 12 });
+  });
+
   it('records an audit run and its action items in one transaction', async () => {
     useDb();
     const ok = await db.recordAuditRun({ triggeredBy: 'TEST', healthScore: 80 }, [

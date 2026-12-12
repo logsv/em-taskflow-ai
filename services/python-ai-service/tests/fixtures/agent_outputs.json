@@ -3,7 +3,7 @@
     "input": "What are our DORA metrics for the platform team over the last 30 days?",
     "tool": "calculate_dora_metrics",
     "actual_output": "### 📊 DORA Performance Scorecard: Team 'platform_team' (30d)\n\n> ⚠️ **Notice**: Live source unavailable. From the cached live result of 2026-11-20 09:00 UTC (kept for at most 5 minutes).\n\n| Metric | Measured Value | Industry Benchmark Tier | Health Status |\n| :--- | :--- | :--- | :--- |\n| **Deployment Frequency** | **3.5 deploys/week** | HIGH Tier | 🟢 Healthy |\n| **Lead Time for Changes** | **19.4 hours** | HIGH Tier | 🟢 Rapid |\n| **Change Failure Rate** | **4.2%** | HIGH Tier | 🟢 Stable |\n| **Time to Restore (MTTR)**| **1.6 hours** | HIGH Tier | 🟢 Fast Recovery |\n\n> 💡 **Executive Bottom Line**: Overall operational flow is rated at **HIGH Tier** (Stable velocity with rapid merge cadence).\n\n<details>\n<summary><b>🔍 Flow & Bottleneck Analysis (1 Key Insights)</b></summary>\n\n- All four DORA metrics are within healthy ranges.\n- **Review Queue Latency**: not measured.\n- **CI Pipeline Duration**: not measured.\n\n</details>\n\n<details>\n<summary><b>🎯 Strategic Recommendations for Engineering Manager</b></summary>\n\n- No action needed: all four metrics are within healthy ranges.\n\n</details>\n",
-    "session_fact_matrix": "[System Memory: Active Session Fact Matrix]\nDORA Baseline: Deploys: 3.5 deploys/week | LeadTime: 19.4 hours | CFR: 4.2% | MTTR: 1.6 hours | Rating: HIGH Tier"
+    "session_fact_matrix": "[System Memory: Thread State]\nLast topic: dora\nLast question: What are our DORA metrics for the platform team over the last 30 days?"
   },
   "delivery_bottlenecks": {
     "input": "Analyze delivery bottlenecks and stalled PRs for the active sprint.",

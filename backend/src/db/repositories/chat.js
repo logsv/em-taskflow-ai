@@ -556,6 +556,80 @@ export class ChatRepository {
     }
   }
 
+  /**
+   * Merge `delta` into the thread state inside one UPDATE, so two turns finishing together both
+   * land (top-level keys of the later write win). A stored state of another `version` is replaced,
+   * not merged. Returns the merged state, or null when the thread does not exist.
+   */
+  async mergeThreadContextMatrix(threadId, delta = {}) {
+    await this.ensureInitialized();
+    if (!threadId || !delta || typeof delta !== 'object') return null;
+    if (!this.pool) {
+      const inMem = inMemoryThreads.get(threadId);
+      if (!inMem) return null;
+      const current = inMem.context_matrix || {};
+      inMem.context_matrix = current.version === delta.version ? { ...current, ...delta } : { ...delta };
+      return inMem.context_matrix;
+    }
+    const res = await this.pool.query(
+      `
+        UPDATE chat_threads
+        SET context_matrix = CASE
+              WHEN context_matrix->'version' = $2::jsonb->'version' THEN context_matrix || $2::jsonb
+              ELSE $2::jsonb
+            END,
+            updated_at = NOW()
+        WHERE id = $1
+        RETURNING context_matrix
+      `,
+      [threadId, JSON.stringify(delta)],
+    );
+    return res.rowCount > 0 ? res.rows[0].context_matrix : null;
+  }
+
+  /** The thread's rolling summary and the id of the last message it covers. */
+  async getThreadSummary(threadId) {
+    await this.ensureInitialized();
+    const empty = { summary: null, summarizedThroughId: null };
+    if (!threadId) return empty;
+    if (!this.pool) {
+      const inMem = inMemoryThreads.get(threadId);
+      return inMem ? { summary: inMem.summary || null, summarizedThroughId: inMem.summarized_through_id ?? null } : empty;
+    }
+    const res = await this.pool.query(
+      'SELECT summary, summarized_through_id FROM chat_threads WHERE id = $1 LIMIT 1',
+      [threadId],
+    );
+    if (res.rowCount === 0) return empty;
+    const row = res.rows[0];
+    return { summary: row.summary || null, summarizedThroughId: row.summarized_through_id == null ? null : Number(row.summarized_through_id) };
+  }
+
+  /**
+   * Store a new rolling summary only if no other writer moved it since `expectedThroughId` was
+   * read. Returns true when this write won.
+   */
+  async saveThreadSummary(threadId, summary, throughId, expectedThroughId = null) {
+    await this.ensureInitialized();
+    if (!threadId) return false;
+    if (!this.pool) {
+      const inMem = inMemoryThreads.get(threadId);
+      if (!inMem || (inMem.summarized_through_id ?? null) !== expectedThroughId) return false;
+      inMem.summary = summary;
+      inMem.summarized_through_id = throughId;
+      return true;
+    }
+    const res = await this.pool.query(
+      `
+        UPDATE chat_threads
+        SET summary = $2, summarized_through_id = $3, updated_at = NOW()
+        WHERE id = $1 AND summarized_through_id IS NOT DISTINCT FROM $4::bigint
+      `,
+      [threadId, summary, throughId, expectedThroughId],
+    );
+    return res.rowCount > 0;
+  }
+
   async getOrCreateActiveThread(sessionId, title = 'New Chat') {
     await this.ensureInitialized();
     if (!sessionId) {

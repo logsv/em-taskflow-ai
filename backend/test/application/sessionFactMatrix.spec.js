@@ -1,256 +1,122 @@
-import sessionFactMatrixService, { SessionFactMatrixService } from '../../src/services/sessionFactMatrix.js';
+import { SessionFactMatrixService, THREAD_STATE_VERSION } from '../../src/services/sessionFactMatrix.js';
 
-describe('Distributed Session Fact-Matrix Scratchpad Service', () => {
-  let mockDb;
+/** A db double that merges like chat.js mergeThreadContextMatrix (same version: merge keys; else replace). */
+function memoryDb() {
+  return {
+    store: new Map(),
+    async getThreadContextMatrix(threadId) {
+      return this.store.get(threadId) || null;
+    },
+    async mergeThreadContextMatrix(threadId, delta) {
+      const current = this.store.get(threadId) || {};
+      const merged = current.version === delta.version ? { ...current, ...delta } : { ...delta };
+      this.store.set(threadId, merged);
+      return merged;
+    },
+  };
+}
+
+const PEOPLE_DECISION = {
+  routingPlan: { domains: ['people'] },
+  capabilities: ['people_growth'],
+  focusEngineer: { id: 'mem_alex_c', name: 'Alex Chen' },
+};
+
+describe('Thread state (typed fact matrix)', () => {
+  let db;
   let service;
 
   beforeEach(() => {
-    mockDb = {
-      store: new Map(),
-      async getThreadContextMatrix(threadId) {
-        return this.store.get(threadId) || null;
-      },
-      async updateThreadContextMatrix(threadId, matrix) {
-        this.store.set(threadId, matrix);
-        return matrix;
-      },
-    };
-    service = new SessionFactMatrixService({ db: mockDb });
+    db = memoryDb();
+    service = new SessionFactMatrixService({ db });
   });
 
-  describe('Fact Delta Extraction (extractFactDelta)', () => {
-    it('should extract DORA metrics, repository, and bottlenecks from assistant scorecard', () => {
-      const query = 'Analyze team DORA metrics for deployment frequency, lead time, and failure rate';
-      const response = `### 📊 DORA Performance Scorecard: [**logsv/em-taskflow-ai**](https://github.com/logsv/em-taskflow-ai) (30d)
+  describe('buildStateDelta', () => {
+    it('records the routed domains, capabilities, resolved engineer and question', () => {
+      const delta = service.buildStateDelta({ query: '  How is   Alex progressing?  ', decision: PEOPLE_DECISION });
 
-| Metric | Measured Value | Industry Benchmark Tier | Health Status |
-| :--- | :--- | :--- | :--- |
-| **Deployment Frequency** | **3.73 deploys/week** | HIGH Tier | 🟢 Healthy |
-| **Lead Time for Changes** | **19.4 hours** | HIGH Tier | 🟢 Rapid |
-| **Change Failure Rate** | **0%** | HIGH Tier | 🟢 Stable |
-| **Time to Restore (MTTR)**| **0.8 hours** | HIGH Tier | 🟢 Fast Recovery |
-
-> 💡 **Executive Bottom Line**: Overall operational flow is rated at **HIGH Tier**.
-
-<details>
-<summary><b>🔍 Flow & Bottleneck Analysis (1 Key Insights)</b></summary>
-- Review Queue Latency**: Pull requests average **13.58h** in review across [**logsv/em-taskflow-ai Pull Requests**](https://github.com/logsv/em-taskflow-ai/pulls).
-- CI Pipeline Duration**: Build & test automation accounts for **~15 minutes**.
-</details>
-
-<details>
-<summary><b>🎯 Strategic Recommendations for Engineering Manager</b></summary>
-1. **PR Batch Size Guardrail**: Enforce PR sizing < 400 lines to reduce review wait time by up to 50%.
-2. **CI Parallelization**: Run unit test suites in parallel to maintain fast merge feedback loops.
-</details>`;
-
-      const delta = service.extractFactDelta(query, response);
-
-      expect(delta.repository).toBe('logsv/em-taskflow-ai');
-      expect(delta.dora).toBeDefined();
-      expect(delta.dora.deploymentFrequency).toBe('3.73 deploys/week');
-      expect(delta.dora.leadTimeHours).toBe('19.4 hours');
-      expect(delta.dora.changeFailureRate).toBe('0%');
-      expect(delta.dora.mttrHours).toBe('0.8 hours');
-      expect(delta.dora.tier).toBe('HIGH');
-      expect(delta.bottlenecks).toContain('PR review latency avg 13.58h');
-      expect(delta.actionItems.length).toBeGreaterThanOrEqual(1);
-      // "Recommendations for Engineering Manager" is not an engineer handle.
-      expect(delta.engineers).toBeUndefined();
+      expect(delta.version).toBe(THREAD_STATE_VERSION);
+      expect(delta.domains).toEqual(['people']);
+      expect(delta.capabilities).toEqual(['people_growth']);
+      expect(delta.engineer).toEqual({ id: 'mem_alex_c', name: 'Alex Chen' });
+      expect(delta.lastQuestion).toBe('How is Alex progressing?');
     });
 
-    it('should extract active PR numbers and engineer handles', () => {
-      const query = 'Draft SBI coaching feedback for engineer @alex-dev regarding review stalls on PR #142';
-      const response = 'Executive Summary: Formulated constructive SBI feedback for @alex-dev unblocking PR #142 and PR #145.';
+    it('leaves the engineer out when the roster resolved no one, so the previous one is kept', async () => {
+      await service.mergeThreadState('th_1', service.buildStateDelta({ query: 'Alex growth', decision: PEOPLE_DECISION }));
+      const dora = service.buildStateDelta({ query: 'Show DORA metrics', decision: { routingPlan: { domains: ['dora'] }, capabilities: ['delivery_health'] } });
 
-      const delta = service.extractFactDelta(query, response);
-
-      expect(delta.engineers).toContain('@alex-dev');
-      expect(delta.prs).toContain('#142');
-      expect(delta.prs).toContain('#145');
+      expect(dora.engineer).toBeUndefined();
+      const merged = await service.mergeThreadState('th_1', dora);
+      expect(merged.engineer).toEqual({ id: 'mem_alex_c', name: 'Alex Chen' });
+      expect(merged.domains).toEqual(['dora']);
     });
 
-    it('should extract sprint capacity and name', () => {
-      const query = 'Calculate Sprint 42 capacity and velocity';
-      const response = 'Sprint 42 capacity is at 85 story points with 2 planned PTOs.';
+    it('never stores figures from the answer, only references', () => {
+      const delta = service.buildStateDelta({ query: 'DORA for logsv/em-taskflow-ai', decision: { routingPlan: { domains: ['dora'] } } });
+      expect(Object.keys(delta).sort()).toEqual(['capabilities', 'domains', 'lastQuestion', 'updatedAt', 'version']);
+    });
 
-      const delta = service.extractFactDelta(query, response);
-
-      expect(delta.sprint).toBeDefined();
-      expect(delta.sprint.sprintName).toBe('Sprint 42');
-      expect(delta.sprint.capacity).toBe('85 pts');
+    it('handles a missing decision and query without throwing', () => {
+      const delta = service.buildStateDelta({});
+      expect(delta.domains).toEqual([]);
+      expect(delta.lastQuestion).toBe('');
     });
   });
 
-  describe('Fact Matrix Delta Merging (mergeFactMatrix)', () => {
-    it('should incrementally merge new facts without losing previous context', () => {
-      const existing = {
-        repository: 'logsv/em-taskflow-ai',
-        dora: {
-          deploymentFrequency: '3.73 deploys/week',
-          tier: 'HIGH',
-        },
-        engineers: ['@alex-dev'],
-      };
-
-      const delta = {
-        engineers: ['@sarah-c'],
-        prs: ['#142'],
-        sprint: { sprintName: 'Sprint 42' },
-      };
-
-      const merged = service.mergeFactMatrix(existing, delta);
-
-      expect(merged.repository).toBe('logsv/em-taskflow-ai');
-      expect(merged.dora.deploymentFrequency).toBe('3.73 deploys/week');
-      expect(merged.engineers).toContain('@alex-dev');
-      expect(merged.engineers).toContain('@sarah-c');
-      expect(merged.prs).toContain('#142');
-      expect(merged.sprint.sprintName).toBe('Sprint 42');
-    });
-  });
-
-  describe('System Prompt Formatting (formatMatrixAsSystemPrompt)', () => {
-    it('should format a compact, structured YAML block fitting within token budget', () => {
-      const matrix = {
-        repository: 'logsv/em-taskflow-ai',
-        dora: {
-          deploymentFrequency: '3.73 deploys/week',
-          leadTimeHours: '19.4 hours',
-          changeFailureRate: '0%',
-          mttrHours: '0.8 hours',
-          tier: 'HIGH',
-        },
-        bottlenecks: ['PR review latency avg 13.58h'],
-        engineers: ['@alex-dev', '@sarah-c'],
-        prs: ['#142', '#145'],
-        actionItems: ['Enforce PR size < 400 lines', 'Parallelize CI suites'],
-        sprint: {
-          sprintName: 'Sprint 42',
-          capacity: '85 pts',
-        },
-      };
-
-      const formatted = service.formatMatrixAsSystemPrompt(matrix);
-
-      expect(formatted).toContain('[System Memory: Active Session Fact Matrix]');
-      expect(formatted).toContain('Repository: logsv/em-taskflow-ai');
-      expect(formatted).toContain('DORA Baseline: Deploys: 3.73 deploys/week | LeadTime: 19.4 hours | CFR: 0% | MTTR: 0.8 hours | Rating: HIGH Tier');
-      expect(formatted).toContain('Identified Bottlenecks: PR review latency avg 13.58h');
-      expect(formatted).toContain('Active Engineers: @alex-dev, @sarah-c');
-      expect(formatted).toContain('Suggested Actions (not agreed): Enforce PR size < 400 lines | Parallelize CI suites');
-      expect(formatted).toContain('Sprint Status: Sprint 42 | Capacity: 85 pts');
-
-      // Check compactness: under 600 characters (~120 tokens)
-      expect(formatted.length).toBeLessThan(700);
+  describe('formatMatrixAsSystemPrompt', () => {
+    it('formats the engineer in focus, last topic and last question', () => {
+      const text = service.formatMatrixAsSystemPrompt(service.buildStateDelta({ query: 'How is Alex progressing?', decision: PEOPLE_DECISION }));
+      expect(text).toContain('[System Memory: Thread State]');
+      expect(text).toContain('Engineer in focus: Alex Chen (mem_alex_c)');
+      expect(text).toContain('Last topic: people');
+      expect(text).toContain('Last question: How is Alex progressing?');
     });
 
-    it('should return empty string for empty matrix', () => {
+    it('returns an empty string for no state or a state from an older version', () => {
       expect(service.formatMatrixAsSystemPrompt({})).toBe('');
       expect(service.formatMatrixAsSystemPrompt(null)).toBe('');
+      expect(service.formatMatrixAsSystemPrompt({ repository: 'org/repo', dora: { tier: 'HIGH' } })).toBe('');
     });
   });
 
-  describe('Persistence & Retrieval (saveThreadFactMatrix & getThreadFactMatrix)', () => {
-    it('should save to db and return cached matrix on subsequent calls', async () => {
-      const threadId = 'th_test_12345';
-      const matrix = {
-        repository: 'logsv/em-taskflow-ai',
-        engineers: ['@alex-dev'],
-      };
-
-      await service.saveThreadFactMatrix(threadId, matrix);
-      const retrieved = await service.getThreadFactMatrix(threadId);
-
-      expect(retrieved).toEqual(matrix);
-      expect(mockDb.store.get(threadId)).toEqual(matrix);
+  describe('storage', () => {
+    it('reads back what was merged', async () => {
+      const delta = service.buildStateDelta({ query: 'q', decision: PEOPLE_DECISION });
+      await service.mergeThreadState('th_1', delta);
+      expect(await service.getThreadFactMatrix('th_1')).toEqual(delta);
     });
 
-    it('returns an empty matrix, without throwing, when the database fails', async () => {
-      const failingDb = {
-        async getThreadContextMatrix() {
-          throw new Error('Postgres connection failed');
-        },
-        async updateThreadContextMatrix() {
-          throw new Error('Postgres connection failed');
-        },
-      };
-      const fallbackService = new SessionFactMatrixService({ db: failingDb });
-      const threadId = 'th_fallback_999';
-      const matrix = { repository: 'fallback/repo', engineers: ['@eng-fallback'] };
+    it('treats a stored v1 matrix (metrics parsed from answers) as no state, and replaces it on write', async () => {
+      db.store.set('th_old', { repository: 'org/repo', dora: { deploymentFrequency: '3 deploys/week' } });
+      expect(await service.getThreadFactMatrix('th_old')).toEqual({});
 
-      await expectAsync(fallbackService.saveThreadFactMatrix(threadId, matrix)).toBeResolvedTo(matrix);
-      await expectAsync(fallbackService.getThreadFactMatrix(threadId)).toBeResolvedTo({});
+      const merged = await service.mergeThreadState('th_old', service.buildStateDelta({ query: 'q', decision: PEOPLE_DECISION }));
+      expect(merged.dora).toBeUndefined();
+      expect(merged.repository).toBeUndefined();
     });
 
-    it('sees a matrix another API instance saved after this one first read it', async () => {
-      const threadId = 'th_two_instances';
-      const instanceA = new SessionFactMatrixService({ db: mockDb });
-      const instanceB = new SessionFactMatrixService({ db: mockDb });
-
-      await instanceA.saveThreadFactMatrix(threadId, { repository: 'org/old' });
-      expect((await instanceA.getThreadFactMatrix(threadId)).repository).toBe('org/old');
-
-      await instanceB.saveThreadFactMatrix(threadId, { repository: 'org/new' });
-
-      expect((await instanceA.getThreadFactMatrix(threadId)).repository).toBe('org/new');
-    });
-  });
-
-  describe('Edge Cases & Bounded Token Budgeting', () => {
-    it('should deduplicate engineer handles and PR numbers during delta merge', () => {
-      const existing = {
-        engineers: ['@alex-dev', '@sarah-c'],
-        prs: ['#101', '#102'],
-        actionItems: ['Fix CI flakiness'],
-      };
-
-      const delta = {
-        engineers: ['@alex-dev', '@mike-ops'],
-        prs: ['#102', '#103'],
-        actionItems: ['Fix CI flakiness', 'Review PR size'],
-      };
-
-      const merged = service.mergeFactMatrix(existing, delta);
-
-      expect(merged.engineers).toEqual(['@alex-dev', '@sarah-c', '@mike-ops']);
-      expect(merged.prs).toEqual(['#101', '#102', '#103']);
-      expect(merged.actionItems).toEqual(['Fix CI flakiness', 'Review PR size']);
+    it('rejects a delta that is not a valid thread state', async () => {
+      await expectAsync(service.mergeThreadState('th_1', { version: 2, domains: 'people' })).toBeRejected();
     });
 
-    it('should cap max list items to prevent prompt bloat', () => {
-      const existing = {
-        actionItems: Array.from({ length: 10 }, (_, i) => `Action item ${i}`),
-        prs: Array.from({ length: 15 }, (_, i) => `#${i + 100}`),
-      };
-
-      const delta = {
-        actionItems: ['New critical action item'],
-        prs: ['#999'],
-      };
-
-      const merged = service.mergeFactMatrix(existing, delta);
-
-      expect(merged.actionItems.length).toBeLessThanOrEqual(8);
-      expect(merged.prs.length).toBeLessThanOrEqual(10);
+    it('returns an empty state, without throwing, when the database read fails', async () => {
+      const failing = new SessionFactMatrixService({
+        db: { async getThreadContextMatrix() { throw new Error('Postgres connection failed'); } },
+      });
+      await expectAsync(failing.getThreadFactMatrix('th_x')).toBeResolvedTo({});
     });
 
-    it('should parse Elite, Medium, and Low DORA benchmark tiers accurately', () => {
-      const eliteResponse = 'DORA Performance: ELITE Tier with 15 deploys/week and MTTR 0.5 hours.';
-      const eliteDelta = service.extractFactDelta('DORA audit', eliteResponse);
-      expect(eliteDelta.dora.tier).toBe('ELITE');
+    it('sees a state another API instance saved after this one first read it', async () => {
+      const instanceA = new SessionFactMatrixService({ db });
+      const instanceB = new SessionFactMatrixService({ db });
 
-      const medResponse = 'DORA Performance: MEDIUM Tier with 0.8 deploys/week and CFR 15%.';
-      const medDelta = service.extractFactDelta('DORA audit', medResponse);
-      expect(medDelta.dora.tier).toBe('MEDIUM');
-    });
+      await instanceA.mergeThreadState('th_2', instanceA.buildStateDelta({ query: 'first', decision: {} }));
+      expect((await instanceA.getThreadFactMatrix('th_2')).lastQuestion).toBe('first');
 
-    it('should handle null or undefined query and response strings without throwing', () => {
-      expect(() => service.extractFactDelta(null, null)).not.toThrow();
-      expect(() => service.extractFactDelta('', '')).not.toThrow();
-      const emptyDelta = service.extractFactDelta(undefined, undefined);
-      expect(emptyDelta.engineers).toBeUndefined();
-      expect(emptyDelta.prs).toBeUndefined();
+      await instanceB.mergeThreadState('th_2', instanceB.buildStateDelta({ query: 'second', decision: {} }));
+
+      expect((await instanceA.getThreadFactMatrix('th_2')).lastQuestion).toBe('second');
     });
   });
 });

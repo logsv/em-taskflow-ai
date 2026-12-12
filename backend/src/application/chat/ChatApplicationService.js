@@ -4,9 +4,15 @@ import messageRepository from '../../persistence/message/MessageRepository.js';
 
 import preRouterRewriter from '../../services/preRouterRewriter.js';
 import episodicMemoryService from '../../services/episodicMemory.js';
-import sessionFactMatrixService from '../../services/sessionFactMatrix.js';
+import sessionFactMatrixService, { SessionFactMatrixService } from '../../services/sessionFactMatrix.js';
+import threadSummaryService, { ThreadSummaryService, ACTIVE_WINDOW_MESSAGES } from '../../services/threadSummary.js';
+import { DEFAULT_CHAT_CONTEXT_TOKENS } from '../../llm/models.js';
 import { warn } from '../../utils/logger.js';
-import { swallow, recordHandledError } from '../../core/safe.js';
+import { swallow, background } from '../../core/safe.js';
+
+/** Share of the model's context window the chat history may use; the rest is for the system
+ * prompt, tool evidence and the answer. */
+export const HISTORY_TOKEN_BUDGET = Math.floor(DEFAULT_CHAT_CONTEXT_TOKENS * 0.25);
 
 /**
  * Request body for the Python service's POST /api/v1/eval/shadow-evaluate.
@@ -29,10 +35,14 @@ export class ChatApplicationService {
     messageRepo = null,
     dbService = null,
     agent = agentService,
+    threadState = null,
+    threadSummary = null,
   } = {}) {
     this.threadRepo = threadRepo || createThreadRepoAdapter(dbService);
     this.messageRepo = messageRepo || createMessageRepoAdapter(dbService);
     this.agentService = agent;
+    this.threadState = threadState || (dbService ? new SessionFactMatrixService({ db: dbService }) : sessionFactMatrixService);
+    this.threadSummary = threadSummary || (dbService ? new ThreadSummaryService({ db: dbService }) : threadSummaryService);
   }
 
   normalizeAttachments(message = '', attachments = []) {
@@ -63,10 +73,16 @@ export class ChatApplicationService {
     const existingMessages = ensuredThread?.id
       ? await Promise.resolve(this.messageRepo.getThreadMessages(ensuredThread.id, 50)).catch(swallow('application.chat.ChatApplicationService.processChat', []))
       : [];
-    const contextMatrix = ensuredThread?.id
-      ? await sessionFactMatrixService.getThreadFactMatrix(ensuredThread.id).catch(swallow('application.chat.ChatApplicationService.processChat', {}))
-      : {};
-    const historyContext = optimizeChatHistory(existingMessages, 8, 2500, contextMatrix);
+    const [contextMatrix, threadSummary] = ensuredThread?.id
+      ? await Promise.all([
+        this.threadState.getThreadFactMatrix(ensuredThread.id).catch(swallow('application.chat.ChatApplicationService.threadState', {})),
+        Promise.resolve().then(() => this.threadSummary.getSummary(ensuredThread.id))
+          .catch(swallow('application.chat.ChatApplicationService.threadSummary', { summary: null })),
+      ])
+      : [{}, { summary: null }];
+    const historyContext = optimizeChatHistory(existingMessages, ACTIVE_WINDOW_MESSAGES, HISTORY_TOKEN_BUDGET, contextMatrix, {
+      summary: threadSummary?.summary || null,
+    });
 
     // Tier 1: Non-invasive Coreference & Follow-Up Context Resolution
     const { rewrittenQuery, wasRewritten, entities: extractedEntities } = preRouterRewriter.resolveQuery(query, existingMessages);
@@ -161,20 +177,21 @@ export class ChatApplicationService {
       domain: routedDomains[0] || 'general',
     });
 
-    // Asynchronously extract and sync distributed session Fact-Matrix (non-blocking)
+    // After the answer: record this turn in the thread state, and fold turns that left the
+    // history window into the rolling summary. Neither can fail the request; failures are logged.
     if (ensuredThread?.id && result?.answer) {
-      Promise.resolve().then(async () => {
-        try {
-          const delta = sessionFactMatrixService.extractFactDelta(query, result.answer, decision.routingPlan || {});
-          if (Object.keys(delta).length > 0) {
-            // Merge into the matrix as saved now, not as read at the start of this turn, so a
-            // turn that finished in between is not overwritten.
-            const latest = await sessionFactMatrixService.getThreadFactMatrix(ensuredThread.id);
-            const updated = sessionFactMatrixService.mergeFactMatrix(latest, delta);
-            await sessionFactMatrixService.saveThreadFactMatrix(ensuredThread.id, updated);
-          }
-        } catch (_syncErr) { recordHandledError('application.chat.ChatApplicationService.processChat', _syncErr); }
-      }).catch(swallow('application.chat.ChatApplicationService.processChat'));
+      const threadIdForMemory = ensuredThread.id;
+      background('chat.threadState', () => this.threadState.mergeThreadState(
+        threadIdForMemory,
+        this.threadState.buildStateDelta({ query: queryToProcess, decision }),
+      ));
+      // Saved records carry only their id, so pair each id with the role and content just saved.
+      const savedMessages = [
+        ...existingMessages,
+        { id: userMessageRecord?.id, role: 'user', content: query },
+        { id: assistantMessageRecord?.id, role: 'assistant', content: result.answer },
+      ];
+      background('chat.threadSummary', () => this.threadSummary.updateRollingSummary(threadIdForMemory, savedMessages));
     }
 
     return {
@@ -322,10 +339,31 @@ export function condenseAssistantContent(content, recencyIndex, totalMessages) {
 }
 
 /**
- * Sliding Window + State Anchoring for Chat History with Progressive Disclosure Condensation
- * Keeps the latest N turns active, compressing older turns and collapsing <details> accordions.
+ * Rough token count for budgeting (about 4 characters per token for English text and markdown).
+ * The local model's tokenizer is not available here; this errs slightly high for prose.
  */
-export function optimizeChatHistory(messages = [], maxActiveTurns = 8, maxBudgetChars = 2500, contextMatrix = {}) {
+export function estimateTokens(text) {
+  return Math.ceil(String(text || '').length / 4);
+}
+
+function historyTokens(messages) {
+  return messages.reduce((sum, msg) => sum + estimateTokens(typeof msg.content === 'string' ? msg.content : ''), 0);
+}
+
+/**
+ * Sliding window + state anchoring for chat history, within a token budget.
+ *
+ * Keeps the latest `maxActiveTurns` messages (older assistant answers condensed). Earlier turns are
+ * represented by one system message: the thread state, and the rolling summary when one exists
+ * (else the recent earlier questions). Over budget, older assistant answers are shortened first,
+ * then the oldest messages of the window are dropped; the last two messages are always kept.
+ * @param {Array} messages thread messages, oldest first
+ * @param {number} maxActiveTurns messages kept verbatim
+ * @param {number} maxBudgetTokens token budget for everything returned
+ * @param {Object} contextMatrix thread state (services/sessionFactMatrix.js)
+ * @param {{ summary?: string|null }} memory rolling summary of earlier turns
+ */
+export function optimizeChatHistory(messages = [], maxActiveTurns = 8, maxBudgetTokens = 625, contextMatrix = {}, memory = {}) {
   if (!Array.isArray(messages) || messages.length === 0) {
     return [];
   }
@@ -344,55 +382,41 @@ export function optimizeChatHistory(messages = [], maxActiveTurns = 8, maxBudget
   });
 
   const matrixPrompt = sessionFactMatrixService.formatMatrixAsSystemPrompt(contextMatrix);
-
-  if (processedMessages.length <= maxActiveTurns) {
-    if (matrixPrompt) {
-      const matrixAnchor = {
-        role: 'system',
-        content: matrixPrompt,
-      };
-      return [matrixAnchor, ...processedMessages];
-    }
-    return processedMessages;
-  }
+  const summary = typeof memory?.summary === 'string' ? memory.summary.trim() : '';
 
   // Step 2: Split into archived older messages and active window
   const activeMessages = processedMessages.slice(-maxActiveTurns);
   const olderMessages = processedMessages.slice(0, -maxActiveTurns);
 
-  // Step 3: Extract structured conversation state anchor from older turns
-  const keyTopics = olderMessages
-    .filter((m) => m.role === 'user')
-    .map((m) => String(m.content || '').replace(/\[Attachment:[^\]]+\]/gi, '').slice(0, 45).trim())
-    .filter(Boolean)
-    .slice(-4);
-
+  // Step 3: One system anchor for everything before the window
   const anchorSections = [];
   if (matrixPrompt) {
     anchorSections.push(matrixPrompt);
   }
-  anchorSections.push(`[System Memory: Conversation Summary Anchor]\nPrior topics discussed in this session: ${keyTopics.join(' | ')}. (${olderMessages.length} earlier turns archived)`);
+  if (summary) {
+    anchorSections.push(`[System Memory: Conversation Summary Anchor]\nSummary of earlier turns: ${summary}`);
+  } else if (olderMessages.length > 0) {
+    const keyTopics = olderMessages
+      .filter((m) => m.role === 'user')
+      .map((m) => String(m.content || '').replace(/\[Attachment:[^\]]+\]/gi, '').slice(0, 45).trim())
+      .filter(Boolean)
+      .slice(-4);
+    anchorSections.push(`[System Memory: Conversation Summary Anchor]\nPrior topics discussed in this session: ${keyTopics.join(' | ')}. (${olderMessages.length} earlier turns archived)`);
+  }
 
-  const summaryAnchor = {
-    role: 'system',
-    content: anchorSections.join('\n\n'),
-  };
+  const result = anchorSections.length > 0
+    ? [{ role: 'system', content: anchorSections.join('\n\n') }, ...activeMessages]
+    : [...activeMessages];
+  const firstMessage = anchorSections.length > 0 ? 1 : 0;
 
-  const result = [summaryAnchor, ...activeMessages];
-
-  // Step 4: Strict Context Budget Enforcer (maxBudgetChars)
-  let totalChars = result.reduce((sum, msg) => sum + (typeof msg.content === 'string' ? msg.content.length : 0), 0);
-  if (totalChars > maxBudgetChars) {
-    for (let i = 1; i < result.length - 2; i++) {
-      if (result[i].role === 'assistant' && result[i].content.length > 150) {
-        result[i] = {
-          ...result[i],
-          content: result[i].content.slice(0, 140).trim() + '... [Condensed]',
-        };
-        totalChars = result.reduce((sum, msg) => sum + (typeof msg.content === 'string' ? msg.content.length : 0), 0);
-        if (totalChars <= maxBudgetChars) break;
-      }
+  // Step 4: Token budget. First shorten older assistant answers, then drop the oldest messages.
+  for (let i = firstMessage; i < result.length - 2 && historyTokens(result) > maxBudgetTokens; i++) {
+    if (result[i].role === 'assistant' && result[i].content.length > 150) {
+      result[i] = { ...result[i], content: result[i].content.slice(0, 140).trim() + '... [Condensed]' };
     }
+  }
+  while (historyTokens(result) > maxBudgetTokens && result.length - firstMessage > 2) {
+    result.splice(firstMessage, 1);
   }
 
   return result;
