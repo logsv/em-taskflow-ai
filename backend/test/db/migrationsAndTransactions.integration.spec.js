@@ -177,6 +177,40 @@ describe('PostgreSQL migrations and transactions (integration)', () => {
     expect(await db.getThreadSummary('th_sum')).toEqual({ summary: 'second', summarizedThroughId: 12 });
   });
 
+  it('stores episodic memories and finds them by meaning, keywords and subject', async () => {
+    useDb();
+    const vec = (hot) => Array.from({ length: 768 }, (_, i) => (i === hot ? 1 : 0));
+    const growth = await db.insertMemory({
+      kind: 'fact', subjectType: 'engineer', subjectId: 'mem_alex', content: 'Alex wants to lead the payments API redesign',
+      embedding: vec(0), embeddingModel: 'nomic-embed-text',
+    });
+    await db.insertMemory({ kind: 'decision', subjectType: 'team', subjectId: 'platform', content: 'Platform team moves to weekly releases', embedding: vec(1), embeddingModel: 'nomic-embed-text' });
+    await db.insertMemory({ kind: 'preference', subjectType: 'general', content: 'Keep 1-on-1 notes short' }); // no embedding
+    await db.insertMemory({ kind: 'fact', subjectType: 'engineer', subjectId: 'mem_alex', content: 'Old model row', embedding: vec(0), embeddingModel: 'other-model' });
+
+    const nearest = await db.searchMemoriesByVector(vec(0), 'nomic-embed-text', 5);
+    expect(nearest.map((m) => m.content)).toEqual(['Alex wants to lead the payments API redesign', 'Platform team moves to weekly releases']);
+    expect(nearest[0].score).toBeCloseTo(1, 5);
+
+    expect((await db.searchMemoriesByText('1-on-1 notes', 5)).map((m) => m.content)).toEqual(['Keep 1-on-1 notes short']);
+
+    // Any shared word matches (a whole question rarely shares every word); more matches rank higher.
+    const recall = await db.searchMemoriesByText('Actually Alex changed his mind about the payments work', 5);
+    expect(recall[0].content).toBe('Alex wants to lead the payments API redesign');
+    expect(await db.searchMemoriesByText('the of and', 5)).toEqual([]); // stop words only
+
+    const corrected = await db.supersedeMemory(growth.id, { kind: 'fact', subjectType: 'engineer', subjectId: 'mem_alex', content: 'Alex now wants to lead the auth service rewrite' });
+    await expectAsync(db.supersedeMemory(growth.id, { kind: 'fact', subjectType: 'general', content: 'again' })).toBeRejected();
+    expect(await db.invalidateMemory(corrected.id)).toBeTrue();
+    expect(await db.invalidateMemory(corrected.id)).toBeFalse();
+    const { rows } = await pool.query('SELECT content, invalidated_at IS NOT NULL AS gone, superseded_by FROM chat_memories WHERE subject_id = $1 ORDER BY id', ['mem_alex']);
+    expect(rows.map((r) => [r.content, r.gone, r.superseded_by == null ? null : Number(r.superseded_by)])).toEqual([
+      ['Alex wants to lead the payments API redesign', true, corrected.id],
+      ['Old model row', false, null],
+      ['Alex now wants to lead the auth service rewrite', true, null],
+    ]);
+  });
+
   it('records an audit run and its action items in one transaction', async () => {
     useDb();
     const ok = await db.recordAuditRun({ triggeredBy: 'TEST', healthScore: 80 }, [

@@ -123,8 +123,12 @@ describe('ChatApplicationService', () => {
       getSummary: jasmine.createSpy('getSummary').and.resolveTo({ summary: 'Earlier summary.', summarizedThroughId: null }),
       updateRollingSummary: jasmine.createSpy('updateRollingSummary').and.resolveTo(null),
     };
+    const episodicMemory = {
+      retrieve: jasmine.createSpy('retrieve').and.resolveTo([{ id: 5, kind: 'fact', subjectType: 'general', subjectId: null, content: 'Alex leads payments', createdAt: '2026-12-01T00:00:00Z' }]),
+      rememberTurn: jasmine.createSpy('rememberTurn').and.resolveTo(null),
+    };
 
-    await new ChatApplicationService({ dbService, agent, threadState, threadSummary }).processChat({ message: 'How is Alex?', threadId: 'th_mem' });
+    await new ChatApplicationService({ dbService, agent, threadState, threadSummary, episodicMemory }).processChat({ message: 'How is Alex?', threadId: 'th_mem' });
     await new Promise((resolve) => setImmediate(resolve));
 
     expect(agent.processQuery.calls.mostRecent().args[1].history[0].content).toContain('Earlier summary.');
@@ -133,5 +137,10 @@ describe('ChatApplicationService', () => {
     const [threadId, saved] = threadSummary.updateRollingSummary.calls.mostRecent().args;
     expect(threadId).toBe('th_mem');
     expect(saved.map((m) => m.id)).toEqual([1, 2, 3]);
+    expect(episodicMemory.retrieve).toHaveBeenCalledWith({ query: 'How is Alex?', focusEngineerId: null });
+    expect(agent.processQuery.calls.mostRecent().args[1].history[0].content).toContain('Alex leads payments');
+    expect(episodicMemory.rememberTurn).toHaveBeenCalledWith({
+      threadId: 'th_mem', userMessageId: 2, query: 'How is Alex?', answer: 'ok', focusEngineer: { id: 'mem_1', name: 'Alex Chen' },
+    });
   });
 });
