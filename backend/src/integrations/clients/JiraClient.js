@@ -238,6 +238,77 @@ export class JiraClient extends BaseIntegrationClient {
   }
 
   /**
+   * Reads the most recently completed sprints of the project's scrum board (Jira Agile REST API),
+   * with each sprint's issues that are in the Done status category. The board's own estimation
+   * field is returned so callers sum the points the team estimates in; no field id is assumed.
+   *
+   * Returns null without API credentials (the remote Atlassian MCP has no Agile API), or
+   * `{ board: null, reason }` when no single scrum board can be chosen.
+   * @param {{ limit?: number } & Record<string, any>} options
+   */
+  async getClosedSprints(options = {}) {
+    const { url, authHeader, projectKey } = await this.resolveCredentials(options);
+    if (!url || !authHeader) return null;
+    const limit = options.limit || 5;
+    const http = this.createAxiosInstance({ Authorization: authHeader, Accept: 'application/json' });
+    const agile = `${url}/rest/agile/1.0`;
+
+    return this.execute('getClosedSprints', async () => {
+      const boardsRes = await http.get(`${agile}/board`, {
+        params: { type: 'scrum', maxResults: 50, ...(projectKey ? { projectKeyOrId: projectKey } : {}) },
+      });
+      const boards = Array.isArray(boardsRes.data?.values) ? boardsRes.data.values : [];
+      if (boards.length === 0) return { board: null, reason: 'no_scrum_board' };
+      // With a project key Jira lists that project's boards; without one, only an unambiguous site is used.
+      if (!projectKey && boards.length > 1) return { board: null, reason: 'multiple_scrum_boards' };
+      const board = { id: boards[0].id, name: boards[0].name || null };
+
+      const configRes = await http.get(`${agile}/board/${board.id}/configuration`);
+      const estimation = configRes.data?.estimation;
+      const estimationField = estimation?.type === 'field' ? estimation.field?.fieldId || null : null;
+
+      const closed = [];
+      for (let startAt = 0, page = 0; page < 20; page += 1) {
+        const res = await http.get(`${agile}/board/${board.id}/sprint`, { params: { state: 'closed', startAt, maxResults: 50 } });
+        const values = Array.isArray(res.data?.values) ? res.data.values : [];
+        closed.push(...values);
+        if (res.data?.isLast !== false || values.length === 0) break;
+        startAt += values.length;
+      }
+      const recent = closed
+        .filter((s) => s?.completeDate)
+        .sort((a, b) => new Date(b.completeDate) - new Date(a.completeDate))
+        .slice(0, limit);
+
+      const fields = ['status', 'resolutiondate', 'statuscategorychangedate', ...(estimationField ? [estimationField] : [])].join(',');
+      const sprints = await Promise.all(recent.map(async (s) => {
+        const issues = [];
+        let total = 0;
+        for (let startAt = 0, page = 0; page < 5; page += 1) {
+          const res = await http.get(`${agile}/board/${board.id}/sprint/${s.id}/issue`, {
+            params: { jql: 'statusCategory = Done', fields, startAt, maxResults: 100 },
+          });
+          const batch = Array.isArray(res.data?.issues) ? res.data.issues : [];
+          issues.push(...batch);
+          total = Number(res.data?.total ?? issues.length);
+          if (batch.length === 0 || issues.length >= total) break;
+          startAt += batch.length;
+        }
+        return {
+          id: s.id,
+          name: s.name || null,
+          start_date: s.startDate || null,
+          complete_date: s.completeDate,
+          issues,
+          complete: issues.length >= total,
+        };
+      }));
+
+      return { board, estimation_field: estimationField, sprints };
+    }, { projectKey });
+  }
+
+  /**
    * Searches users for team discovery.
    * @param {string} query
    * @param {Record<string, any>} options

@@ -21,3 +21,64 @@ describe('Jira MCP tools: an unavailable source is not zero data (E2E 2026-12-08
     expect(out.issues[0]).toEqual(jasmine.objectContaining({ key: 'ENG-2', status: 'Blocked' }));
   });
 });
+
+describe('JiraClient.getClosedSprints (Agile REST API)', () => {
+  const sprint = (id, completeDate) => ({ id, name: `Sprint ${id}`, state: 'closed', startDate: '2026-01-01T00:00:00.000Z', completeDate });
+  let routes;
+  let calls;
+
+  beforeEach(() => {
+    calls = [];
+    spyOn(jiraClient, 'resolveCredentials').and.resolveTo({ url: 'https://acme.atlassian.net', authHeader: 'Basic x', projectKey: 'PHX' });
+    spyOn(jiraClient, 'createAxiosInstance').and.returnValue({
+      get: async (url, config = {}) => {
+        calls.push({ url, params: config.params });
+        const route = routes.find(([re]) => re.test(url));
+        if (!route) throw new Error(`unexpected ${url}`);
+        return { data: route[1](config.params || {}) };
+      },
+    });
+    routes = [
+      [/\/board$/, () => ({ values: [{ id: 7, name: 'PHX board' }] })],
+      [/\/board\/7\/configuration$/, () => ({ estimation: { type: 'field', field: { fieldId: 'customfield_10026' } } })],
+      [/\/board\/7\/sprint$/, (p) => (p.startAt === 0
+        ? { values: [sprint(1, '2026-01-10T00:00:00.000Z'), sprint(2, '2026-01-24T00:00:00.000Z'), sprint(3, '2026-02-07T00:00:00.000Z')], isLast: false }
+        : { values: [sprint(4, '2026-02-21T00:00:00.000Z'), sprint(5, '2026-03-07T00:00:00.000Z'), sprint(6, '2026-03-21T00:00:00.000Z')], isLast: true })],
+      [/\/sprint\/\d+\/issue$/, () => ({ issues: [{ key: 'PHX-1', fields: { customfield_10026: 3 } }], total: 1 })],
+    ];
+  });
+
+  it('reads the five most recently closed sprints of the project board with the board estimation field', async () => {
+    const res = await jiraClient.getClosedSprints({ limit: 5 });
+    expect(res.board).toEqual({ id: 7, name: 'PHX board' });
+    expect(res.estimation_field).toBe('customfield_10026');
+    expect(res.sprints.map((s) => s.id)).toEqual([6, 5, 4, 3, 2]);
+    expect(res.sprints.every((s) => s.complete)).toBeTrue();
+    expect(calls[0].params).toEqual(jasmine.objectContaining({ type: 'scrum', projectKeyOrId: 'PHX' }));
+    const issueCall = calls.find((c) => /\/issue$/.test(c.url));
+    expect(issueCall.params.jql).toBe('statusCategory = Done');
+    expect(issueCall.params.fields).toContain('customfield_10026');
+  });
+
+  it('marks a sprint incomplete when its Done list is longer than the pages read', async () => {
+    routes[3] = [/\/sprint\/\d+\/issue$/, () => ({ issues: Array.from({ length: 100 }, (_, i) => ({ key: `PHX-${i}`, fields: {} })), total: 900 })];
+    const res = await jiraClient.getClosedSprints({ limit: 1 });
+    expect(res.sprints[0].complete).toBeFalse();
+  });
+
+  it('does not pick a board when the site has several and no project key is set', async () => {
+    jiraClient.resolveCredentials.and.resolveTo({ url: 'https://acme.atlassian.net', authHeader: 'Basic x', projectKey: '' });
+    routes[0] = [/\/board$/, () => ({ values: [{ id: 7 }, { id: 8 }] })];
+    expect(await jiraClient.getClosedSprints()).toEqual({ board: null, reason: 'multiple_scrum_boards' });
+  });
+
+  it('returns null without API credentials', async () => {
+    jiraClient.resolveCredentials.and.resolveTo({ url: '', authHeader: '' });
+    expect(await jiraClient.getClosedSprints()).toBeNull();
+  });
+
+  it('throws when Jira answers with an error, so the tool reports it unavailable', async () => {
+    routes[0] = [/\/board$/, () => { throw Object.assign(new Error('Request failed'), { response: { status: 401 } }); }];
+    await expectAsync(jiraClient.getClosedSprints()).toBeRejected();
+  });
+});
