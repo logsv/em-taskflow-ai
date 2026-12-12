@@ -20,7 +20,8 @@ import { swallow, recordHandledError } from '../core/safe.js';
  * Memories never hold figures: metrics are fetched live (ADR-010).
  */
 
-const KINDS = ['fact', 'decision', 'commitment', 'preference'];
+export const MEMORY_KINDS = ['fact', 'decision', 'commitment', 'preference'];
+const KINDS = MEMORY_KINDS;
 const SUBJECT_TYPES = ['engineer', 'team', 'repository', 'general'];
 
 /** Turns shorter than this are questions or follow-ups, never worth an extraction call. */
@@ -150,7 +151,9 @@ export class EpisodicMemoryService {
       return { subjectType: 'general', subjectId: null };
     }
     if (op.subject_type === 'team' || op.subject_type === 'repository') {
-      return name ? { subjectType: op.subject_type, subjectId: name.toLowerCase() } : { subjectType: 'general', subjectId: null };
+      // "Platform team" and "platform" are the same subject; so are "the api repo" and "api".
+      const id = name.toLowerCase().replace(/^the\s+/, '').replace(/\s+(team|squad|repo|repository)$/, '').trim();
+      return id ? { subjectType: op.subject_type, subjectId: id } : { subjectType: 'general', subjectId: null };
     }
     return { subjectType: 'general', subjectId: null };
   }
@@ -168,7 +171,7 @@ export class EpisodicMemoryService {
     const existing = await this.retrieve({ query, focusEngineerId: focusEngineer?.id || null, limit: 8 });
     const existingText = existing.length > 0
       ? existing.map((m) => `[id ${m.id}] (${m.subjectType}${m.subjectId ? ` ${m.subjectId}` : ''}) ${m.content}`).join('\n')
-      : '(none)';
+      : "(none: use only 'add')";
     const focusText = focusEngineer?.id
       ? `Engineer in focus (only for "he", "she", "they" that refer to them): ${focusEngineer.name || focusEngineer.id} (${focusEngineer.id})\n`
       : '';
@@ -186,7 +189,12 @@ export class EpisodicMemoryService {
     const sameText = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
     const result = { added: 0, updated: 0, invalidated: 0, rejected: 0 };
     const writes = [];
-    for (const op of value?.operations || []) {
+    for (const proposed of value?.operations || []) {
+      // The model sometimes "updates" an id it was never shown (seen when the assistant answer
+      // restates the fact). The user still stated something new, so that is an add.
+      const op = proposed.op === 'update' && !existingById.has(proposed.target_id)
+        ? { ...proposed, op: 'add', target_id: null }
+        : proposed;
       const content = String(op.content || '').trim();
       const needsTarget = op.op !== 'add';
       const target = needsTarget ? existingById.get(op.target_id) : null;
@@ -201,7 +209,10 @@ export class EpisodicMemoryService {
       }
       writes.push({ op, content, ...(await this.resolveSubject(op, focusEngineer)) });
     }
-    if (writes.length === 0) return result;
+    if (writes.length === 0) {
+      if (result.rejected + result.invalidated > 0) info('Episodic memory updated', { threadId, ...result });
+      return result;
+    }
 
     let embedded = null;
     try {

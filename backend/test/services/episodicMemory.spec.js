@@ -147,6 +147,16 @@ describe('Episodic memory', () => {
       expect(result).toEqual({ added: 0, updated: 1, invalidated: 1, rejected: 2 });
     });
 
+    it('treats an update of a memory it was not shown as a new memory', async () => {
+      const db = fakeDb();
+      const llm = llmReturning([op({ op: 'update', target_id: 1, kind: 'decision', subject_type: 'team', subject_name: 'platform team', content: 'The platform team moves to weekly releases in February' })]);
+      const result = await new EpisodicMemoryService({ db, embedder: embedderOk(), llm, identity }).rememberTurn(turn);
+      expect(llm.calls.mostRecent().args[0].messages[1].content).toContain("Existing memories:\n(none: use only 'add')");
+      expect(db.supersedeMemory).not.toHaveBeenCalled();
+      expect(db.insertMemory.calls.mostRecent().args[0]).toEqual(jasmine.objectContaining({ subjectType: 'team', subjectId: 'platform', kind: 'decision' }));
+      expect(result).toEqual({ added: 1, updated: 0, invalidated: 0, rejected: 0 });
+    });
+
     it('skips an update that does not change the memory', async () => {
       const db = fakeDb();
       db.searchMemoriesByText.and.resolveTo([memory(12, { content: 'Alex wants to lead payments' })]);
@@ -172,9 +182,13 @@ describe('Episodic memory', () => {
 
     it('stores a team memory under the normalised team name', async () => {
       const db = fakeDb();
-      const llm = llmReturning([op({ kind: 'decision', subject_type: 'team', subject_name: 'Platform', content: 'Platform team moves to weekly releases' })]);
+      const llm = llmReturning([
+        op({ kind: 'decision', subject_type: 'team', subject_name: 'Platform', content: 'Platform team moves to weekly releases' }),
+        op({ kind: 'decision', subject_type: 'team', subject_name: 'the Platform team', content: 'Platform team owns the release train' }),
+      ]);
       await new EpisodicMemoryService({ db, embedder: embedderOk(), llm, identity }).rememberTurn(turn);
-      expect(db.insertMemory.calls.mostRecent().args[0]).toEqual(jasmine.objectContaining({ subjectType: 'team', subjectId: 'platform', kind: 'decision' }));
+      expect(db.insertMemory.calls.all().map((c) => [c.args[0].subjectType, c.args[0].subjectId])).toEqual([['team', 'platform'], ['team', 'platform']]);
+      expect(db.insertMemory.calls.mostRecent().args[0].kind).toBe('decision');
     });
 
     it('stores the memory without a vector when embeddings are unavailable', async () => {

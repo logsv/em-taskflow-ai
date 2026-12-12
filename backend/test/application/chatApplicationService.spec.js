@@ -139,6 +139,7 @@ describe('ChatApplicationService', () => {
     expect(saved.map((m) => m.id)).toEqual([1, 2, 3]);
     expect(episodicMemory.retrieve).toHaveBeenCalledWith({ query: 'How is Alex?', focusEngineerId: null });
     expect(agent.processQuery.calls.mostRecent().args[1].history[0].content).toContain('Alex leads payments');
+    expect(agent.processQuery.calls.mostRecent().args[1].longTermMemory).toContain('Alex leads payments');
     expect(episodicMemory.rememberTurn).toHaveBeenCalledWith({
       threadId: 'th_mem', userMessageId: 2, query: 'How is Alex?', answer: 'ok', focusEngineer: { id: 'mem_1', name: 'Alex Chen' },
     });

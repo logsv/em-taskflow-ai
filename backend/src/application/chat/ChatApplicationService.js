@@ -93,9 +93,10 @@ export class ChatApplicationService {
       focusEngineerId: contextMatrix?.engineer?.id || null,
     }).catch(swallow('application.chat.ChatApplicationService.episodicMemory', []));
 
+    const longTermMemory = formatMemoriesForPrompt(longTermMemories);
     const historyContext = optimizeChatHistory(existingMessages, ACTIVE_WINDOW_MESSAGES, HISTORY_TOKEN_BUDGET, contextMatrix, {
       summary: threadSummary?.summary || null,
-      longTerm: formatMemoriesForPrompt(longTermMemories),
+      longTerm: longTermMemory,
     });
 
     // A question the last answer could not finish without more input (e.g. which engineer).
@@ -113,6 +114,7 @@ export class ChatApplicationService {
       history: historyContext,
       contextMatrix,
       entities: extractedEntities,
+      longTermMemory, // tool-backed answers get it through the summary agent (history reaches only the direct path)
       pendingRequest,
     });
 
@@ -379,7 +381,9 @@ function historyTokens(messages) {
  */
 export function optimizeChatHistory(messages = [], maxActiveTurns = 8, maxBudgetTokens = 625, contextMatrix = {}, memory = {}) {
   if (!Array.isArray(messages) || messages.length === 0) {
-    return [];
+    // A new thread has no history, but long-term memory from other threads still applies.
+    const longTermOnly = typeof memory?.longTerm === 'string' ? memory.longTerm.trim() : '';
+    return longTermOnly ? [{ role: 'system', content: longTermOnly }] : [];
   }
 
   // Step 1: Pre-process and progressively condense assistant & user messages

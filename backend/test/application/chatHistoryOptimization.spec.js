@@ -146,6 +146,12 @@ describe('Chat History Pre-LLM Optimization & Progressive Condensation', () => {
       expect(result.length).toBe(9);
     });
 
+    it('keeps long-term memories for a new thread with no messages yet', () => {
+      const longTerm = '[System Memory: Long-term]\n- (2026-12-01, decision, team platform) Weekly releases from March';
+      expect(optimizeChatHistory([], 8, 1000, {}, { longTerm })).toEqual([{ role: 'system', content: longTerm }]);
+      expect(optimizeChatHistory([], 8, 1000, {}, {})).toEqual([]);
+    });
+
     it('puts long-term memories in the anchor, after the thread state', () => {
       const result = optimizeChatHistory([{ role: 'user', content: 'hi' }], 8, 1000, {}, { longTerm: '[System Memory: Long-term]\n- (2026-12-01, fact) Alex leads payments' });
       expect(result[0].role).toBe('system');
