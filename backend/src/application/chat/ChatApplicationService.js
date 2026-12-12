@@ -75,6 +75,11 @@ export class ChatApplicationService {
     // Tier 4: Episodic Memory Retrieval for past references outside active window (0 extra DB queries)
     const episodicPastContext = await episodicMemoryService.retrieveRelevantPastContext(queryToProcess, ensuredThread?.id, 2, existingMessages).catch(swallow('application.chat.ChatApplicationService.processChat', []));
 
+    // A question the last answer could not finish without more input (e.g. which engineer).
+    // Only the immediately previous answer counts, so a pending request lasts one turn.
+    const lastMessage = existingMessages[existingMessages.length - 1];
+    const pendingRequest = lastMessage?.role === 'assistant' ? lastMessage.metadata?.pendingRequest || null : null;
+
     const result = await this.agentService.processQuery(queryToProcess, {
       threadId: ensuredThread.id,
       sessionId: sessionContext?.sessionId || null,
@@ -86,6 +91,7 @@ export class ChatApplicationService {
       contextMatrix,
       entities: extractedEntities,
       episodicContext: episodicPastContext,
+      pendingRequest,
     });
 
     const decision = result.meta?.decision || {};
@@ -161,7 +167,10 @@ export class ChatApplicationService {
         try {
           const delta = sessionFactMatrixService.extractFactDelta(query, result.answer, decision.routingPlan || {});
           if (Object.keys(delta).length > 0) {
-            const updated = sessionFactMatrixService.mergeFactMatrix(contextMatrix, delta);
+            // Merge into the matrix as saved now, not as read at the start of this turn, so a
+            // turn that finished in between is not overwritten.
+            const latest = await sessionFactMatrixService.getThreadFactMatrix(ensuredThread.id);
+            const updated = sessionFactMatrixService.mergeFactMatrix(latest, delta);
             await sessionFactMatrixService.saveThreadFactMatrix(ensuredThread.id, updated);
           }
         } catch (_syncErr) { recordHandledError('application.chat.ChatApplicationService.processChat', _syncErr); }

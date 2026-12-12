@@ -35,6 +35,15 @@ export function isSelfReference(text) {
   return SELF_REFERENCE_RE.test(String(text || ''));
 }
 
+// A reply this short, after the assistant asked which engineer was meant, answers that question
+// rather than starting a new one ("Check for @logsv", "Alex Kumar").
+const PENDING_REPLY_MAX_WORDS = 6;
+
+/** What to resume when the next turn names the engineer this question was missing. */
+function pendingEngineerRequest(query, routingPlan) {
+  return { query, routingPlan, missing: ["engineer"] };
+}
+
 function stableHash(input) {
   const text = String(input || "");
   let hash = 2166136261;
@@ -175,7 +184,16 @@ export class LangGraphAgentService {
       // always enforced. The setting is still reported so a stale config is visible.
       if (rollout.mode !== "enforced" && rollout.mode !== "on") decision.reasons.push(`router_rollout_${rollout.mode}_ignored`);
       // Enforced mode
-      if (options.threadId) {
+      const resumed = await this.resumePendingRequest(userQuery, options);
+      if (resumed) {
+        // The previous answer asked which engineer was meant and this turn names one: re-run the
+        // original question with its saved plan for that engineer.
+        queryToRun = resumed.query;
+        routingPlan = resumed.routingPlan;
+        bypassConfidenceCheck = true;
+        options.entities = { ...(options.entities || {}), engineer: resumed.engineer };
+        decision.reasons.push("resumed_pending_request");
+      } else if (options.threadId) {
         const isConfirmation = ["yes", "yeah", "sure", "ok", "yep", "confirm", "proceed", "go ahead", "y"].includes(userQuery.toLowerCase().trim());
         if (isConfirmation) {
           try {
@@ -459,11 +477,15 @@ export class LangGraphAgentService {
       decision.needsClarification = true;
       decision.reasons.push(`ambiguous_engineer:${engineerInput.ambiguous.length}`);
       const names = engineerInput.ambiguous.map((c) => `**${c.name}**`).join(', ');
+      decision.pendingRequest = pendingEngineerRequest(query, routingPlan);
       return { answer: `More than one person on your roster matches this question: ${names}. Which one do you mean? Reply with the full name.`, sources: [] };
     }
     const ctx = { engineerInput: domains.includes("people") ? engineerInput : {} };
     const result = await runCapabilityPipeline(query, routingPlan, decision, ctx);
     if (!result) return null;
+    if ((result.runs || []).some((r) => r?.data?.status === "NEEDS_ENGINEER")) {
+      decision.pendingRequest = pendingEngineerRequest(query, routingPlan);
+    }
     decision.policy = this.validatePolicy(routingPlan, decision.toolsUsed, true);
     if (result.verification.grounded && decision.policy.violations.length === 0) {
       this.runtimeMetrics.toolGroundedMet += 1;
@@ -472,6 +494,27 @@ export class LangGraphAgentService {
       .filter((r) => r.status === 'SUCCESS')
       .map((r) => ({ domain: r.domain, tool: r.toolName, data: r.data, provenance: r.provenance }));
     return { answer: result.answer, sources: [], evidence };
+  }
+
+  /**
+   * When the previous answer was waiting for an engineer (`options.pendingRequest`, saved in that
+   * answer's metadata) and this short turn names one by @handle or a unique roster match, returns
+   * the original question, its plan and the engineer. Otherwise null: the turn is a new question.
+   */
+  async resumePendingRequest(userQuery, options = {}) {
+    const pending = options.pendingRequest;
+    if (!pending?.query || !toArray(pending.missing).includes("engineer") || !Array.isArray(pending.routingPlan?.domains)) {
+      return null;
+    }
+    const words = String(userQuery || "").trim().split(/\s+/).filter(Boolean);
+    if (words.length === 0 || words.length > PENDING_REPLY_MAX_WORDS) return null;
+    let engineer = options.entities?.engineer || null;
+    if (!engineer) {
+      const candidates = await identityService.findMemberCandidates(String(userQuery))
+        .catch(swallow("services.agentService.resumePendingRequest", []));
+      if (candidates.length === 1) engineer = candidates[0].displayName;
+    }
+    return engineer ? { query: pending.query, routingPlan: pending.routingPlan, engineer } : null;
   }
 
   /** Resolve the engineer a query is about (roster match or extracted entity); never the raw query. */

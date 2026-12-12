@@ -25,10 +25,21 @@ const NON_PERSON_WORDS = new Set([
   'PR', 'DORA', 'OKR', 'SBI', 'HIGH', 'LOW', 'MEDIUM', 'ELITE',
   // Words that follow "feedback for" / "for engineer" but are not names.
   'THE', 'A', 'AN', 'MY', 'OUR', 'THIS', 'THAT', 'HIS', 'HER', 'THEIR', 'THEM', 'HIM', 'TEAM', 'EVERYONE', 'ENGINEERS',
+  'HERE', 'CHANNEL', // broadcast mentions (@here, @channel)
 ]);
 
 const SERVICE_PATTERN = /\b([a-z0-9]+(?:-[a-z0-9]+)*-(?:service|backend|frontend|api|gateway|web|app|worker|ui))\b/;
 const TIME_UNITS = /^(?:week|day|month|hour|year|sprint|deploy)s?$/i;
+
+// "@logsv" (start of text, after a space or bracket); not an email address or a broadcast mention.
+const HANDLE_PATTERN = /(?:^|[\s(])@([a-zA-Z0-9](?:[a-zA-Z0-9_.-]*[a-zA-Z0-9])?)/;
+const BROADCAST_HANDLES = new Set(['here', 'channel', 'everyone']);
+
+/** The first @handle in a text, without the "@", or null. */
+export function findHandle(text) {
+  const m = String(text || '').match(HANDLE_PATTERN);
+  return m && !BROADCAST_HANDLES.has(m[1].toLowerCase()) ? m[1] : null;
+}
 
 function messageText(msg) {
   return typeof msg === 'string' ? msg : String(msg?.content || '');
@@ -43,6 +54,7 @@ function isPersonName(name) {
 /** Engineer patterns, strongest first. A stronger pattern in any recent turn wins over a weaker one. */
 const ENGINEER_PATTERNS = [
   /(?:author|engineer|assignee|developer):\s*[`*"]?([a-zA-Z0-9_\-.]+)[`*"]?/i,
+  HANDLE_PATTERN,
   /(?:for engineer|feedback for)\s+[`*"]?([a-zA-Z0-9_\-.]+)[`*"]?/i,
   /\bfor\s+([a-z][a-z0-9]*[-_][a-z0-9_-]*[a-z0-9])\b/, // handles such as alex-dev
   /\b(eng_\d{1,4})\b/,
@@ -86,15 +98,19 @@ export class PreRouterRewriter {
     if (!rawQuery) {
       return { rewrittenQuery: '', wasRewritten: false, entities: {} };
     }
+    // An engineer named by handle in the query itself ("Check for @logsv") is the engineer the
+    // question is about, with or without history.
+    const queryHandle = findHandle(rawQuery);
+    const queryEntities = queryHandle ? { engineer: queryHandle } : {};
     if (!Array.isArray(history) || history.length === 0) {
-      return { rewrittenQuery: rawQuery, wasRewritten: false, entities: {} };
+      return { rewrittenQuery: rawQuery, wasRewritten: false, entities: queryEntities };
     }
 
-    const entities = this.extractEntitiesFromHistory(history);
+    const entities = { ...this.extractEntitiesFromHistory(history), ...queryEntities };
     const firstNameRef = this.firstNameReference(rawQuery, entities.engineer);
     const hasCoreference = firstNameRef || COREFERENCE_PATTERNS.some((pattern) => pattern.test(rawQuery));
     if (!hasCoreference || Object.keys(entities).length === 0) {
-      return { rewrittenQuery: rawQuery, wasRewritten: false, entities: {} };
+      return { rewrittenQuery: rawQuery, wasRewritten: false, entities: queryEntities };
     }
 
     let rewritten = rawQuery;

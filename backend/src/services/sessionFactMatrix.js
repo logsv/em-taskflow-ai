@@ -3,7 +3,6 @@ import { info, warn } from '../utils/logger.js';
 import { connectRedis } from '../cache/redisConnect.js';
 import { swallow, recordHandledError } from '../core/safe.js';
 
-const inMemoryFactMatrices = new Map();
 let redisClient = null;
 let isRedisAvailable = false;
 const REDIS_KEY_PREFIX = 'thread:fact_matrix:';
@@ -32,35 +31,28 @@ export class SessionFactMatrixService {
   }
 
   /**
-   * Retrieves the structured Fact Matrix for a thread across Redis, Postgres, and in-memory fallback.
+   * Retrieves the structured Fact Matrix for a thread: Redis first, then Postgres.
+   * No per-process copy is kept, so every API instance sees the latest saved matrix.
    * @param {string} threadId
    * @returns {Promise<Object>}
    */
   async getThreadFactMatrix(threadId) {
     if (!threadId) return {};
 
-    // 1. Check in-memory store
-    if (inMemoryFactMatrices.has(threadId)) {
-      return inMemoryFactMatrices.get(threadId);
-    }
-
-    // 2. Check Redis cache
+    // 1. Check Redis cache
     if (isRedisAvailable && redisClient) {
       try {
         const cached = await redisClient.get(`${REDIS_KEY_PREFIX}${threadId}`);
         if (cached) {
-          const parsed = JSON.parse(cached);
-          inMemoryFactMatrices.set(threadId, parsed);
-          return parsed;
+          return JSON.parse(cached);
         }
       } catch (_err) { recordHandledError('services.sessionFactMatrix.getThreadFactMatrix', _err); }
     }
 
-    // 3. Check PostgreSQL database
+    // 2. Check PostgreSQL database
     try {
       const dbMatrix = await this.db.getThreadContextMatrix(threadId);
       if (dbMatrix && typeof dbMatrix === 'object' && Object.keys(dbMatrix).length > 0) {
-        inMemoryFactMatrices.set(threadId, dbMatrix);
         if (isRedisAvailable && redisClient) {
           redisClient.setex(`${REDIS_KEY_PREFIX}${threadId}`, TTL_SECONDS, JSON.stringify(dbMatrix)).catch(swallow('services.sessionFactMatrix.getThreadFactMatrix'));
         }
@@ -72,15 +64,13 @@ export class SessionFactMatrixService {
   }
 
   /**
-   * Saves and broadcasts the updated Fact Matrix across in-memory, Redis, and PostgreSQL.
+   * Saves the updated Fact Matrix to Redis and PostgreSQL.
    * @param {string} threadId
    * @param {Object} matrix
    * @returns {Promise<Object>}
    */
   async saveThreadFactMatrix(threadId, matrix = {}) {
     if (!threadId || typeof matrix !== 'object') return matrix;
-
-    inMemoryFactMatrices.set(threadId, matrix);
 
     if (isRedisAvailable && redisClient) {
       redisClient.setex(`${REDIS_KEY_PREFIX}${threadId}`, TTL_SECONDS, JSON.stringify(matrix)).catch(swallow('services.sessionFactMatrix.saveThreadFactMatrix'));
