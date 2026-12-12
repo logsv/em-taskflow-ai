@@ -120,6 +120,10 @@ const envSchema = z.object({
   LEGACY_ROUTER_METRICS_API_ENABLED: boolSchema(true),
   SESSION_INACTIVITY_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(7),
   SESSION_CLEANUP_ENABLED: boolSchema(true),
+  // Episodic chat memory (ADR-014): active memories older than this are deleted; superseded or
+  // invalidated versions are kept for CHAT_MEMORY_HISTORY_DAYS, then deleted.
+  CHAT_MEMORY_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(365),
+  CHAT_MEMORY_HISTORY_DAYS: z.coerce.number().int().min(1).max(365).default(30),
   // true: the API process also runs background workers (local `npm run dev`).
   // false: run them in their own process with `npm run worker` (docker compose does this).
   WORKERS_IN_PROCESS: boolSchema(true),
@@ -185,6 +189,10 @@ const configSchema = z.object({
     inactivityTtlDays: z.number().int().min(1),
     cleanupEnabled: z.boolean(),
     cleanupBatchSize: z.number().int().min(10),
+  }),
+  memory: z.object({
+    retentionDays: z.number().int().min(1),
+    historyDays: z.number().int().min(1),
   }),
   workers: z.object({
     inProcess: z.boolean(),
@@ -413,6 +421,10 @@ function loadConfig() {
       cleanupEnabled: env.SESSION_CLEANUP_ENABLED,
       cleanupBatchSize: env.SESSION_CLEANUP_BATCH_SIZE,
     },
+    memory: {
+      retentionDays: env.CHAT_MEMORY_RETENTION_DAYS,
+      historyDays: env.CHAT_MEMORY_HISTORY_DAYS,
+    },
     workers: {
       inProcess: env.WORKERS_IN_PROCESS,
     },
@@ -587,6 +599,7 @@ export const getServerConfig = () => config.server;
 export const getAuthConfig = () => config.auth;
 export const getCredentialsConfig = () => config.credentials;
 export const getSessionsConfig = () => config.sessions;
+export const getMemoryConfig = () => config.memory;
 export const getWorkersConfig = () => config.workers;
 export const getFeaturesConfig = () => config.features;
 export const getRuntimeConfig = () => config.runtime;

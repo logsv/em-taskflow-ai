@@ -1,0 +1,113 @@
+.memory-panel .section-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.memory-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+}
+
+.memory-retention,
+.memory-hint,
+.memory-empty {
+  color: var(--admin-text-muted);
+  font-size: var(--admin-font-size-sm);
+}
+
+.memory-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.memory-filters select,
+.memory-filters input,
+.memory-table select,
+.memory-table textarea {
+  height: var(--admin-input-height);
+  padding: 0 var(--space-2);
+  background: var(--admin-surface-subtle);
+  color: var(--admin-text-primary);
+  border: 1px solid var(--admin-border);
+  border-radius: var(--admin-radius-sm);
+  font-size: var(--admin-font-size-sm);
+}
+
+.memory-filters input {
+  flex: 1;
+  min-width: 200px;
+}
+
+.memory-table textarea {
+  width: 100%;
+  min-height: 64px;
+  padding: var(--space-2);
+  resize: vertical;
+}
+
+.memory-message {
+  padding: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-3);
+  border-radius: var(--admin-radius-sm);
+  font-size: var(--admin-font-size-sm);
+}
+
+.memory-error {
+  color: var(--admin-danger);
+  background: var(--admin-danger-bg);
+  border: 1px solid var(--admin-danger-border);
+}
+
+.memory-notice {
+  color: var(--admin-success);
+  background: var(--admin-success-bg);
+  border: 1px solid var(--admin-success-border);
+}
+
+.memory-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--admin-font-size-sm);
+}
+
+.memory-table th,
+.memory-table td {
+  padding: var(--space-2);
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--admin-border-subtle);
+}
+
+.memory-table th {
+  color: var(--admin-text-muted);
+  font-weight: 500;
+}
+
+.memory-content {
+  width: 45%;
+  color: var(--admin-text-primary);
+}
+
+.memory-actions {
+  display: flex;
+  gap: var(--space-1);
+  justify-content: flex-end;
+  white-space: nowrap;
+}
+
+.memory-pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+  color: var(--admin-text-muted);
+  font-size: var(--admin-font-size-sm);
+}

@@ -177,8 +177,54 @@ describe('PostgreSQL migrations and transactions (integration)', () => {
     expect(await db.getThreadSummary('th_sum')).toEqual({ summary: 'second', summarizedThroughId: 12 });
   });
 
+  it('lists, edits, deletes, expires and re-embeds memories for Admin', async () => {
+    useDb();
+    await pool.query('DELETE FROM chat_memories'); // isolated test database
+    const vec = Array.from({ length: 768 }, (_, i) => (i === 0 ? 1 : 0));
+    const old = await db.insertMemory({ kind: 'fact', subjectType: 'engineer', subjectId: 'mem_alex', content: 'Alex leads 100% of payments work' });
+    const current = await db.supersedeMemory(old.id, { kind: 'fact', subjectType: 'engineer', subjectId: 'mem_alex', content: 'Alex leads payments' });
+    const team = await db.insertMemory({ kind: 'decision', subjectType: 'team', subjectId: 'platform', content: 'Platform ships weekly', embedding: vec, embeddingModel: 'old-model' });
+
+    const active = await db.listMemories({ status: 'active' });
+    expect(active.total).toBe(2);
+    expect(active.memories.map((m) => m.id)).toEqual([team.id, current.id]);
+    const inactive = await db.listMemories({ status: 'inactive' });
+    expect(inactive.memories.map((m) => [m.id, m.supersededBy])).toEqual([[old.id, current.id]]);
+    expect((await db.listMemories({ status: 'all', subjectType: 'team' })).total).toBe(1);
+    expect((await db.listMemories({ status: 'all', search: '100%' })).memories.map((m) => m.id)).toEqual([old.id]);
+    expect((await db.listMemories({ status: 'all', search: 'mem_al' })).total).toBe(2);
+    expect((await db.listMemories({ status: 'active', limit: 1, offset: 1 })).memories.map((m) => m.id)).toEqual([current.id]);
+
+    // Re-embedding: rows with no vector or another model's vector, until each has one.
+    expect(await db.getMemoryStats('nomic-embed-text')).toEqual({ active: 2, inactive: 1, needsEmbedding: 2 });
+    expect((await db.listMemoriesNeedingEmbedding('nomic-embed-text', 10)).map((m) => m.id)).toEqual([current.id, team.id]);
+    expect(await db.setMemoryEmbedding(team.id, 'Platform ships weekly', vec, 'nomic-embed-text')).toBeTrue();
+    expect(await db.setMemoryEmbedding(current.id, 'stale text', vec, 'nomic-embed-text')).toBeFalse();
+    expect((await db.listMemoriesNeedingEmbedding('nomic-embed-text', 10)).map((m) => m.id)).toEqual([current.id]);
+
+    // Edit in place: new text, its vector, found by keywords; inactive rows cannot be edited.
+    const edited = await db.editMemory(current.id, { kind: 'decision', content: 'Alex leads the auth rewrite', embedding: vec, embeddingModel: 'nomic-embed-text' });
+    expect([edited.kind, edited.content, edited.embeddingModel]).toEqual(['decision', 'Alex leads the auth rewrite', 'nomic-embed-text']);
+    expect((await db.searchMemoriesByText('auth rewrite', 5)).map((m) => m.id)).toEqual([current.id]);
+    expect(await db.editMemory(old.id, { content: 'x' })).toBeNull();
+
+    // Delete takes the earlier versions too.
+    expect((await db.deleteMemory(current.id)).sort()).toEqual([old.id, current.id].sort());
+    expect(await db.deleteMemory(current.id)).toEqual([]);
+
+    // Retention.
+    const stale = await db.insertMemory({ kind: 'fact', subjectType: 'general', content: 'An old fact' });
+    const gone = await db.insertMemory({ kind: 'fact', subjectType: 'general', content: 'A retracted fact' });
+    await db.invalidateMemory(gone.id);
+    await pool.query("UPDATE chat_memories SET created_at = NOW() - INTERVAL '400 days' WHERE id = $1", [stale.id]);
+    await pool.query("UPDATE chat_memories SET invalidated_at = NOW() - INTERVAL '40 days' WHERE id = $1", [gone.id]);
+    expect(await db.purgeExpiredMemories({ retentionDays: 365, historyDays: 30 })).toEqual({ expired: 1, history: 1 });
+    expect((await db.listMemories({ status: 'all' })).memories.map((m) => m.id)).toEqual([team.id]);
+  });
+
   it('stores episodic memories and finds them by meaning, keywords and subject', async () => {
     useDb();
+    await pool.query('DELETE FROM chat_memories'); // isolated test database
     const vec = (hot) => Array.from({ length: 768 }, (_, i) => (i === hot ? 1 : 0));
     const growth = await db.insertMemory({
       kind: 'fact', subjectType: 'engineer', subjectId: 'mem_alex', content: 'Alex wants to lead the payments API redesign',
