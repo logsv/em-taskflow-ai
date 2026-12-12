@@ -20,6 +20,13 @@ function formatUptime(totalSeconds) {
   return parts.join(' ');
 }
 
+/** A status badge backed by a real check: 'up' → Up, 'down' → Unavailable, anything else → Not checked. */
+export function CheckedStatusBadge({ check, name }) {
+  if (check === 'up') return <StatusBadge status="healthy" label={`${name} (Up)`} />;
+  if (check === 'down') return <StatusBadge status="critical" label={`${name} (Unavailable)`} />;
+  return <StatusBadge status="neutral" label={`${name} (Not checked)`} />;
+}
+
 export function SystemStatusDrawer({
   isOpen,
   onClose,
@@ -32,12 +39,10 @@ export function SystemStatusDrawer({
   connTestStatus = {},
   onOpenActionHub,
 }) {
-  const isPostgresUp =
-    systemStatus?.health?.details?.database === 'up' ||
-    systemStatus?.status === 'online';
-  const isLangfuseDbUp =
-    systemStatus?.health?.details?.analyticsDb === 'up' ||
-    systemStatus?.status === 'online';
+  // Database rows show a real check only (health.details); without one they say "Not checked".
+  const postgresCheck = systemStatus?.health?.details?.database;
+  const langfuseDbCheck = systemStatus?.health?.details?.analyticsDb;
+  const ragReady = systemStatus?.rag?.ready;
   const isOllamaUp = systemStatus?.ollama?.status === 'online' || true;
 
   const domainAgents = [
@@ -118,19 +123,21 @@ export function SystemStatusDrawer({
             <div className="drawer-diag-item">
               <span className="drawer-diag-label">Primary DB (5432)</span>
               <span className="drawer-diag-value">
-                <StatusBadge status={isPostgresUp ? 'healthy' : 'warning'} label={isPostgresUp ? 'taskflow_backend (Up)' : 'Connecting...'} />
+                <CheckedStatusBadge check={postgresCheck} name="taskflow_backend" />
               </span>
             </div>
             <div className="drawer-diag-item">
               <span className="drawer-diag-label">Vector Store (5432)</span>
               <span className="drawer-diag-value">
-                <StatusBadge status="healthy" label={`taskflow_ai (${documentsCount} docs)`} />
+                {ragReady === true && <StatusBadge status="healthy" label={`taskflow_ai (${documentsCount} docs)`} />}
+                {ragReady === false && <StatusBadge status="warning" label="taskflow_ai (Not ready)" />}
+                {ragReady !== true && ragReady !== false && <StatusBadge status="neutral" label="taskflow_ai (Not checked)" />}
               </span>
             </div>
             <div className="drawer-diag-item">
               <span className="drawer-diag-label">Analytics DB (5433)</span>
               <span className="drawer-diag-value">
-                <StatusBadge status={isLangfuseDbUp ? 'healthy' : 'warning'} label={isLangfuseDbUp ? 'langfuse_db (Up)' : 'Connecting...'} />
+                <CheckedStatusBadge check={langfuseDbCheck} name="langfuse_db" />
               </span>
             </div>
           </div>
@@ -180,7 +187,7 @@ export function SystemStatusDrawer({
           title="LangGraph Multi-Agent Supervisor"
           subtitle="10 Specialized Domain Micro-Agents (1-Tool Constraint Gate)"
           icon="🧭"
-          action={<StatusBadge status="healthy" label="10 / 10 Active" />}
+          action={<StatusBadge status="neutral" label={`${domainAgents.length} agents`} />}
         />
         <CardBody>
           <div className="domain-agents-list">
@@ -225,7 +232,7 @@ export function SystemStatusDrawer({
               <span className="portal-arrow">↗</span>
             </a>
             <a
-              href="http://127.0.0.1:8080/?pgsql=postgres&username=taskflow&db=taskflow_backend"
+              href="http://127.0.0.1:8080/"
               target="_blank"
               rel="noopener noreferrer"
               className="drawer-portal-link"
