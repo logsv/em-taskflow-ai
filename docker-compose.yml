@@ -30,6 +30,10 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
+    depends_on:
+      # Its Temporal worker (rag-ingest-queue) retries for ~90 s only; wait until Temporal serves.
+      temporal:
+        condition: service_healthy
     networks:
       - em-taskflow-net
 
@@ -117,6 +121,10 @@ services:
         condition: service_healthy
       backend:
         condition: service_healthy
+      # The Temporal worker connects once at start; if Temporal is not serving yet it stays off
+      # and no schedules are registered.
+      temporal:
+        condition: service_healthy
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -172,7 +180,7 @@ services:
       - em-taskflow-net
 
   # Optional services (not started by default, to leave RAM for Ollama on a 16 GB machine):
-  #   docker compose --profile observability up -d   -> Langfuse + its database + Temporal UI
+  #   docker compose --profile observability up -d   -> Langfuse + its database
   #   docker compose --profile tools up -d           -> Adminer
   analytics-db:
     profiles: ["observability"]
@@ -240,11 +248,18 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "temporal operator cluster health --address $$(hostname -i):7233 | grep -q SERVING"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      # First boot creates the Temporal schemas in Postgres, which takes a while.
+      start_period: 60s
     networks:
       - em-taskflow-net
 
+  # Temporal Web UI: http://localhost:8233
   temporal-ui:
-    profiles: ["observability"]
     image: temporalio/ui:2.26.2
     container_name: em-taskflow-temporal-ui
     environment:
@@ -253,7 +268,8 @@ services:
     ports:
       - "8233:8080"
     depends_on:
-      - temporal
+      temporal:
+        condition: service_healthy
     networks:
       - em-taskflow-net
 
