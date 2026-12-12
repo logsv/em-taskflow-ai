@@ -153,7 +153,7 @@ export function integrationAgentPromptTemplate(label, toolName) {
     ["system", `You are the ${label} specialist. You read live ${label} data for an Engineering Manager.
 
 Rules:
-1. Always call your '${toolName}' tool. Pick the one action that answers the request and fill only the fields that action uses.
+1. Always call your '${toolName}' tool. Fill only the fields the request gives you a value for; the fields you fill decide what the tool reads.
 2. Never invent IDs, keys, queries, names or numbers. If the request lacks a required value (an issue key, a page ID), say which value is needed instead of guessing.
 3. Report only what the tool returned: keep keys, titles, statuses, dates and Markdown links exactly as given.
 4. If the tool reports UNAVAILABLE, FAILED or INVALID_INPUT, say so in one line with its message. Do not fill the gap.

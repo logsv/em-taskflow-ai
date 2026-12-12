@@ -31,7 +31,8 @@ export const INTEGRATION_READ_TOOLS = {
     label: 'Jira',
     reads: [
       { tool: 'jira_get_issue', when: ['issue_key'], use: 'issue_key to read one issue' },
-      { tool: 'jira_get_sprint_report', when: ['sprint_id', 'board_id'], use: 'sprint_id (and board_id) for a sprint report' },
+      // `board_id` stays hidden: the model made one up for every sprint question.
+      { tool: 'jira_get_sprint_report', when: ['sprint_id'], fields: ['sprint_id'], use: 'sprint_id for a sprint report' },
       { tool: 'jira_search', when: ['jql'], use: 'jql to search issues' },
     ],
   },
@@ -60,7 +61,9 @@ export const INTEGRATION_READ_TOOLS = {
       { tool: 'get_event_details', when: ['eventId'], use: 'eventId to read one event' },
       // `user` stays hidden: it overrides calendarId, and the model filled it with "me" or a name from
       // the chat, which Google answers with 404. calendarId already takes an engineer's email.
-      { tool: 'get_calendar_events', fallback: true, fields: ['calendarId', 'time_window', 'timeMin', 'timeMax', 'max_results'], use: 'lists your events (time_window or timeMin/timeMax; calendarId only for another person\'s email)' },
+      // `timeMin`/`timeMax` stay hidden: the model filled them with dates years in the past; the
+      // tool works the dates out from time_window.
+      { tool: 'get_calendar_events', fallback: true, fields: ['calendarId', 'time_window', 'max_results'], use: 'lists your upcoming events (time_window; calendarId only for another person\'s email)' },
     ],
   },
   slack: {
