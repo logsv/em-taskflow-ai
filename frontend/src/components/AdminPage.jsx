@@ -182,39 +182,52 @@ export function ServiceCatalog({ services }) {
     <>
       <div className="section-header">
         <div>
-          <h2>🚀 Readymade External Service Hub</h2>
-          <p className="section-subdesc">One-click external observability, database, and telemetry services for EM TaskFlow AI.</p>
+          <h2>Services</h2>
+          <p className="section-subdesc">Local tools are checked from the backend. Cloud tools are links only.</p>
         </div>
         {probed.length > 0 && (
           <span className="section-badge">{onlineCount} of {probed.length} online</span>
         )}
       </div>
-      <div className="service-grid">
-        {SERVICE_CATALOG.map((svc) => {
-          const status = svc.checked ? probedStatus(services, svc.key) : null;
-          return (
-            <div key={svc.key} className={`service-card ${svc.cardClass}`} data-testid={`service-${svc.key}`}>
-              <div className="card-top">
-                <span className="service-icon">{svc.icon}</span>
-                {status && (
-                  <span
-                    className={`status-dot ${status === 'online' ? 'status-online' : 'status-offline'}`}
-                    role="img"
-                    aria-label={status === 'online' ? 'Online' : 'Offline'}
-                    title={status === 'online' ? 'Online' : 'Offline'}
-                  ></span>
-                )}
-              </div>
-              <h3>{svc.title}</h3>
-              <p className="service-url">{svc.url}</p>
-              <p className="service-desc">{svc.desc}</p>
-              <a href={svc.href} target="_blank" rel="noopener noreferrer" className="launch-btn">
-                {svc.cta}
-              </a>
-            </div>
-          );
-        })}
-      </div>
+      <table className="service-table">
+        <thead>
+          <tr>
+            <th>Service</th>
+            <th>Status</th>
+            <th aria-label="Open" />
+          </tr>
+        </thead>
+        <tbody>
+          {SERVICE_CATALOG.map((svc) => {
+            const status = svc.checked ? probedStatus(services, svc.key) : null;
+            return (
+              <tr key={svc.key} data-testid={`service-${svc.key}`}>
+                <td>
+                  <div className="service-table-name">{svc.title}</div>
+                  <div className="service-url">{svc.url}</div>
+                </td>
+                <td className="service-table-status">
+                  {status ? (
+                    <>
+                      <span
+                        className={`status-dot ${status === 'online' ? 'status-online' : 'status-offline'}`}
+                        role="img"
+                        aria-label={status === 'online' ? 'Online' : 'Offline'}
+                      ></span>
+                      <span>{status === 'online' ? 'Online' : 'Offline'}</span>
+                    </>
+                  ) : (
+                    <span className="service-table-muted">{svc.checked ? 'Checking…' : 'Not checked'}</span>
+                  )}
+                </td>
+                <td className="service-table-open">
+                  <a href={svc.href} target="_blank" rel="noopener noreferrer">Open ↗</a>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </>
   );
 }
@@ -224,6 +237,73 @@ export function storageCheckText(value, label) {
   if (value === 'up') return `${label} (Connected)`;
   if (value === 'down') return `${label} (Unavailable)`;
   return `${label} (Not checked)`;
+}
+
+/** Integrations a chat question can need. Status comes only from a connection test. */
+export const INTEGRATIONS = [
+  { key: 'jira', label: 'Jira' },
+  { key: 'github', label: 'GitHub' },
+  { key: 'notion', label: 'Notion' },
+  { key: 'googleCalendar', label: 'Google Calendar' },
+  { key: 'slack', label: 'Slack' },
+];
+
+function integrationState(result) {
+  if (!result) return { text: 'Not tested', tone: 'muted' };
+  if (result.loading) return { text: 'Testing…', tone: 'muted' };
+  if (result.success) return { text: 'Connected', tone: 'online' };
+  return { text: 'Not responding', tone: 'offline', detail: result.message || null };
+}
+
+/**
+ * Admin → Integrations: one row per tool with its tested status, a Test button and a way to set
+ * it up. This is where tool health lives; the chat view only asks to connect when a question
+ * needs a tool.
+ */
+export function IntegrationsPanel({ connTestStatus = {}, onTest, onTestAll, isTestingAll = false, onSetUp }) {
+  return (
+    <section className="admin-section">
+      <div className="section-header">
+        <div>
+          <h2>Integrations</h2>
+          <p className="section-subdesc">Each status comes from a live connection test.</p>
+        </div>
+        <button type="button" className="link-btn" onClick={onTestAll} disabled={isTestingAll}>
+          {isTestingAll ? 'Testing…' : 'Test all'}
+        </button>
+      </div>
+      <table className="service-table">
+        <thead>
+          <tr>
+            <th>Tool</th>
+            <th>Status</th>
+            <th aria-label="Actions" />
+          </tr>
+        </thead>
+        <tbody>
+          {INTEGRATIONS.map(({ key, label }) => {
+            const st = integrationState(connTestStatus[key]);
+            return (
+              <tr key={key} data-testid={`integration-${key}`}>
+                <td className="service-table-name">{label}</td>
+                <td className="service-table-status">
+                  {st.tone !== 'muted' && (
+                    <span className={`status-dot ${st.tone === 'online' ? 'status-online' : 'status-offline'}`} aria-hidden="true"></span>
+                  )}
+                  <span className={st.tone === 'muted' ? 'service-table-muted' : ''}>{st.text}</span>
+                  {st.detail && <div className="service-table-muted">{st.detail}</div>}
+                </td>
+                <td className="service-table-open">
+                  <button type="button" className="link-btn" onClick={() => onTest?.(key)} disabled={connTestStatus[key]?.loading}>Test</button>
+                  <button type="button" className="link-btn" onClick={() => onSetUp?.(key)}>Set up</button>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </section>
+  );
 }
 
 function AdminPage({ onBackToChat }) {
@@ -1231,6 +1311,14 @@ function AdminPage({ onBackToChat }) {
     });
   }, [teamMembers, teamSearchQuery, teamTrackFilter]);
 
+  // Opening Integrations runs the connection tests once, so every status shown is a real one.
+  const integrationsTested = useRef(false);
+  useEffect(() => {
+    if (activeTab !== 'integrations' || integrationsTested.current) return;
+    integrationsTested.current = true;
+    handleTestAllConnections();
+  }, [activeTab]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const handleMainTabChange = (mainTabId) => {
     if (mainTabId === 'overview') switchTab('overview');
     else if (mainTabId === 'people') switchTab('team');
@@ -1266,23 +1354,31 @@ function AdminPage({ onBackToChat }) {
     >
       <div className="admin-container">
         {/* TAB 1: OVERVIEW & DORA PRODUCTIVITY */}
+        {activeTab === 'integrations' && (
+          <IntegrationsPanel
+            connTestStatus={connTestStatus}
+            onTest={handleTestConnection}
+            onTestAll={handleTestAllConnections}
+            isTestingAll={isTestingAll}
+            onSetUp={() => switchTab('settings')}
+          />
+        )}
+
         {activeTab === 'overview' && (
           <section className="admin-section">
             <div className="section-header">
               <div>
-                <h2>📊 EM Engineering Productivity & DORA Matrix</h2>
-                <p className="section-subdesc">
-                  Google Cloud DORA 2024 State of DevOps Rubric tracking lead time, deployment frequency, MTTR, and code rework rate.
-                </p>
+                <h2>Team metrics</h2>
+                <p className="section-subdesc">Delivery metrics read live from GitHub.</p>
               </div>
-              <div className="section-header-actions">
-                <span className={`pill-badge badge-${(doraMetrics?.rating || 'none').toLowerCase()}`}>
-                  {doraMetrics?.rating ? `${doraMetrics.rating} TIER` : 'TIER n/a'}
-                </span>
-              </div>
+              {doraMetrics?.rating && (
+                <div className="section-header-actions">
+                  <span className={`pill-badge badge-${doraMetrics.rating.toLowerCase()}`}>{doraMetrics.rating} tier</span>
+                </div>
+              )}
             </div>
 
-            <DoraTiles doraMetrics={doraMetrics} />
+            <DoraTiles doraMetrics={doraMetrics} onSetUp={() => switchTab('integrations')} />
 
             <HealthTrendChart />
 

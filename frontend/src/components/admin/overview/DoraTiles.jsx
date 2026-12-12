@@ -12,8 +12,28 @@ export const DORA_TILES = [
   { key: 'code_churn_rate', icon: '🔄', label: 'Code Churn Rate' },
 ];
 
-/** DORA + delivery tiles for the Admin overview. Shows n/a / NO DATA / NOT MEASURED, never defaults. */
-export function DoraTiles({ doraMetrics }) {
+/**
+ * DORA + delivery tiles for the Admin overview. Shows n/a / NO DATA / NOT MEASURED, never defaults.
+ * When no tile is measured, one line says so instead of a grid of n/a.
+ */
+export function DoraTiles({ doraMetrics, onSetUp }) {
+  const anyMeasured = DORA_TILES.some(({ key }) => {
+    const m = doraMetrics?.metrics?.[key];
+    return m && m.value !== null && m.value !== undefined;
+  });
+  if (!anyMeasured) {
+    return (
+      <p className="section-subdesc dora-empty">
+        No delivery metrics yet. They need GitHub deployment and pull request data.
+        {onSetUp && (
+          <>
+            {' '}
+            <button type="button" className="link-btn" onClick={onSetUp}>Check integrations</button>
+          </>
+        )}
+      </p>
+    );
+  }
   return (
     <>
     <div className="dora-metrics-grid">
