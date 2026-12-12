@@ -9,6 +9,7 @@ import { initializeIngest } from './rag/index.js';
 import { initSemanticCache } from './cache/semanticCache.js';
 import { initFactMatrixRedis } from './services/sessionFactMatrix.js';
 import db from './db/index.js';
+import settingsService from './services/settingsService.js';
 import { attachRequestContext, createRateLimiter } from './middleware/hardening.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { background } from './core/safe.js';
@@ -111,6 +112,15 @@ async function startServer() {
       info('Database service initialized at startup');
     } catch (e) {
       warn('Database initialization failed', { err: e.message });
+    }
+
+    // Load integration tokens saved in Admin → Settings before the first request, so chat does not
+    // report an integration as "not set up" until someone opens the Admin page.
+    try {
+      await settingsService.initialize();
+      info('Stored settings loaded at startup');
+    } catch (e) {
+      warn('Loading stored settings failed; .env values are used', { err: e.message });
     }
 
     try {

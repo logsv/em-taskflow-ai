@@ -69,10 +69,12 @@ export async function getGithubOAuthStatus() {
 
 export async function disconnectGithubOAuth() {
   const provider = new GithubOAuthProvider();
+  const revoked = await provider.revokeGrant();
   await provider.invalidateCredentials();
   await closeGithubMcp();
   return {
     status: 'disconnected',
     authorized: false,
+    revokedAtProvider: revoked,
   };
 }

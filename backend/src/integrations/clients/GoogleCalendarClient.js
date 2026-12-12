@@ -6,6 +6,8 @@
 
 import { BaseIntegrationClient } from './BaseIntegrationClient.js';
 import settingsService from '../../services/settingsService.js';
+import { swallow } from '../../core/safe.js';
+import { getGoogleOAuthAccess } from '../../mcp/googleOAuthProvider.js';
 
 export class GoogleCalendarClient extends BaseIntegrationClient {
   constructor() {
@@ -27,6 +29,19 @@ export class GoogleCalendarClient extends BaseIntegrationClient {
     const authHeader = isOAuth ? (apiKey.startsWith('Bearer ') ? apiKey : `Bearer ${apiKey}`) : '';
 
     return { apiKey, calendarId, isOAuth, authHeader };
+  }
+
+  /**
+   * Credentials for data calls: the API key / pasted token from settings or .env wins; without one,
+   * a connected Google OAuth token is used (Admin → Settings → Connect with Google).
+   * @param {Record<string, any>} overrides
+   */
+  async resolveCredentials(overrides = {}) {
+    const creds = this.getCredentials(overrides);
+    if (creds.apiKey || overrides.apiKey !== undefined || overrides.token !== undefined) return creds;
+    const access = await getGoogleOAuthAccess().catch(swallow('integrations.clients.GoogleCalendarClient.oauthToken', null));
+    if (access?.status !== 'connected') return creds;
+    return { ...creds, apiKey: access.accessToken, isOAuth: true, authHeader: `Bearer ${access.accessToken}`, authMode: 'oauth' };
   }
 
   /**
@@ -81,7 +96,7 @@ export class GoogleCalendarClient extends BaseIntegrationClient {
    * @param {Record<string, any>} options
    */
   async getEvents(targetCalendarId = 'primary', options = {}) {
-    const { apiKey, calendarId: defaultCalId, isOAuth, authHeader } = this.getCredentials(options);
+    const { apiKey, calendarId: defaultCalId, isOAuth, authHeader } = await this.resolveCredentials(options);
     if (!apiKey) return [];
 
     const effectiveCalId = targetCalendarId || defaultCalId || 'primary';
@@ -116,7 +131,7 @@ export class GoogleCalendarClient extends BaseIntegrationClient {
    * @param {Record<string, any>} options
    */
   async getEventDetails(eventId, targetCalendarId = 'primary', options = {}) {
-    const { apiKey, calendarId: defaultCalId, isOAuth, authHeader } = this.getCredentials(options);
+    const { apiKey, calendarId: defaultCalId, isOAuth, authHeader } = await this.resolveCredentials(options);
     if (!apiKey || !eventId) return null;
 
     const effectiveCalId = targetCalendarId || defaultCalId || 'primary';
@@ -140,7 +155,7 @@ export class GoogleCalendarClient extends BaseIntegrationClient {
    * @param {Record<string, any>} options
    */
   async createEvent(eventData, targetCalendarId = 'primary', options = {}) {
-    const { apiKey, calendarId: defaultCalId, isOAuth, authHeader } = this.getCredentials(options);
+    const { apiKey, calendarId: defaultCalId, isOAuth, authHeader } = await this.resolveCredentials(options);
     if (!apiKey) throw new Error('Google Calendar API token or key unconfigured');
 
     const effectiveCalId = targetCalendarId || defaultCalId || 'primary';

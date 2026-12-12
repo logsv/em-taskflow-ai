@@ -22,7 +22,7 @@ function formatUptime(totalSeconds) {
   return parts.join(' ');
 }
 
-const OAUTH_PROVIDERS = ['jira', 'github', 'notion'];
+const OAUTH_PROVIDERS = ['jira', 'github', 'notion', 'google'];
 const OAUTH_PANEL_STYLE = {
   marginTop: 'var(--space-3)',
   padding: 'var(--space-3)',
@@ -32,7 +32,7 @@ const OAUTH_PANEL_STYLE = {
 };
 const OAUTH_PANEL_HEADER_STYLE = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-2)' };
 const OAUTH_PANEL_FIELDS_STYLE = { marginTop: 'var(--space-2)', display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' };
-const OAUTH_LABELS = { jira: 'Atlassian Jira', github: 'GitHub', notion: 'Notion' };
+const OAUTH_LABELS = { jira: 'Atlassian Jira', github: 'GitHub', notion: 'Notion', google: 'Google' };
 const OAUTH_FAILURE_REASONS = {
   denied: 'authorization was declined at the provider',
   missing_code: 'the provider did not return an authorization code',
@@ -71,6 +71,7 @@ export function OAuthConnectPanel({
   onDisconnect,
   connectedDetail,
   setupHint,
+  credentialsFromEnv = false,
 }) {
   const oauthStatus = status?.oauthStatus || 'disconnected';
   const remoteStatus = status?.remoteMcp?.status;
@@ -118,7 +119,10 @@ export function OAuthConnectPanel({
           ⚠️ {label} OAuth token expired and could not be refreshed. Disconnect and connect again.
         </div>
       )}
-      {!connected && (
+      {!connected && credentialsFromEnv && (
+        <div className="input-hint" data-testid={`oauth-env-client-${provider}`}>{setupHint}</div>
+      )}
+      {!connected && !credentialsFromEnv && (
         <div className="oauth-panel-fields" style={OAUTH_PANEL_FIELDS_STYLE}>
           <div className="form-row">
             <div className="form-group flex-2">
@@ -2247,6 +2251,17 @@ function AdminPage({ onBackToChat }) {
                         {connTestStatus.googleCalendar.latencyMs ? ` (${connTestStatus.googleCalendar.latencyMs}ms)` : ''}
                       </div>
                     )}
+
+                    {renderOAuthPanel('google', {
+                      title: 'Google Calendar OAuth',
+                      description: 'Reads private calendars with a refreshable token. An API key above still takes precedence.',
+                      credentialsFromEnv: true,
+                      setupHint: (
+                        <>
+                          ℹ️ One-time setup: create an OAuth client (type Web application) in Google Cloud Console with redirect URI <code>http://localhost:4000/api/v1/mcp/google/oauth/callback</code>, then set <code>GOOGLE_OAUTH_CLIENT_ID</code> and <code>GOOGLE_OAUTH_CLIENT_SECRET</code> in <code>backend/.env</code> and click Connect. See docs/mcp-integrations/auth-setup.md.
+                        </>
+                      ),
+                    })}
                   </div>
 
                   {/* Tool 5: Slack Workspace & Bot */}

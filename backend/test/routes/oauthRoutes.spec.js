@@ -26,6 +26,7 @@ describe('MCP OAuth routes (/mcp/<provider>/oauth/*)', () => {
     request = supertest(app);
 
     db = stubOAuthStoreDb(sinon);
+    sinon.stub(axios, 'delete').resolves({ status: 204 });
     settings = {
       llm: {},
       mcp: {
@@ -91,6 +92,21 @@ describe('MCP OAuth routes (/mcp/<provider>/oauth/*)', () => {
         expect(missing.headers.location).toBe(`http://localhost:3000/admin?tab=settings&${provider}_oauth=error&reason=missing_code`);
       });
 
+      it('a declined zero-setup MCP connection is ended too and returns to chat', async () => {
+        db.pending.set(`${provider}_mcp`, { provider: `${provider}_mcp`, state_hash: 'h', code_verifier_enc: null, authorization_url: 'u', return_to: 'chat', created_at: new Date() });
+        const denied = await request.get(`/api/v1/mcp/${provider}/oauth/callback`).query({ error: 'access_denied' });
+        expect(denied.headers.location).toBe(`http://localhost:3000/oauth/done?provider=${provider}&${provider}_oauth=error&reason=denied`);
+        expect(db.pending.has(`${provider}_mcp`)).toBeFalse();
+      });
+
+      it('a callback without a code ends the pending request and returns where it started', async () => {
+        await request.get(`/api/v1/mcp/${provider}/oauth/start`).query({ return_to: 'chat' });
+        expect(db.pending.has(provider)).toBeTrue();
+        const missing = await request.get(`/api/v1/mcp/${provider}/oauth/callback`).query({ state: 'anything' });
+        expect(missing.headers.location).toBe(`http://localhost:3000/oauth/done?provider=${provider}&${provider}_oauth=error&reason=missing_code`);
+        expect(db.pending.has(provider)).toBeFalse();
+      });
+
       it('a connection started from chat returns to /oauth/done on success, failure and decline', async () => {
         const start = await request.get(`/api/v1/mcp/${provider}/oauth/start`).query({ return_to: 'chat' });
         expect(db.pending.get(provider).return_to).toBe('chat');
@@ -135,5 +151,37 @@ describe('MCP OAuth routes (/mcp/<provider>/oauth/*)', () => {
     const res = await request.get('/api/v1/mcp/github/oauth/start');
     expect(res.status).toBe(400);
     expect(res.body.error).toContain('Missing GitHub OAuth App Client ID');
+  });
+});
+
+describe('Google Calendar OAuth routes', () => {
+  let request;
+  let savedEnv;
+
+  beforeEach(() => {
+    savedEnv = { ...process.env };
+    process.env.FRONTEND_URL = 'http://localhost:3000';
+    process.env.GOOGLE_OAUTH_CLIENT_ID = 'g-id';
+    process.env.GOOGLE_OAUTH_CLIENT_SECRET = 'g-secret';
+    const app = express();
+    app.use(express.json());
+    app.use('/api/v1', v1Router);
+    request = supertest(app);
+    stubOAuthStoreDb(sinon);
+    sinon.stub(settingsService, 'getCachedSettings').returns({ mcp: {} });
+  });
+
+  afterEach(() => {
+    sinon.restore();
+    process.env = savedEnv;
+  });
+
+  it('is wired to start, callback and status', async () => {
+    const start = await request.get('/api/v1/mcp/google/oauth/start');
+    expect(start.status).not.toBe(404);
+    const callback = await request.get('/api/v1/mcp/google/oauth/callback').query({ code: 'c', state: 'forged' });
+    expect(callback.headers.location).toBe('http://localhost:3000/admin?tab=settings&google_oauth=error&reason=invalid_state');
+    const status = await request.get('/api/v1/mcp/google/oauth/status');
+    expect(status.status).not.toBe(404);
   });
 });

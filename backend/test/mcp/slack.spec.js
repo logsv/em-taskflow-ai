@@ -225,3 +225,17 @@ describe('Slack MCP Tool Integration & Agent Harness Specs', () => {
     });
   });
 });
+
+describe('SlackClient.postMessage without a token', () => {
+  let savedEnv;
+  beforeEach(() => { savedEnv = { ...process.env }; delete process.env.SLACK_BOT_TOKEN; });
+  afterEach(() => { process.env = savedEnv; });
+
+  it('reports the message as not sent instead of a simulated delivery', async () => {
+    const { slackClient } = await import('../../src/integrations/clients/SlackClient.js');
+    const res = await slackClient.postMessage('#eng', 'hello', { botToken: '' });
+    expect(res).toEqual(jasmine.objectContaining({ ok: false, status: 'UNAVAILABLE', reason: 'SLACK_NOT_CONFIGURED' }));
+    expect(res.ts).toBeUndefined();
+    expect(res.simulated).toBeUndefined();
+  });
+});
