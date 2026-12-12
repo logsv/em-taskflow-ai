@@ -463,6 +463,8 @@ export async function harvestDoraAndDeliveryActivity(params = {}) {
             id: `#${pr.number}`,
             title: pr.title,
             author: pr.user?.login || 'engineer',
+            // Who the review is waiting on; empty when nobody was asked.
+            reviewers: (Array.isArray(pr.requested_reviewers) ? pr.requested_reviewers : []).map((r) => r?.login).filter(Boolean),
             waitHours,
             isStalled,
             url: pr.html_url,
@@ -667,14 +669,19 @@ export async function synthesizeAuditAndActionItemsActivity(params = {}) {
         score -= pr.waitHours > 36.0 ? 10 : 5;
         const rawPrId = String(pr.number || pr.id || 'unknown').replace(/^#/, '').trim();
         const prCleanId = rawPrId.replace(/[^a-zA-Z0-9_-]/g, '_');
+        // The next step depends on whether anyone was asked to review: nudge that reviewer, or
+        // request one. Never "ping" the PR's own author about their own review.
+        const reviewer = Array.isArray(pr.reviewers) && pr.reviewers.length > 0 ? pr.reviewers[0] : null;
         actionItems.push({
           id: `act_pr_${prCleanId}`,
           title: `Stalled PR #${prCleanId}: ${pr.title || 'Untitled PR'}`.trim(),
-          description: `PR has been waiting for review for ${pr.waitHours} hours (SLA is <24 hours).`,
+          description: reviewer
+            ? `PR has been waiting for review from @${reviewer} for ${pr.waitHours} hours (SLA is <24 hours).`
+            : `PR has been waiting for review for ${pr.waitHours} hours (SLA is <24 hours). No reviewer is assigned.`,
           category: 'DELIVERY',
           severity: pr.waitHours > 36.0 ? 'CRITICAL' : 'WARNING',
-          suggestedAction: `Ping code reviewers on Slack or reassign review to unblock merge queue.`,
-          assigneeName: pr.author || 'unassigned',
+          suggestedAction: reviewer ? `Nudge @${reviewer}` : 'Request a reviewer',
+          assigneeName: reviewer || pr.author || 'unassigned',
           externalReference: { source: 'github', id: `#${prCleanId}`, url: pr.url || null },
         });
       }

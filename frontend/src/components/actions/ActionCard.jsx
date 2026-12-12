@@ -38,9 +38,15 @@ export function ActionCard({
     item.suggestedAction?.toLowerCase().includes('nudge') ||
     item.suggestedAction?.toLowerCase().includes('sync');
 
+  // A PR with no reviewer: the next step is on GitHub (request a review), so open the PR.
+  const prUrl = item.externalReference?.source === 'github' ? item.externalReference?.url : null;
+  const opensPullRequest = !isSlackNudgeSuggested && !!prUrl;
+
   const handlePrimaryCTA = (e) => {
     e.stopPropagation();
-    if (isSlackNudgeSuggested && item.assigneeName) {
+    if (opensPullRequest) {
+      window.open(prUrl, '_blank', 'noopener,noreferrer');
+    } else if (isSlackNudgeSuggested && item.assigneeName) {
       onNudge(item);
     } else if (item.status === 'PENDING') {
       onUpdateStatus(item, 'IN_PROGRESS');
@@ -54,7 +60,10 @@ export function ActionCard({
   let primaryBtnLabel = 'Review Action';
   let primaryBtnIcon = '👁️';
 
-  if (isSlackNudgeSuggested && item.assigneeName) {
+  if (opensPullRequest) {
+    primaryBtnLabel = item.suggestedAction?.length < 20 ? item.suggestedAction : 'Open PR';
+    primaryBtnIcon = '↗';
+  } else if (isSlackNudgeSuggested && item.assigneeName) {
     const firstName = item.assigneeName.split(' ')[0];
     primaryBtnLabel = item.suggestedAction?.length < 20 ? item.suggestedAction : `Ping @${firstName}`;
     primaryBtnIcon = '💬';
