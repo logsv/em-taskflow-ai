@@ -159,6 +159,22 @@ describe('Integration gate before tools run', () => {
     expect(db.pending.get('github').return_to).toBe('chat');
   });
 
+  it('adds what the user told us before to the connect prompt, and nothing when there is none', async () => {
+    sinon.stub(settingsService, 'getCachedSettings').returns({ mcp: { github: { owner: 'acme', repo: 'web', oauth: { clientId: 'gh-id', clientSecret: 'gh-secret' } }, jira: {}, notion: {} } });
+    spyOn(doraMetricsTool, 'invoke').and.resolveTo({ status: 'SUCCESS', data: { summary: 'should not run' } });
+    const { default: service } = await import('../../src/services/agentService.js');
+    const notes = '**From your earlier notes** (what you told me before, not live data):\n- 2026-12-01: The platform team moves to weekly releases in March.';
+    const d = { reasons: [], ragMode: 'baseline', toolsUsed: [], provenance: [] };
+    const res = await service.runEnforcedPolicy('what are our DORA metrics', { domains: ['dora'], must_use_tools: true, allow_rag: false, confidence: 0.9 }, d, { rememberedNotes: notes });
+    expect(res.answer).toBe(`I need GitHub to answer this.\n\n${notes}`);
+    expect(d.reasons).toContain('remembered_notes_shown');
+
+    const plain = { reasons: [], ragMode: 'baseline', toolsUsed: [], provenance: [] };
+    const res2 = await service.runEnforcedPolicy('what are our DORA metrics', { domains: ['dora'], must_use_tools: true, allow_rag: false, confidence: 0.9 }, plain, { rememberedNotes: '  ' });
+    expect(res2.answer).toBe('I need GitHub to answer this.');
+    expect(plain.reasons).not.toContain('remembered_notes_shown');
+  });
+
   it('still runs the tools when another needed integration is usable, and returns the connect prompt', async () => {
     sinon.stub(settingsService, 'getCachedSettings').returns({ mcp: { github: { token: 'ghp_static', owner: 'acme', repo: 'web' }, jira: { oauth: { clientId: 'jira-id' } }, notion: {} } });
     const delivery = spyOn(deliveryBottlenecksTool, 'invoke').and.resolveTo({ status: 'SUCCESS', data: { summary: 'Delivery: 2 PRs open' } });
