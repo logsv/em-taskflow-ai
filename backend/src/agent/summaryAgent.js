@@ -20,6 +20,7 @@ import { SUMMARY_AGENT_SYSTEM_PROMPT } from './prompts.js';
 export const COMPOSED_PATHS = new Set(['capability-pipeline', 'integration-supervisor']);
 
 const MAX_EVIDENCE_CHARS = 12000;
+const MAX_NOTES_CHARS = 1500;
 
 let testLlm = null;
 /** Test hook: the LLM call to use under NODE_ENV=test (null: summary agent skipped in tests). */
@@ -78,11 +79,13 @@ export function renderSummary(value, preserved) {
  * @param {string} args.query
  * @param {string} args.draft the deterministic answer the path produced (domain-agent summaries)
  * @param {Array<object|string>} [args.evidence] tool runs / tool outputs the draft was built from
+ * @param {string} [args.notes] the user's long-term memories, formatted (services/episodicMemory.js);
+ *   they hold no metric figures, so dates in them may appear in the answer
  * @param {object} args.decision mutated: decision.summaryAgent = { composed, reason, attempts? }
  * @param {Function} [args.llm] test seam (defaults to llmCall)
  * @returns {Promise<string>} the answer to show
  */
-export async function composeFinalAnswer({ query, draft, evidence = [], decision, llm }) {
+export async function composeFinalAnswer({ query, draft, evidence = [], notes = '', decision, llm }) {
   // Specs never reach a real model unless they inject one.
   const callLlm = llm || (process.env.NODE_ENV === 'test' ? testLlm : llmCall);
   const record = (composed, reason, extra = {}) => {
@@ -107,6 +110,7 @@ export async function composeFinalAnswer({ query, draft, evidence = [], decision
 
   const evidenceTexts = evidenceToTexts(evidence);
   const preserved = preservedSections(text);
+  const userNotes = String(notes || '').trim();
   try {
     const res = await callLlm({
       task: 'compose',
@@ -115,12 +119,12 @@ export async function composeFinalAnswer({ query, draft, evidence = [], decision
         { role: 'system', content: SUMMARY_AGENT_SYSTEM_PROMPT },
         {
           role: 'user',
-          content: `QUESTION:\n${query}\n\nDRAFT (from the domain tools):\n${truncate(text, MAX_DRAFT_CHARS)}\n\nEVIDENCE (structured tool data):\n${truncate(evidenceTexts.join('\n'), MAX_EVIDENCE_CHARS)}`,
+          content: `QUESTION:\n${query}\n\nDRAFT (from the domain tools):\n${truncate(text, MAX_DRAFT_CHARS)}\n\nEVIDENCE (structured tool data):\n${truncate(evidenceTexts.join('\n'), MAX_EVIDENCE_CHARS)}${userNotes ? `\n\nUSER NOTES (from earlier conversations; not evidence):\n${truncate(userNotes, MAX_NOTES_CHARS)}` : ''}`,
         },
       ],
     });
     const answer = renderSummary(res.value, preserved);
-    const figures = verifyFigures(answer, [text, ...evidenceTexts], { query });
+    const figures = verifyFigures(answer, [text, ...evidenceTexts, ...(userNotes ? [userNotes] : [])], { query });
     if (!figures.supported) {
       record(false, 'unsupported_figures', { unsupported: figures.unsupported.slice(0, 8) });
       decision.reasons?.push(`summary_agent_unsupported_figures:${figures.unsupported.length}`);

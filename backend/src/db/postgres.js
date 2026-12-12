@@ -13,6 +13,7 @@ import { SettingsRepository } from './repositories/settings.js';
 import { TeamRepository } from './repositories/team.js';
 import { AuditRepository } from './repositories/audit.js';
 import { OAuthConnectionsRepository } from './repositories/oauthConnections.js';
+import { MemoryRepository } from './repositories/memory.js';
 import { applyMixins } from './repositories/mixin.js';
 
 export { SEEDED_PLACEHOLDER_KEY_RESULTS } from './repositories/metrics.js';
@@ -192,7 +193,7 @@ class DatabaseService {
   }
 }
 
-applyMixins(DatabaseService, ChatRepository, LegacyRepository, GithubRepository, DocumentRepository, MetricsRepository, SettingsRepository, TeamRepository, AuditRepository, OAuthConnectionsRepository);
+applyMixins(DatabaseService, ChatRepository, LegacyRepository, GithubRepository, DocumentRepository, MetricsRepository, SettingsRepository, TeamRepository, AuditRepository, OAuthConnectionsRepository, MemoryRepository);
 
 const databaseService = new DatabaseService();
 export default databaseService;

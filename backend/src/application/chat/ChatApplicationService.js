@@ -3,7 +3,7 @@ import threadRepository from '../../persistence/thread/ThreadRepository.js';
 import messageRepository from '../../persistence/message/MessageRepository.js';
 
 import preRouterRewriter from '../../services/preRouterRewriter.js';
-import episodicMemoryService from '../../services/episodicMemory.js';
+import episodicMemoryService, { EpisodicMemoryService, formatMemoriesForPrompt } from '../../services/episodicMemory.js';
 import sessionFactMatrixService, { SessionFactMatrixService } from '../../services/sessionFactMatrix.js';
 import threadSummaryService, { ThreadSummaryService, ACTIVE_WINDOW_MESSAGES } from '../../services/threadSummary.js';
 import { DEFAULT_CHAT_CONTEXT_TOKENS } from '../../llm/models.js';
@@ -37,12 +37,14 @@ export class ChatApplicationService {
     agent = agentService,
     threadState = null,
     threadSummary = null,
+    episodicMemory = null,
   } = {}) {
     this.threadRepo = threadRepo || createThreadRepoAdapter(dbService);
     this.messageRepo = messageRepo || createMessageRepoAdapter(dbService);
     this.agentService = agent;
     this.threadState = threadState || (dbService ? new SessionFactMatrixService({ db: dbService }) : sessionFactMatrixService);
     this.threadSummary = threadSummary || (dbService ? new ThreadSummaryService({ db: dbService }) : threadSummaryService);
+    this.episodicMemory = episodicMemory || (dbService ? new EpisodicMemoryService({ db: dbService }) : episodicMemoryService);
   }
 
   normalizeAttachments(message = '', attachments = []) {
@@ -80,16 +82,22 @@ export class ChatApplicationService {
           .catch(swallow('application.chat.ChatApplicationService.threadSummary', { summary: null })),
       ])
       : [{}, { summary: null }];
-    const historyContext = optimizeChatHistory(existingMessages, ACTIVE_WINDOW_MESSAGES, HISTORY_TOKEN_BUDGET, contextMatrix, {
-      summary: threadSummary?.summary || null,
-    });
 
     // Tier 1: Non-invasive Coreference & Follow-Up Context Resolution
     const { rewrittenQuery, wasRewritten, entities: extractedEntities } = preRouterRewriter.resolveQuery(query, existingMessages);
     const queryToProcess = wasRewritten ? rewrittenQuery : query;
 
-    // Tier 4: Episodic Memory Retrieval for past references outside active window (0 extra DB queries)
-    const episodicPastContext = await episodicMemoryService.retrieveRelevantPastContext(queryToProcess, ensuredThread?.id, 2, existingMessages).catch(swallow('application.chat.ChatApplicationService.processChat', []));
+    // Long-term memory from earlier conversations (any thread), relevant to this question.
+    const longTermMemories = await this.episodicMemory.retrieve({
+      query: queryToProcess,
+      focusEngineerId: contextMatrix?.engineer?.id || null,
+    }).catch(swallow('application.chat.ChatApplicationService.episodicMemory', []));
+
+    const longTermMemory = formatMemoriesForPrompt(longTermMemories);
+    const historyContext = optimizeChatHistory(existingMessages, ACTIVE_WINDOW_MESSAGES, HISTORY_TOKEN_BUDGET, contextMatrix, {
+      summary: threadSummary?.summary || null,
+      longTerm: longTermMemory,
+    });
 
     // A question the last answer could not finish without more input (e.g. which engineer).
     // Only the immediately previous answer counts, so a pending request lasts one turn.
@@ -106,7 +114,7 @@ export class ChatApplicationService {
       history: historyContext,
       contextMatrix,
       entities: extractedEntities,
-      episodicContext: episodicPastContext,
+      longTermMemory, // tool-backed answers get it through the summary agent (history reaches only the direct path)
       pendingRequest,
     });
 
@@ -192,6 +200,13 @@ export class ChatApplicationService {
         { id: assistantMessageRecord?.id, role: 'assistant', content: result.answer },
       ];
       background('chat.threadSummary', () => this.threadSummary.updateRollingSummary(threadIdForMemory, savedMessages));
+      background('chat.episodicMemory', () => this.episodicMemory.rememberTurn({
+        threadId: threadIdForMemory,
+        userMessageId: userMessageRecord?.id ?? null,
+        query,
+        answer: result.answer,
+        focusEngineer: decision.focusEngineer || contextMatrix?.engineer || null,
+      }));
     }
 
     return {
@@ -361,11 +376,14 @@ function historyTokens(messages) {
  * @param {number} maxActiveTurns messages kept verbatim
  * @param {number} maxBudgetTokens token budget for everything returned
  * @param {Object} contextMatrix thread state (services/sessionFactMatrix.js)
- * @param {{ summary?: string|null }} memory rolling summary of earlier turns
+ * @param {{ summary?: string|null, longTerm?: string }} memory rolling summary of earlier turns, and the
+ *   formatted long-term memories (services/episodicMemory.js)
  */
 export function optimizeChatHistory(messages = [], maxActiveTurns = 8, maxBudgetTokens = 625, contextMatrix = {}, memory = {}) {
   if (!Array.isArray(messages) || messages.length === 0) {
-    return [];
+    // A new thread has no history, but long-term memory from other threads still applies.
+    const longTermOnly = typeof memory?.longTerm === 'string' ? memory.longTerm.trim() : '';
+    return longTermOnly ? [{ role: 'system', content: longTermOnly }] : [];
   }
 
   // Step 1: Pre-process and progressively condense assistant & user messages
@@ -383,6 +401,7 @@ export function optimizeChatHistory(messages = [], maxActiveTurns = 8, maxBudget
 
   const matrixPrompt = sessionFactMatrixService.formatMatrixAsSystemPrompt(contextMatrix);
   const summary = typeof memory?.summary === 'string' ? memory.summary.trim() : '';
+  const longTerm = typeof memory?.longTerm === 'string' ? memory.longTerm.trim() : '';
 
   // Step 2: Split into archived older messages and active window
   const activeMessages = processedMessages.slice(-maxActiveTurns);
@@ -392,6 +411,9 @@ export function optimizeChatHistory(messages = [], maxActiveTurns = 8, maxBudget
   const anchorSections = [];
   if (matrixPrompt) {
     anchorSections.push(matrixPrompt);
+  }
+  if (longTerm) {
+    anchorSections.push(longTerm);
   }
   if (summary) {
     anchorSections.push(`[System Memory: Conversation Summary Anchor]\nSummary of earlier turns: ${summary}`);

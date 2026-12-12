@@ -254,6 +254,7 @@ export class LangGraphAgentService {
       query: queryToRun,
       draft: result.answer || "",
       evidence: result.evidence || [],
+      notes: options.longTermMemory || "",
       decision,
     });
     const emResponse = { answer: finalAnswer || "No response generated." };

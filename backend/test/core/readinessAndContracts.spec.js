@@ -58,6 +58,18 @@ describe('Python AI service response contracts', () => {
     expect(getCounter('python_contract_violation_total', { endpoint: 'rag/search' })).toBe(1);
   });
 
+  it('returns embeddings, and throws on a reply that breaks the contract', async () => {
+    const post = sandbox.stub(axios, 'post');
+    post.onFirstCall().resolves({ data: { model: 'nomic-embed-text', dimensions: 2, embeddings: [[0.1, 0.2]] } });
+    const res = await pythonAIServiceClient.embedTexts(['Alex leads the API redesign']);
+    expect(res.embeddings).toEqual([[0.1, 0.2]]);
+    expect(post.firstCall.args[1]).toEqual({ texts: ['Alex leads the API redesign'] });
+
+    post.onSecondCall().resolves({ data: { vectors: [[0.1]] } });
+    await expectAsync(pythonAIServiceClient.embedTexts(['x'])).toBeRejected();
+    expect(getCounter('python_contract_violation_total', { endpoint: 'embeddings' })).toBe(1);
+  });
+
   it('does not pass binary files off as text when the extractor is down', async () => {
     sandbox.stub(axios, 'post').rejects(new Error('connect ECONNREFUSED'));
     const pdf = await pythonAIServiceClient.extractDocument(Buffer.from('%PDF-1.7 binary'), 'report.pdf', 'application/pdf');

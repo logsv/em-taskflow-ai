@@ -130,3 +130,18 @@ This document records the foundational architectural decisions, rationale, and t
   5. Jira asks only for `read:me read:jira-work offline_access`.
   6. GitHub, Slack and Google Calendar keep their token / own-app paths (`docs/mcp-integrations/auth-setup.md`).
 - **Consequences**: Jira and Notion connect with one click. Reads depend on the remote servers' tool names and result shapes; an unexpected shape fails as "unavailable", never as empty data. One extra network hop (the MCP server) per read when this path is used.
+
+---
+
+## 📜 ADR-014: Episodic Chat Memory in `taskflow_backend` with pgvector; the Python Service Only Embeds
+- **Status**: Accepted
+- **Context**: Thread state and the rolling summary (memory phase 1) keep one conversation coherent, but nothing carries over between threads: what the owner said about an engineer last week ("Alex wants to lead the payments redesign") is lost. The old `episodicMemory.js` searched only the current thread with regular expressions, and its result was never read. `taskflow_ai` holds RAG vectors only, and memories are app state.
+- **Decision**:
+  1. Memories live in `chat_memories` in `taskflow_backend` (migration 009, pgvector `vector(768)`, partial HNSW index, generated English `tsvector` with GIN index). The migration runs `CREATE EXTENSION IF NOT EXISTS vector`, so the backend database needs the pgvector image or a role allowed to create the extension.
+  2. The Python service embeds and stores nothing: `POST /api/v1/embeddings` (at most 32 texts) calls local Ollama (`nomic-embed-text`) and returns the vectors. Embeddings still come from the Python service (ADR-006).
+  3. Write, after the answer and in `background()`: one structured local-LLM call reads the user's message and the existing memories most similar to it, and returns `add` / `update` / `invalidate` operations. Only what the user stated is stored. Operations may only target memories the call was shown; content with a figure (a number with a metric unit) is rejected, because metrics are read live (ADR-010). An update inserts a new row and marks the old one superseded; nothing is deleted on the chat path.
+  4. Read, before the answer: vector search (only rows embedded with the same model, cosine ≥ 0.6) and keyword search (any shared stemmed word), fused by reciprocal rank, boosted for the engineer in focus and decayed with a 90-day half-life. The top 5 go into the history anchor as dated lines marked "may be out of date, live data wins".
+  5. When embeddings are unavailable, reads use keyword search only and writes store rows without a vector; the failure is recorded (`recordHandledError`), never thrown into the request.
+  6. Subjects are roster ids (`identityService`) for engineers, normalised names for teams and repositories, else `general`. The deployment has one owner, so memories are not scoped by user.
+  7. Tool-backed answers: chat history reaches only the direct-LLM path, so the formatted memories also go to the summary agent (ADR-011) as USER NOTES, separate from EVIDENCE. The agent may cite a note with its date; when a note and the evidence disagree, the evidence wins. Notes hold no metric figures, so they are added to the figure check's sources (for their dates).
+- **Consequences**: Facts carry across threads with no new service or database. One extra local LLM call and one embedding call per qualifying turn (user message of 5+ words), off the request path. Memories outlive the thread they came from (`source_thread_id` is set to NULL on thread deletion), so a later phase must add viewing, deletion and retention. Changing the embedding model leaves old rows out of vector search (still found by keywords) until they are re-embedded.
