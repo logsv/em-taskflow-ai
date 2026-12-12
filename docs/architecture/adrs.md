@@ -65,6 +65,7 @@ This document records the foundational architectural decisions, rationale, and t
 - **Context**: Continuous engineering health oversight requires scheduled, durable polling of multi-source tools without manual manager intervention.
 - **Decision**: Implement a Temporal 4-hour background cron (`0 */4 * * *`) that orchestrates 4 parallel domain harvests, calculates an Engineering Health Score ($20 \le \text{Score} \le 100$), deduplicates action items into PostgreSQL, and provides multi-channel Slack dispatch and an interactive Action Hub (`/actions`).
 - **Consequences**: Autonomous, proactive engineering management decision support.
+- **Note**: The schedule is registered with the other background jobs in `backend/src/temporal/schedules.js` (ADR-014).
 
 ---
 
@@ -130,3 +131,15 @@ This document records the foundational architectural decisions, rationale, and t
   5. Jira asks only for `read:me read:jira-work offline_access`.
   6. GitHub, Slack and Google Calendar keep their token / own-app paths (`docs/mcp-integrations/auth-setup.md`).
 - **Consequences**: Jira and Notion connect with one click. Reads depend on the remote servers' tool names and result shapes; an unexpected shape fails as "unavailable", never as empty data. One extra network hop (the MCP server) per read when this path is used.
+
+---
+
+## 📜 ADR-014: Temporal Is the Only Scheduler and Background Runner
+- **Status**: Accepted
+- **Context**: Recurring jobs ran three different ways: the audit as a Temporal schedule, team sync and session cleanup as `setInterval` loops in the worker process, and the nightly eval as a macOS launchd job. Several actions also fell back to running their job inside the API or in a spawned process when Temporal was down, so a job could run twice, with different code, or without anyone seeing it.
+- **Decision**:
+  1. Every recurring job is a Temporal schedule listed in `backend/src/temporal/schedules.js`: `em-autonomous-audit-schedule` (`0 */4 * * *`), `team-sync-schedule` (`0 */6 * * *`, `teamAutoDiscoveryWorkflow`) and `session-cleanup-schedule` (`0 3 * * *`, `sessionCleanupWorkflow`). The Python service keeps `nightly-deep-benchmark-schedule`.
+  2. The Node Temporal worker registers them at startup, updates a schedule whose cron changed (the cron is kept in the schedule's note, since Temporal stores cron expressions as calendars), and starts each job once so a restart does not wait a full interval.
+  3. There are no `setInterval` jobs and no host crons. `runWorkers.js` starts only the Temporal worker.
+  4. When Temporal is not running, actions that start background work return `DEPENDENCY_UNAVAILABLE` (HTTP 503) with a message saying so. They never run the job another way.
+- **Consequences**: One place to see and change every schedule (Temporal UI, `temporal schedule list`). Without Temporal no background job runs, so local development needs `docker compose up -d temporal`.

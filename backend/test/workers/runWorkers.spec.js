@@ -1,27 +1,34 @@
-import teamSyncWorker from '../../src/workers/teamSyncWorker.js';
-import sessionCleanupWorker from '../../src/services/SessionCleanupWorker.js';
 import { startWorkers, stopWorkers } from '../../src/workers/runWorkers.js';
 import { getCounter, resetMetrics } from '../../src/core/metrics.js';
 import { config } from '../../src/config.js';
 
-describe('Background worker runner', () => {
+describe('Background worker runner (Temporal only, ADR-014)', () => {
   beforeEach(() => resetMetrics());
   afterEach(async () => stopWorkers());
 
-  it('starts the remaining workers when one fails, and counts the failure', async () => {
-    spyOn(teamSyncWorker, 'start').and.throwError('boom');
-    spyOn(sessionCleanupWorker, 'start');
-    const started = await startWorkers({ temporal: false });
-    expect(started).toEqual(['sessionCleanup']);
-    expect(getCounter('worker_start_failed_total', { worker: 'teamSync' })).toBe(1);
+  it('starts only the Temporal worker: no interval workers run in the process', async () => {
+    const worker = { shutdown: jasmine.createSpy('shutdown') };
+    const started = await startWorkers({ startTemporal: async () => worker });
+    expect(started).toEqual(['temporal']);
   });
 
-  it('stops every worker', async () => {
-    spyOn(teamSyncWorker, 'stop');
-    spyOn(sessionCleanupWorker, 'stop');
+  it('counts the failure and starts nothing else when Temporal is unavailable', async () => {
+    const started = await startWorkers({ startTemporal: async () => null });
+    expect(started).toEqual([]);
+    expect(getCounter('worker_start_failed_total', { worker: 'temporal' })).toBe(1);
+  });
+
+  it('counts a Temporal worker that throws on start', async () => {
+    const started = await startWorkers({ startTemporal: async () => { throw new Error('boom'); } });
+    expect(started).toEqual([]);
+    expect(getCounter('worker_start_failed_total', { worker: 'temporal' })).toBe(1);
+  });
+
+  it('shuts the Temporal worker down on stop', async () => {
+    const worker = { shutdown: jasmine.createSpy('shutdown') };
+    await startWorkers({ startTemporal: async () => worker });
     await stopWorkers();
-    expect(teamSyncWorker.stop).toHaveBeenCalled();
-    expect(sessionCleanupWorker.stop).toHaveBeenCalled();
+    expect(worker.shutdown).toHaveBeenCalled();
   });
 
   it('defaults to running workers in the API process (WORKERS_IN_PROCESS)', () => {

@@ -409,50 +409,6 @@ export async function executeEmAutonomousAuditWorkflow(params = {}) {
   }
 }
 
-export async function ensureAuditCronSchedule(cronExpression = '0 */4 * * *') {
-  const client = await getTemporalClient();
-  if (!client || !client.schedule) return null;
-
-  const scheduleId = 'em-autonomous-audit-schedule';
-  try {
-    await client.schedule.create({
-      scheduleId,
-      spec: {
-        cronExpressions: [cronExpression],
-      },
-      action: {
-        type: 'startWorkflow',
-        workflowType: 'emAutonomousAuditWorkflow',
-        taskQueue: 'team-sync-queue',
-        args: [{ triggeredBy: 'CRON_4H' }],
-      },
-      policies: {
-        overlap: 'SKIP',
-      },
-    });
-    info({ module: 'temporalClient', action: 'ensureAuditCronScheduleCreated', scheduleId, cronExpression }, 'Registered Temporal Autonomous Audit Cron Schedule');
-    return { status: 'CREATED', scheduleId, cron: cronExpression };
-  } catch (err) {
-    if (String(err.message || '').includes('already exists') || String(err.message || '').includes('ScheduleAlreadyRunning')) {
-      return { status: 'ALREADY_EXISTS', scheduleId, cron: cronExpression };
-    }
-    warn({ module: 'temporalClient', action: 'ensureAuditCronScheduleWarn', err }, 'Could not register Temporal Audit Cron schedule');
-    return { status: 'ERROR', scheduleId, error: err.message };
-  }
-}
-
-/**
- * Register the 4-hourly audit schedule, then run one audit through Temporal now, so the Action Hub
- * reflects the current state after a restart instead of waiting up to 4 hours.
- * @param {{ ensureSchedule?: Function, startAudit?: Function }} [deps] for tests
- */
-export async function ensureAuditScheduleAndStartupAudit({ ensureSchedule = ensureAuditCronSchedule, startAudit = startEmAutonomousAuditWorkflow } = {}) {
-  const schedule = await ensureSchedule();
-  const startup = await startAudit({ triggeredBy: 'STARTUP' });
-  info({ module: 'temporalClient', action: 'startupAudit', schedule: schedule?.status || null, workflowId: startup?.workflowId || null }, startup ? 'Started startup audit through Temporal' : 'Startup audit not started (Temporal unavailable)');
-  return { schedule, startup };
-}
-
 /**
  * Trigger durable Cache Invalidation Workflow via Temporal
  */

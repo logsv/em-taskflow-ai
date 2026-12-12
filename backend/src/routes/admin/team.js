@@ -4,8 +4,15 @@
 import express from 'express';
 import databaseService from '../../db/postgres.js';
 import identityService from '../../services/identityService.js';
-import teamSyncWorker from '../../workers/teamSyncWorker.js';
 import { sendError } from '../../middleware/errorHandler.js';
+import { AppError } from '../../core/errors.js';
+import { executeTeamDiscoveryWorkflow, getWorkflowStatus } from '../../temporal/client.js';
+import { describeSchedule } from '../../temporal/schedules.js';
+
+const TEAM_SYNC_SCHEDULE_ID = 'team-sync-schedule';
+const TEAM_SYNC_INTERVAL_MINUTES = 6 * 60;
+const temporalUnavailable = (what) => new AppError('DEPENDENCY_UNAVAILABLE', `Temporal is not running, so ${what}. Start it with \`docker compose up -d temporal\`.`);
+const RUN_STATUS = { RUNNING: 'RUNNING', COMPLETED: 'SUCCESS', FAILED: 'ERROR', TIMED_OUT: 'ERROR', TERMINATED: 'ERROR', CANCELLED: 'ERROR' };
 
 const router = express.Router();
 
@@ -28,59 +35,58 @@ router.get('/team', async (req, res) => {
   }
 });
 
-// GET /api/admin/team/sync/status - Check background sync worker status
-router.get('/team/sync/status', (req, res) => {
-  res.json({
-    success: true,
-    worker: teamSyncWorker.getStatus(),
-    requestId: req.requestId,
-  });
+// GET /api/admin/team/sync/status - Team sync runs on the Temporal `team-sync-schedule` (ADR-014)
+router.get('/team/sync/status', async (req, res) => {
+  try {
+    const schedule = await describeSchedule(TEAM_SYNC_SCHEDULE_ID);
+    if (!schedule) throw temporalUnavailable('the team sync status cannot be read');
+    const last = schedule.lastWorkflowId ? await getWorkflowStatus(schedule.lastWorkflowId) : null;
+    res.json({
+      success: true,
+      worker: {
+        worker: `Temporal schedule ${TEAM_SYNC_SCHEDULE_ID}`,
+        isRunning: last?.status === 'RUNNING',
+        lastRunAt: schedule.lastRunAt,
+        lastRunStatus: last ? (RUN_STATUS[last.status] || last.status) : 'IDLE',
+        intervalMinutes: TEAM_SYNC_INTERVAL_MINUTES,
+        nextRunAt: schedule.nextRunAt,
+        paused: schedule.paused,
+      },
+      requestId: req.requestId,
+    });
+  } catch (err) {
+    return sendError(req, res, err, 'Failed to read team sync status');
+  }
 });
 
-// POST /api/admin/team/sync - 1-Click Parallel Auto-Discovery via Node.js Temporal Workflow (with fallback)
+// POST /api/admin/team/sync - 1-Click Parallel Auto-Discovery via the Temporal team workflow (no in-process fallback)
 router.post('/team/sync', async (req, res) => {
   const startTime = Date.now();
   try {
-    const { executeTeamDiscoveryWorkflow } = await import('../../temporal/client.js');
     const temporalRes = await executeTeamDiscoveryWorkflow();
-
-    if (temporalRes && temporalRes.status === 'COMPLETED' && temporalRes.result) {
-      const workflowResult = temporalRes.result;
-      const durationMs = Date.now() - startTime;
-      return res.json({
-        success: true,
-        workflowId: temporalRes.workflowId,
-        runId: temporalRes.runId,
-        executionMode: 'temporal',
-        message: `Successfully auto-discovered and synchronized ${workflowResult.syncedCount} team member(s) across GitHub, Jira, Notion, and Google Calendar (4 Parallel Node.js Temporal Activities)`,
-        syncedCount: workflowResult.syncedCount,
-        syncedAt: new Date().toISOString(),
-        durationMs,
-        worker: {
-          worker: 'Node.js Temporal Worker (team-sync-queue)',
-          isRunning: false,
-          lastRunAt: new Date().toISOString(),
-          lastRunStatus: 'SUCCESS',
-          workflowId: temporalRes.workflowId,
-        },
-        members: workflowResult.members,
-        toolBreakdown: workflowResult.toolBreakdown,
-        requestId: req.requestId,
-      });
+    if (!temporalRes || temporalRes.status !== 'COMPLETED' || !temporalRes.result) {
+      throw temporalUnavailable('the team sync did not run');
     }
-
-    // Fallback to in-process Node.js TeamSyncWorker if Temporal server is not connected
-    const syncRes = await teamSyncWorker.executeParallelSync();
-
-    res.json({
+    const workflowResult = temporalRes.result;
+    const durationMs = Date.now() - startTime;
+    return res.json({
       success: true,
-      executionMode: 'in-process',
-      message: `Successfully auto-discovered and synchronized ${syncRes.syncedCount} team member(s) across GitHub, Jira, Notion, and Google Calendar (4 Parallel Tool Activities)`,
-      syncedCount: syncRes.syncedCount,
-      syncedAt: syncRes.syncedAt,
-      durationMs: syncRes.durationMs,
-      worker: teamSyncWorker.getStatus(),
-      members: syncRes.members,
+      workflowId: temporalRes.workflowId,
+      runId: temporalRes.runId,
+      executionMode: 'temporal',
+      message: `Successfully auto-discovered and synchronized ${workflowResult.syncedCount} team member(s) across GitHub, Jira, Notion, and Google Calendar (4 Parallel Node.js Temporal Activities)`,
+      syncedCount: workflowResult.syncedCount,
+      syncedAt: new Date().toISOString(),
+      durationMs,
+      worker: {
+        worker: 'Node.js Temporal Worker (team-sync-queue)',
+        isRunning: false,
+        lastRunAt: new Date().toISOString(),
+        lastRunStatus: 'SUCCESS',
+        workflowId: temporalRes.workflowId,
+      },
+      members: workflowResult.members,
+      toolBreakdown: workflowResult.toolBreakdown,
       requestId: req.requestId,
     });
   } catch (err) {
