@@ -5,13 +5,11 @@ import express from 'express';
 import databaseService from '../../db/postgres.js';
 import identityService from '../../services/identityService.js';
 import { sendError } from '../../middleware/errorHandler.js';
-import { AppError } from '../../core/errors.js';
-import { executeTeamDiscoveryWorkflow, getWorkflowStatus } from '../../temporal/client.js';
+import { executeTeamDiscoveryWorkflow, getWorkflowStatus, temporalUnavailableError } from '../../temporal/client.js';
 import { describeSchedule } from '../../temporal/schedules.js';
 
 const TEAM_SYNC_SCHEDULE_ID = 'team-sync-schedule';
 const TEAM_SYNC_INTERVAL_MINUTES = 6 * 60;
-const temporalUnavailable = (what) => new AppError('DEPENDENCY_UNAVAILABLE', `Temporal is not running, so ${what}. Start it with \`docker compose up -d temporal\`.`);
 const RUN_STATUS = { RUNNING: 'RUNNING', COMPLETED: 'SUCCESS', FAILED: 'ERROR', TIMED_OUT: 'ERROR', TERMINATED: 'ERROR', CANCELLED: 'ERROR' };
 
 const router = express.Router();
@@ -39,7 +37,7 @@ router.get('/team', async (req, res) => {
 router.get('/team/sync/status', async (req, res) => {
   try {
     const schedule = await describeSchedule(TEAM_SYNC_SCHEDULE_ID);
-    if (!schedule) throw temporalUnavailable('the team sync status cannot be read');
+    if (!schedule) throw temporalUnavailableError('the team sync status cannot be read');
     const last = schedule.lastWorkflowId ? await getWorkflowStatus(schedule.lastWorkflowId) : null;
     res.json({
       success: true,
@@ -65,7 +63,7 @@ router.post('/team/sync', async (req, res) => {
   try {
     const temporalRes = await executeTeamDiscoveryWorkflow();
     if (!temporalRes || temporalRes.status !== 'COMPLETED' || !temporalRes.result) {
-      throw temporalUnavailable('the team sync did not run');
+      throw temporalUnavailableError('the team sync did not run');
     }
     const workflowResult = temporalRes.result;
     const durationMs = Date.now() - startTime;
