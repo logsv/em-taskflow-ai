@@ -22,20 +22,30 @@ function formatRelativeTime(dateInput) {
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
-function deriveShortHeader(text) {
-  if (!text || typeof text !== 'string') return 'New Chat';
-  const clean = text
-    .replace(/^#+\s+/gm, '')
-    .replace(/[*_`~>]/g, '')
-    .replace(/\[Attachment:\s*[^\]]+\]/gi, '')
+/** Message text as plain words: no markdown marks, links, tables, attachments or code fences. */
+export function plainText(text) {
+  if (!text || typeof text !== 'string') return '';
+  return text
     .replace(/# Document Executive Context:[^\n]+/gi, '')
+    .replace(/\[Attachment:\s*[^\]]+\]/gi, '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^\s*\|?[-:| ]+\|[-:| ]*$/gm, '')
+    .replace(/\|/g, ' ')
+    .replace(/^\s*(#+|>|[-*+]|\d+\.)\s+/gm, '')
+    .replace(/[*_`~]/g, '')
+    .replace(/[ \t]+/g, ' ')
     .trim();
-  if (!clean) return 'New Chat';
-  const firstLine = clean.split('\n')[0].trim();
-  if (firstLine.length > 36) {
-    return firstLine.slice(0, 34).trim() + '…';
-  }
-  return firstLine;
+}
+
+function truncate(text, max) {
+  return text.length > max ? `${text.slice(0, max - 1).trim()}…` : text;
+}
+
+/** A short thread title from the first line of the last message. */
+export function deriveShortHeader(text) {
+  const firstLine = plainText(text).split('\n').map((l) => l.trim()).find(Boolean);
+  return firstLine ? truncate(firstLine, 36) : 'New chat';
 }
 
 function SessionItem({ session, isActive, onSwitch, onDelete, onArchive }) {
@@ -44,9 +54,8 @@ function SessionItem({ session, isActive, onSwitch, onDelete, onArchive }) {
 
   const rawTitle = session.active_thread_title;
   const isDefaultTitle = !rawTitle || rawTitle === 'New Chat' || rawTitle === 'Chat';
-  const displayTitle = !isDefaultTitle
-    ? rawTitle
-    : (session.last_message ? deriveShortHeader(session.last_message) : 'New Chat');
+  const displayTitle = !isDefaultTitle ? plainText(rawTitle) || 'New chat' : deriveShortHeader(session.last_message);
+  const preview = truncate(plainText(session.last_message).replace(/\s+/g, ' '), 48);
   const lastActivity = session.last_active_at || session.updated_at || session.created_at;
   const relTime = formatRelativeTime(lastActivity);
 
@@ -89,11 +98,7 @@ function SessionItem({ session, isActive, onSwitch, onDelete, onArchive }) {
           <span className={`session-indicator-dot ${isActive ? 'active-dot' : ''}`} />
           <span className="session-item-title">{displayTitle}</span>
         </div>
-        {session.last_message && (
-          <p className="session-item-preview">
-            {session.last_message.slice(0, 48)}{session.last_message.length > 48 ? '…' : ''}
-          </p>
-        )}
+        {preview && <p className="session-item-preview">{preview}</p>}
         {relTime && (
           <div className="session-item-meta">
             <span className="session-item-time">{relTime}</span>
@@ -181,11 +186,11 @@ function Sidebar({
       <aside className={`sidebar ${isOpen ? 'open' : 'closed'}`}>
         {/* Brand & New Chat */}
         <div className="sidebar-header">
-          <button className="sidebar-toggle" onClick={toggleSidebar} title="Toggle Sidebar">
+          <button className="sidebar-toggle" onClick={toggleSidebar} title="Toggle sidebar">
             <span className="hamburger-icon">☰</span>
           </button>
           
-          <button className="new-chat-btn" onClick={startNewChat} title="Start New Conversation">
+          <button className="new-chat-btn" onClick={startNewChat} title="Start a new chat">
             <span className="plus-icon">+</span>
             <span className="new-chat-text">New chat</span>
           </button>
@@ -194,13 +199,13 @@ function Sidebar({
         <div className="sidebar-scrollable-content">
           {/* Section: WORKSPACE */}
           <div className="sidebar-nav-section">
-            <div className="sidebar-section-label">WORKSPACE</div>
+            <div className="sidebar-section-label">Workspace</div>
             <div className="sidebar-nav-items">
               <button
                 type="button"
                 className="sidebar-nav-link active"
                 onClick={startNewChat}
-                title="Overview & Chat Copilot"
+                title="Chat"
               >
                 <span className="nav-item-icon">💬</span>
                 <span className="nav-item-text">Overview</span>
@@ -214,10 +219,10 @@ function Sidebar({
                     onOpenQuickActions();
                   }
                 }}
-                title="Quick Actions (Cmd+K)"
+                title="Quick actions (⌘K)"
               >
                 <span className="nav-item-icon">⚡</span>
-                <span className="nav-item-text">Quick Actions</span>
+                <span className="nav-item-text">Quick actions</span>
                 <span className="nav-shortcut-badge">⌘K</span>
               </button>
 
@@ -231,10 +236,10 @@ function Sidebar({
                     window.location.href = '/actions';
                   }
                 }}
-                title="EM Action Hub & Audit Cockpit"
+                title="Action items"
               >
                 <span className="nav-item-icon">📋</span>
-                <span className="nav-item-text">Action Items</span>
+                <span className="nav-item-text">Action items</span>
                 {pendingActionsCount > 0 && (
                   <span className="nav-pending-badge">
                     {pendingActionsCount}
@@ -246,7 +251,7 @@ function Sidebar({
 
           {/* Section: RECENT */}
           <div className="sidebar-history-section">
-            <div className="sidebar-section-label">RECENT</div>
+            <div className="sidebar-section-label">Recent</div>
 
             <div className="session-items-list">
               {sessionsList.length === 0 && !isSessionsLoading && (
@@ -316,10 +321,10 @@ function Sidebar({
                 onOpenAdmin();
               }
             }}
-            title="Settings & Developer Tools"
+            title="Settings and tools"
           >
             <span>⚙️</span>
-            <span>Settings & Tools</span>
+            <span>Settings and tools</span>
           </button>
         </div>
       </aside>
