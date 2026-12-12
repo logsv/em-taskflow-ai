@@ -8,6 +8,7 @@ import { BaseIntegrationClient } from './BaseIntegrationClient.js';
 import settingsService from '../../services/settingsService.js';
 import { swallow } from '../../core/safe.js';
 import { getNotionOAuthAccess } from '../../mcp/notionOAuthProvider.js';
+import { remoteMcpClient } from './RemoteMcpClient.js';
 
 export class NotionClient extends BaseIntegrationClient {
   constructor() {
@@ -97,7 +98,11 @@ export class NotionClient extends BaseIntegrationClient {
    */
   async search(query, options = {}) {
     const { authHeader } = await this.resolveCredentials(options);
-    if (!authHeader) return { results: [] };
+    if (!authHeader) {
+      // No integration secret or OAuth app token: use the zero-setup Notion MCP connection (ADR-013).
+      if (await remoteMcpClient.isConnected('notion')) return remoteMcpClient.notionSearch(query, { pageSize: options.pageSize || 10 });
+      return { results: [] };
+    }
 
     const http = this.createAxiosInstance({
       Authorization: authHeader,
@@ -125,7 +130,11 @@ export class NotionClient extends BaseIntegrationClient {
    */
   async getPageContent(pageId, options = {}) {
     const { authHeader } = await this.resolveCredentials(options);
-    if (!authHeader || !pageId) return null;
+    if (!pageId) return null;
+    if (!authHeader) {
+      if (await remoteMcpClient.isConnected('notion')) return remoteMcpClient.notionGetPage(pageId);
+      return null;
+    }
 
     const cleanPageId = pageId.replace(/-/g, '');
     const http = this.createAxiosInstance({

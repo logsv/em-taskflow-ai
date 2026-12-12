@@ -54,9 +54,25 @@ describe('integrationAuth: what a chat question can use before tools run', () =>
     expect(req.authorizationUrl).toContain('github.com/login/oauth/authorize');
   });
 
-  it('says "not set up" (blocking, no URL) when nothing is configured', async () => {
-    const [req] = await checkIntegrationAccess(['notion']);
-    expect(req).toEqual(jasmine.objectContaining({ provider: 'notion', reason: 'not_configured', blocking: true, authorizationUrl: null }));
+  it('says "not set up" (blocking, no URL) when GitHub has nothing configured', async () => {
+    const [req] = await checkIntegrationAccess(['github']);
+    expect(req).toEqual(jasmine.objectContaining({ provider: 'github', reason: 'not_configured', blocking: true, authorizationUrl: null }));
+  });
+
+  it('offers the zero-setup MCP connection for Notion and Jira when nothing is configured (ADR-013)', async () => {
+    const reqs = await checkIntegrationAccess(['notion', 'jira']);
+    expect(reqs.map((r) => r.provider).sort()).toEqual(['jira', 'notion']);
+    for (const req of reqs) {
+      expect(req).toEqual(jasmine.objectContaining({ reason: 'disconnected', blocking: true }));
+      const url = new URL(req.authorizationUrl);
+      expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+      expect(url.searchParams.get('client_id')).toMatch(/^client-/);
+    }
+  });
+
+  it('needs nothing when the zero-setup Notion MCP connection is connected', async () => {
+    db.seed('notion_mcp', { access_token: 'mcp-at' });
+    expect(await checkIntegrationAccess(['notion'])).toEqual([]);
   });
 
   it('reports a Jira token that reaches no site as needing a reconnect', async () => {

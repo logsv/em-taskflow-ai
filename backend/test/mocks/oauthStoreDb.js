@@ -7,11 +7,14 @@ import databaseService from '../../src/db/postgres.js';
 import { config } from '../../src/config.js';
 import { decryptSecret, encryptSecret } from '../../src/mcp/oauthCrypto.js';
 import { resetOAuthStoreForTests } from '../../src/mcp/oauthStore.js';
+import { installFakeRemoteMcpServer } from './remoteMcpServer.js';
 
 export const TEST_OAUTH_ENC_KEY = 'test-credentials-key-0123456789abcdef';
 
 export function stubOAuthStoreDb(sandbox, { encryptionKey = TEST_OAUTH_ENC_KEY } = {}) {
   sandbox.stub(config.credentials, 'encryptionKey').value(encryptionKey);
+  // OAuth specs never reach real remote MCP servers (no client registrations at Atlassian / Notion).
+  installFakeRemoteMcpServer();
   const credentials = new Map();
   const pending = new Map();
   const legacy = new Map();

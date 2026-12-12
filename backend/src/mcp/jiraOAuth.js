@@ -5,10 +5,27 @@ import { getMcpConfig } from '../config.js';
 import settingsService from '../services/settingsService.js';
 import { warn } from '../utils/logger.js';
 import { recordHandledError } from '../core/safe.js';
+import {
+  startRemoteMcpOAuth, completeRemoteMcpOAuth, hasRemoteMcpPending, getRemoteMcpStatus, disconnectRemoteMcp,
+} from './remoteMcpOAuth.js';
+import { remoteMcpClient } from '../integrations/clients/RemoteMcpClient.js';
+
+/**
+ * Connect uses the zero-setup Atlassian MCP connection (ADR-013) unless an Atlassian OAuth app
+ * (JIRA_OAUTH_CLIENT_ID) is configured, in which case the existing 3LO REST flow runs.
+ */
+export function usesJiraOAuthApp(provider = new JiraOAuthProvider()) {
+  return !!provider.oauthConfig.clientId;
+}
 
 /** @param {{ returnTo?: 'admin'|'chat' }} [opts] */
 export async function startJiraOAuthFlow({ returnTo = 'admin' } = {}) {
   const provider = new JiraOAuthProvider();
+  if (!usesJiraOAuthApp(provider)) {
+    if (await remoteMcpClient.isConnected('jira')) return { status: 'authorized', authorizationUrl: null, mode: 'remote_mcp' };
+    const authorizationUrl = await startRemoteMcpOAuth('jira', { redirectUrl: provider.redirectUrl, returnTo });
+    return { status: 'redirect_required', authorizationUrl, mode: 'remote_mcp' };
+  }
   const { status } = await provider.resolveTokens();
   if (status === 'connected') {
     return {
@@ -27,6 +44,12 @@ export async function startJiraOAuthFlow({ returnTo = 'admin' } = {}) {
 export async function completeJiraOAuthFlow(code, state) {
   if (!code) {
     throw new Error('Missing authorization code');
+  }
+
+  if (await hasRemoteMcpPending('jira')) {
+    const result = await completeRemoteMcpOAuth('jira', code, state, { redirectUrl: new JiraOAuthProvider().redirectUrl });
+    await remoteMcpClient.closeSession('jira');
+    return result;
   }
 
   const pending = await consumeOAuthState('jira', state);
@@ -73,14 +96,19 @@ export async function getJiraOAuthStatus() {
     }
   }
 
+  const remote = await getRemoteMcpStatus('jira').catch((e) => { recordHandledError('mcp.jiraOAuth.remoteStatus', e); return null; });
+  const remoteConnected = remote?.status === 'connected';
+
   return {
-    authorized: oauthConnected || (hasStaticToken && jiraToolCount > 0),
+    authorized: oauthConnected || remoteConnected || (hasStaticToken && jiraToolCount > 0),
+    remoteMcp: remote,
+    connectMode: usesJiraOAuthApp(provider) ? 'oauth_app' : 'remote_mcp',
     oauthStatus: oauthStatus === 'connected' && !oauthConnected ? 'error' : oauthStatus,
     mode: oauthConnected ? 'oauth_mcp' : (hasStaticToken ? 'static_api_token' : 'offline_snapshot'),
     mcpUrl: getJiraMcpUrl(),
     resources: Array.isArray(resources) ? resources : [],
     toolCount: jiraToolCount,
-    pendingAuthorizationUrl: pending?.url || null,
+    pendingAuthorizationUrl: pending?.url || remote?.pendingAuthorizationUrl || null,
     connection: await getOAuthConnectionDetails('jira'),
   };
 }
@@ -88,9 +116,14 @@ export async function getJiraOAuthStatus() {
 export async function disconnectJiraOAuth() {
   const provider = new JiraOAuthProvider();
   await provider.invalidateCredentials();
+  const { revoked } = await disconnectRemoteMcp('jira');
+  await remoteMcpClient.closeSession('jira');
   await closeJiraMcp();
   return {
     status: 'disconnected',
     authorized: false,
+    revokedAtProvider: revoked,
+    // Atlassian 3LO grants have no revoke endpoint: the owner removes the app under their Atlassian account.
+    note: revoked ? null : 'If you connected with an Atlassian OAuth app, also remove it under Atlassian account settings → Connected apps.',
   };
 }
