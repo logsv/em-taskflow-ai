@@ -56,24 +56,24 @@ export const sprintPlanTool = createDeterministicToolHarness({
       try {
         const jql = 'status in ("To Do", "Ready for Sprint", "Backlog") AND (sprint is null OR sprint in openSprints()) ORDER BY priority DESC';
         const res = await safeExecuteMCPTool('jira_search', { jql });
-        const issues = Array.isArray(res) ? res : (Array.isArray(res?.issues) ? res.issues : []);
-        if (issues.length > 0) {
-          return {
-            total_candidate_issues: issues.length,
-            candidate_tickets: issues.slice(0, 8).filter((iss) => iss?.key).map((iss) => {
-              const summary = iss.summary || iss.fields?.summary || '';
-              return {
-                key: iss.key,
-                summary: summary || '(no summary)',
-                story_points: extractStoryPoints(iss),
-                assignee: iss.assignee || iss.fields?.assignee?.displayName || 'Unassigned',
-                is_tech_debt: /tech|debt|refactor|migration|perf|cleanup/i.test(summary),
-              };
-            }),
-            source: 'mcp_jira',
-            synced_at: new Date().toISOString(),
-          };
-        }
+        // A search that ran is live data even with no matches; UNAVAILABLE has no issues list.
+        if (!Array.isArray(res) && !Array.isArray(res?.issues)) return null;
+        const issues = Array.isArray(res) ? res : res.issues;
+        return {
+          total_candidate_issues: issues.length,
+          candidate_tickets: issues.slice(0, 8).filter((iss) => iss?.key).map((iss) => {
+            const summary = iss.summary || iss.fields?.summary || '';
+            return {
+              key: iss.key,
+              summary: summary || '(no summary)',
+              story_points: extractStoryPoints(iss),
+              assignee: iss.assignee || iss.fields?.assignee?.displayName || 'Unassigned',
+              is_tech_debt: /tech|debt|refactor|migration|perf|cleanup/i.test(summary),
+            };
+          }),
+          source: 'mcp_jira',
+          synced_at: new Date().toISOString(),
+        };
       } catch (err) {
         warn({ module: 'sprintHarness', action: 'jiraExecutor', err: err.message }, 'Jira executor notice');
       }

@@ -53,8 +53,9 @@ export const okrProgressTool = createDeterministicToolHarness({
       try {
         const jql = 'issuetype in (Bug, Incident) AND status in (Closed, Resolved) AND resolved >= -90d';
         const res = await safeExecuteMCPTool('jira_search', { jql });
-        if (!res) return null;
-        const issues = Array.isArray(res) ? res : (Array.isArray(res?.issues) ? res.issues : []);
+        // UNAVAILABLE (Jira not connected or unreachable) has no issues list: not "0 bugs".
+        if (!Array.isArray(res) && !Array.isArray(res?.issues)) return null;
+        const issues = Array.isArray(res) ? res : res.issues;
 
         return {
           total_resolved_bugs: issues.length,

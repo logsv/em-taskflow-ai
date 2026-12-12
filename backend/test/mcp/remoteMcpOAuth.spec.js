@@ -129,6 +129,11 @@ describe('Zero-setup remote MCP OAuth (ADR-013)', () => {
     });
   });
 
+  it('Jira reads with no API token and no MCP connection fail as not connected, never as empty results', async () => {
+    await expectAsync(jiraClient.searchJql('status = Blocked')).toBeRejectedWith(jasmine.objectContaining({ code: 'REMOTE_MCP_NOT_CONNECTED' }));
+    await expectAsync(jiraClient.getIssue('ENG-1')).toBeRejectedWith(jasmine.objectContaining({ code: 'REMOTE_MCP_NOT_CONNECTED' }));
+  });
+
   describe('Reads through the remote MCP server', () => {
     let toolCalls;
     beforeEach(() => {

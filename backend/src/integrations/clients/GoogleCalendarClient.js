@@ -6,6 +6,7 @@
 
 import { BaseIntegrationClient } from './BaseIntegrationClient.js';
 import settingsService from '../../services/settingsService.js';
+import { AppError } from '../../core/errors.js';
 
 export class GoogleCalendarClient extends BaseIntegrationClient {
   constructor() {
@@ -82,7 +83,8 @@ export class GoogleCalendarClient extends BaseIntegrationClient {
    */
   async getEvents(targetCalendarId = 'primary', options = {}) {
     const { apiKey, calendarId: defaultCalId, isOAuth, authHeader } = this.getCredentials(options);
-    if (!apiKey) return [];
+    // Not configured is not "no events": the tool reports Calendar as unavailable.
+    if (!apiKey) throw new AppError('INTEGRATION_UNAVAILABLE', 'Google Calendar is not configured');
 
     const effectiveCalId = targetCalendarId || defaultCalId || 'primary';
     const headers = isOAuth ? { Authorization: authHeader } : {};

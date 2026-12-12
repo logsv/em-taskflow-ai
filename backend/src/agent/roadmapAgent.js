@@ -12,7 +12,7 @@ export const roadmapAlignmentTool = createDeterministicToolHarness({
   description: 'Evaluates project milestone timelines, epic roadmap dependencies, cross-team blockers, and initiative drift against high-level product goals and release quarters.',
   featureFlagKey: 'roadmap',
   schema: z.object({
-    sources: z.array(z.string()).default(['default', 'jira', 'notion', 'linear']),
+    sources: z.array(z.string()).default(['default', 'jira', 'notion']),
     mode: z.enum(['ANALYZE', 'LIST_RAW', 'DRILL_DOWN', 'CONCEPTUAL_ONLY']).default('ANALYZE'),
     target: z.enum(['ALL', 'EPICS', 'BLOCKERS', 'DRIFT', 'MILESTONES']).default('ALL'),
     initiative_id: z.string().default('q4_roadmap'),
@@ -25,21 +25,20 @@ export const roadmapAlignmentTool = createDeterministicToolHarness({
     jira: async (inputArgs) => {
       try {
         const res = await safeExecuteMCPTool('jira_search', { jql: 'issuetype = Epic AND fixVersion in unreleasedVersions()' });
-        const issues = Array.isArray(res) ? res : (Array.isArray(res?.issues) ? res.issues : []);
-
-        if (issues.length > 0) {
-          return {
-            epics_count: issues.length,
-            epics: issues.slice(0, 5).map((iss) => ({
-              key: iss.key,
-              summary: iss.summary || iss.fields?.summary,
-              status: iss.status || iss.fields?.status?.name || 'Unknown',
-              progress_pct: 0,
-            })),
-            source: 'mcp_jira',
-            synced_at: new Date().toISOString(),
-          };
-        }
+        // A search that ran is live data even with no matches; UNAVAILABLE has no issues list.
+        if (!Array.isArray(res) && !Array.isArray(res?.issues)) return null;
+        const issues = Array.isArray(res) ? res : res.issues;
+        return {
+          epics_count: issues.length,
+          epics: issues.slice(0, 5).map((iss) => ({
+            key: iss.key,
+            summary: iss.summary || iss.fields?.summary,
+            status: iss.status || iss.fields?.status?.name || 'Unknown',
+            progress_pct: 0,
+          })),
+          source: 'mcp_jira',
+          synced_at: new Date().toISOString(),
+        };
       } catch (err) {
         warn({ module: 'roadmapHarness', action: 'jiraExecutor', err: err.message }, 'Jira executor notice');
       }
@@ -64,9 +63,6 @@ export const roadmapAlignmentTool = createDeterministicToolHarness({
       } catch (err) {
         warn({ module: 'roadmapHarness', action: 'notionExecutor', err: err.message }, 'Notion executor notice');
       }
-      return null;
-    },
-    linear: async (_inputArgs) => {
       return null;
     },
     // Team size is app state (team roster). The OKR count came from the okr_tracker snapshot,
@@ -107,6 +103,7 @@ export const roadmapAlignmentTool = createDeterministicToolHarness({
       : (Array.isArray(dbFallbackData?.epics) ? dbFallbackData.epics : []);
 
     if (epics.length === 0) {
+      const jiraSearched = jiraData?.source === 'mcp_jira';
       return {
         mode,
         target: inputArgs.target || 'ALL',
@@ -114,7 +111,9 @@ export const roadmapAlignmentTool = createDeterministicToolHarness({
         items: [],
         epics: [],
         data_availability: 'no_roadmap_data',
-        summary: `### 🗺️ Roadmap Alignment: ${quarter}\n\n> No roadmap epics are available. Connect Jira in **Admin → Settings** (epics with target dates) to analyse milestone drift and dependencies.`,
+        summary: jiraSearched
+          ? `### 🗺️ Roadmap Alignment: ${quarter}\n\n> Jira is connected, but no epics have an unreleased fix version, so milestone drift and dependencies cannot be analysed. Add fix versions to your epics in Jira.`
+          : `### 🗺️ Roadmap Alignment: ${quarter}\n\n> No roadmap epics are available. Connect Jira in **Admin → Settings** (epics with target dates) to analyse milestone drift and dependencies.`,
       };
     }
 
