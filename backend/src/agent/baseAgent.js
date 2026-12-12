@@ -66,10 +66,11 @@ export function createUnavailableModel(cause) {
  *
  * @param {string} toolName - e.g. 'jira_search', 'get_pull_requests', 'notion_search'
  * @param {Record<string, any>} params - tool input arguments
- * @param {number} [timeoutMs=2500] - timeout limit in ms
+ * @param {number} [timeoutMs=8000] - timeout limit in ms. Remote MCP servers (Jira via
+ *   Atlassian) take ~2.4–2.7 s per search; 8 s leaves room while still ending a hung call.
  * @returns {Promise<any>} Parsed tool output or null on failure/timeout
  */
-export async function safeExecuteMCPTool(toolName, params = {}, timeoutMs = 2500) {
+export async function safeExecuteMCPTool(toolName, params = {}, timeoutMs = 8000) {
   try {
     const { executeMCPTool } = await import('../mcp/index.js');
     let timer;
