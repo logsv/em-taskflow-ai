@@ -74,8 +74,11 @@ export function OAuthConnectPanel({
   credentialsFromEnv = false,
 }) {
   const oauthStatus = status?.oauthStatus || 'disconnected';
-  const connected = oauthStatus === 'connected';
-  const expired = oauthStatus === 'expired';
+  const remoteStatus = status?.remoteMcp?.status;
+  const remoteConnected = remoteStatus === 'connected';
+  const zeroSetup = status?.connectMode === 'remote_mcp';
+  const connected = oauthStatus === 'connected' || remoteConnected;
+  const expired = !connected && (oauthStatus === 'expired' || remoteStatus === 'expired');
   const label = OAUTH_LABELS[provider];
 
   return (
@@ -100,7 +103,15 @@ export function OAuthConnectPanel({
 
       {connected && (
         <div className="conn-status-badge badge-online">
-          ✅ Connected via {label} OAuth{connectedDetail ? ` (${connectedDetail})` : ''}
+          {remoteConnected
+            ? `✅ Connected via the official ${label} MCP server`
+            : `✅ Connected via ${label} OAuth${connectedDetail ? ` (${connectedDetail})` : ''}`}
+        </div>
+      )}
+      {!connected && zeroSetup && (
+        <div className="input-hint" data-testid={`oauth-zero-setup-${provider}`}>
+          No setup needed: Connect signs you in to the official {label} MCP server and registers this app automatically.
+          The Client ID fields below are optional, only for your own {label} OAuth app.
         </div>
       )}
       {expired && (

@@ -35,9 +35,19 @@
   color: var(--ah-warning-text);
 }
 
-.connect-integration-note {
+.connect-integration-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--space-2);
+}
+
+.connect-integration-done {
   margin-top: var(--space-2);
   font-size: var(--font-size-xs);
+  color: var(--ah-text-secondary);
+}
+
+.connect-integration-note {
   color: var(--ah-text-muted);
 }
 

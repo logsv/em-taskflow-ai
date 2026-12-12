@@ -116,3 +116,17 @@ This document records the foundational architectural decisions, rationale, and t
   4. Values a read needs to identify a record (a Jira issue key, a Notion search query) must come from the request. Missing ones return `INVALID_INPUT` instead of a default.
   5. The supervisor keeps only each worker's last message, so `<integration>_read` also records its raw output for the request (`AsyncLocalStorage`). `executeAgentQuery` returns these in `toolOutputs`, the evidence for the figure check and the summary agent (ADR-011).
 - **Consequences**: Integration-only questions get live data. The supervisor has 15 handoff tools instead of 10. An unconfigured integration's worker reports the tool's "unavailable" status rather than guessing.
+
+---
+
+## 📜 ADR-013: Zero-Setup OAuth Through the Official Remote MCP Servers (Jira, Notion)
+- **Status**: Accepted
+- **Context**: Connecting Jira or Notion required registering an OAuth app at the provider and copying a Client ID, secret and callback URL into Admin Settings. The official remote MCP servers of Atlassian (`mcp.atlassian.com/v1/mcp/authv2`) and Notion (`mcp.notion.com/mcp`) support OAuth discovery (RFC 9728 / RFC 8414), dynamic client registration (RFC 7591), PKCE S256 and token revocation (RFC 7009). GitHub, Slack and Google Calendar servers do not support dynamic registration.
+- **Decision**:
+  1. `backend/src/mcp/remoteMcpOAuth.js` connects Jira and Notion with no manual setup: discover the authorization server, register this app as a public client once per issuer and callback URL, then authorization code + PKCE S256 with the existing single-use `state`.
+  2. Tokens are stored encrypted under `<name>_mcp`, the registered client under `<name>_mcp_client` (`integration_credentials`, no schema change). Refresh reuses `resolveOAuthTokens` and its row lock. Disconnect revokes at the provider, then deletes the tokens; the registration is kept.
+  3. These tokens only work with the MCP server. `RemoteMcpClient` (`integrations/clients/`) calls the server's tools and adapts results to the REST shapes `JiraClient` / `NotionClient` return, so agent tools are unchanged.
+  4. Credential order per integration: a token in `.env` / Admin Settings, then the owner's own OAuth app, then the zero-setup connection. Connecting never removes `.env` credentials. Configuring an OAuth app Client ID switches Connect back to that app's flow.
+  5. Jira asks only for `read:me read:jira-work offline_access`.
+  6. GitHub, Slack and Google Calendar keep their token / own-app paths (`docs/mcp-integrations/auth-setup.md`).
+- **Consequences**: Jira and Notion connect with one click. Reads depend on the remote servers' tool names and result shapes; an unexpected shape fails as "unavailable", never as empty data. One extra network hop (the MCP server) per read when this path is used.

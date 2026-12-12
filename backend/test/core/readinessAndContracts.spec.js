@@ -23,13 +23,16 @@ describe('Readiness', () => {
   });
 
   it('reports the model as down when it is not installed in Ollama', async () => {
-    const cfg = { defaultProvider: 'ollama', defaultModel: 'qwen3:8b-q8_0', providers: { ollama: { baseUrl: 'http://ollama:11434' } } };
+    const cfg = { defaultProvider: 'ollama', defaultModel: 'qwen3:8b', providers: { ollama: { baseUrl: 'http://ollama:11434' } } };
     const missing = await checkModel(cfg, async () => ({ models: [{ name: 'hermes3:8b' }] }));
     expect(missing.status).toBe('down');
     expect(missing.error).toContain('not installed');
 
-    const present = await checkModel(cfg, async () => ({ models: [{ name: 'qwen3:8b-q8_0' }, { name: 'nomic-embed-text:latest' }] }));
+    const present = await checkModel(cfg, async () => ({ models: [{ name: 'qwen3:8b' }, { name: 'nomic-embed-text:latest' }] }));
     expect(present.status).toBe('ok');
+
+    const onlyQuantised = await checkModel(cfg, async () => ({ models: [{ name: 'qwen3:8b-q8_0' }] }));
+    expect(onlyQuantised.status).toBe('down');
   });
 });
 

@@ -6,7 +6,9 @@
  * - static token, but the OAuth connection has expired     → usable, non-blocking "reconnect" prompt
  * - OAuth app configured but not connected / expired       → blocked, "connect" prompt with an
  *                                                            authorization URL that returns to chat
- * - nothing configured                                     → blocked, "configure in Admin" prompt
+ * - Jira / Notion with nothing configured                 → blocked, "connect" prompt for the
+ *                                                            zero-setup remote MCP connection (ADR-013)
+ * - GitHub with nothing configured                         → blocked, "configure in Admin" prompt
  *
  * The prompts become `authRequired` on the chat response; the chat UI shows a Connect card for each.
  * A failed check never blocks the question: it is logged and the provider is treated as usable.
@@ -18,6 +20,8 @@ import { JiraOAuthProvider, getJiraOAuthAccess } from './jiraOAuthProvider.js';
 import { GithubOAuthProvider, getGithubOAuthAccess } from './githubOAuthProvider.js';
 import { NotionOAuthProvider, getNotionOAuthAccess } from './notionOAuthProvider.js';
 import { recordHandledError } from '../core/safe.js';
+import { startRemoteMcpOAuth } from './remoteMcpOAuth.js';
+import { remoteMcpClient } from '../integrations/clients/RemoteMcpClient.js';
 
 export const OAUTH_PROVIDERS = ['jira', 'github', 'notion'];
 
@@ -29,6 +33,7 @@ const PROVIDERS = {
     staticAuth: () => !!jiraClient.getCredentials().authHeader && !!jiraClient.getCredentials().url,
     oauth: () => new JiraOAuthProvider(),
     oauthConfigured: (p) => !!p.oauthConfig.clientId,
+    remote: true,
   },
   github: {
     access: () => getGithubOAuthAccess(),
@@ -41,6 +46,7 @@ const PROVIDERS = {
     staticAuth: () => !!notionClient.getCredentials().authHeader,
     oauth: () => new NotionOAuthProvider(),
     oauthConfigured: (p) => !!(p.oauthConfig.clientId && p.oauthConfig.clientSecret),
+    remote: true,
   },
 };
 
@@ -61,11 +67,15 @@ async function checkProvider(name) {
   const hasStatic = spec.staticAuth();
   const oauthWasConnected = access?.status === 'expired' || access?.status === 'error';
   if (hasStatic && !oauthWasConnected) return null;
+  if (spec.remote && await remoteMcpClient.isConnected(name)) return null;
 
   const provider = spec.oauth();
-  const configured = spec.oauthConfigured(provider);
+  const appConfigured = spec.oauthConfigured(provider);
+  const configured = appConfigured || !!spec.remote;
   const reason = !configured ? 'not_configured' : (oauthWasConnected ? access.status : 'disconnected');
-  const authorizationUrl = configured ? await provider.createAuthorizationUrl({ returnTo: 'chat' }) : null;
+  let authorizationUrl = null;
+  if (appConfigured) authorizationUrl = await provider.createAuthorizationUrl({ returnTo: 'chat' });
+  else if (spec.remote) authorizationUrl = await startRemoteMcpOAuth(name, { redirectUrl: provider.redirectUrl, returnTo: 'chat' });
   return { provider: name, label: LABELS[name], reason, blocking: !hasStatic, authorizationUrl };
 }
 
@@ -86,12 +96,18 @@ export async function checkIntegrationAccess(providers = []) {
   return results.filter(Boolean);
 }
 
-/** Chat text for a question that cannot run because none of its integrations are usable. */
+/**
+ * Chat text for a question that cannot run because none of its integrations are usable.
+ * Plain and short: the Connect card under the answer carries the action.
+ */
 export function describeBlockedIntegrations(requirements = []) {
-  const lines = requirements.map((r) => (r.reason === 'not_configured'
-    ? `- **${r.label}** is not set up. Add its OAuth app or token in Admin → Settings.`
-    : `- **${r.label}** ${r.reason === 'disconnected' ? 'is not connected' : 'needs to be reconnected'}. Use **Connect ${r.label}** below.`));
-  const canConnect = requirements.some((r) => r.authorizationUrl);
-  const next = canConnect ? "I'll ask again automatically once you connect." : 'Ask again once it is set up.';
-  return `### 🔌 Connect an integration to answer this\n\nI need live data from ${requirements.map((r) => r.label).join(' and ')} for this question, and none of them can be used right now:\n\n${lines.join('\n')}\n\n${next} Nothing was estimated.`;
+  const join = (list) => list.map((r) => r.label).join(' and ');
+  const notSetUp = requirements.filter((r) => r.reason === 'not_configured');
+  const connectable = requirements.filter((r) => r.reason !== 'not_configured');
+  const sentences = [];
+  if (connectable.length > 0) sentences.push(`I need ${join(connectable)} to answer this.`);
+  if (notSetUp.length > 0) {
+    sentences.push(`${join(notSetUp)} ${notSetUp.length > 1 ? "aren't" : "isn't"} set up yet. Ask your admin.`);
+  }
+  return sentences.join(' ');
 }

@@ -22,10 +22,9 @@ export class MultiAgentTrajectoryStrategy {
     const predicted_domains = plan?.domains || [];
     const expectedWorkspace = (expected_domains || []).some((domain) => domain !== 'rag');
 
-    // Normalize domain aliases (jira/github -> delivery) to match llmRouter rules
-    const normalizeDomain = (d) => (d === 'jira' || d === 'github' ? 'delivery' : d);
-    const normalized_expected = _.uniq((expected_domains || []).map(normalizeDomain));
-    const normalized_predicted = _.uniq(predicted_domains.map(normalizeDomain));
+    // jira/github are their own domains (integration reads, ADR-012); they are not delivery.
+    const normalized_expected = _.uniq(expected_domains || []);
+    const normalized_predicted = _.uniq(predicted_domains);
 
     const sorted_expected = _.sortBy(normalized_expected);
     const sorted_predicted = _.sortBy(normalized_predicted);

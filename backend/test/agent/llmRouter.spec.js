@@ -1,4 +1,4 @@
-import { classifyFastPath, getDeterministicFallbackPlan } from '../../src/agent/llmRouter.js';
+import { classifyFastPath, getDeterministicFallbackPlan, getRouterChain } from '../../src/agent/llmRouter.js';
 
 describe('LLM Router Fast-Path Classification', () => {
   it('should route attachment queries directly to LLM document analysis (domains: [], allow_rag: false, must_use_tools: false)', () => {
@@ -97,5 +97,66 @@ describe('Fast path never answers team-data questions from general knowledge', (
 
   it('still fast-paths general questions', () => {
     expect(classifyFastPath('what is a binary search tree')?.intent_type).toBe('DIRECT_LLM');
+  });
+});
+
+// E2E 2026-12-08: the planner never routed to the integration domains (S8, S9, S10), a new
+// question in a long thread became a "follow-up" (S9) and a vague request never got a
+// clarifying question because every plan had confidence 0.95 (S14).
+describe('Integration reads, follow-ups and confidence', () => {
+  it('routes a read of one named system to that integration domain in the rule fallback', () => {
+    const cases = {
+      'What open GitHub issues do we have?': ['github'],
+      'Show the blocked Jira tickets': ['jira'],
+      'Find the onboarding page in Notion': ['notion'],
+      'What meetings are on my calendar tomorrow?': ['calendar'],
+      'Search Slack for the deploy freeze message': ['slack'],
+    };
+    for (const [query, domains] of Object.entries(cases)) {
+      const plan = getDeterministicFallbackPlan(query);
+      expect(plan.domains).withContext(query).toEqual(domains);
+      expect(plan.must_use_tools).withContext(query).toBeTrue();
+    }
+  });
+
+  it('keeps metrics and risks computed from those systems on the capability domains', () => {
+    expect(getDeterministicFallbackPlan("What are the current blockers and WIP limit violations for the 'phoenix' project in Jira?").domains).toEqual(['delivery']);
+    expect(getDeterministicFallbackPlan('Find stalled Jira tickets waiting in code review for more than 48 hours').domains).toEqual(['delivery']);
+    expect(getDeterministicFallbackPlan('What is our deployment frequency on GitHub?').domains).toContain('dora');
+  });
+
+  it('tells the planner about the integration domains, standalone questions and calibrated confidence', async () => {
+    let sent;
+    const llmTransport = async (_route, payload) => {
+      sent = payload.messages;
+      return { content: JSON.stringify({ domains: ['github'], must_use_tools: true, allow_rag: false, confidence: 0.9, reasoning_summary: 'GitHub read' }) };
+    };
+    const plan = await getRouterChain().invoke({
+      query: 'What open GitHub issues do we have?',
+      options: { llmTransport, messages: [{ role: 'user', content: 'How is delivery?' }, { role: 'assistant', content: 'Delivery is healthy.' }] },
+    });
+    expect(plan.domains).toEqual(['github']);
+    const system = sent[0].content;
+    for (const domain of ['jira', 'github', 'notion', 'calendar', 'slack']) expect(system).withContext(domain).toContain(`["${domain}"]`);
+    expect(system).toContain('prior context never turns a new question into a follow-up');
+    expect(system).toContain('Vague requests');
+  });
+
+  it('drops an integration domain the planner adds next to another domain', async () => {
+    const llmTransport = async () => ({ content: JSON.stringify({ domains: ['retro', 'notion', 'slack'], must_use_tools: true, allow_rag: false, confidence: 0.95, reasoning_summary: 'retro from Notion and Slack' }) });
+    const plan = await getRouterChain().invoke({ query: 'Cluster retro themes from Notion notes and the Slack retro channel', options: { llmTransport } });
+    expect(plan.domains).toEqual(['retro']);
+  });
+
+  it('keeps an integration domain that is the whole plan', async () => {
+    const llmTransport = async () => ({ content: JSON.stringify({ domains: ['slack'], must_use_tools: true, allow_rag: false, confidence: 0.95, reasoning_summary: 'Slack search' }) });
+    const plan = await getRouterChain().invoke({ query: 'Search Slack for the deploy freeze message', options: { llmTransport } });
+    expect(plan.domains).toEqual(['slack']);
+  });
+
+  it('keeps a low planner confidence so the clarification step can ask', async () => {
+    const llmTransport = async () => ({ content: JSON.stringify({ domains: ['delivery'], must_use_tools: true, allow_rag: false, confidence: 0.3, reasoning_summary: 'vague' }) });
+    const plan = await getRouterChain().invoke({ query: 'check that stuff for me', options: { llmTransport } });
+    expect(plan.confidence).toBe(0.3);
   });
 });

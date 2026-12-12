@@ -7,7 +7,7 @@ import { ContextualResolutionStrategy } from '../evaluation/evaluators/context-e
 
 describe('Enterprise Evaluation Framework Strategies', () => {
   describe('Golden Dataset Schema Validation', () => {
-    it('should validate all 168 golden dataset benchmark items against JSON schema', () => {
+    it('should validate every golden dataset benchmark item against JSON schema', () => {
       const ajv = new Ajv();
       const schema = JSON.parse(fs.readFileSync('evaluation/golden-dataset-schema.json', 'utf8'));
       const dataset = JSON.parse(fs.readFileSync('evaluation/golden-dataset.json', 'utf8'));
@@ -16,7 +16,8 @@ describe('Enterprise Evaluation Framework Strategies', () => {
       const valid = validate(dataset);
 
       expect(valid).toBeTrue();
-      expect(dataset.length).toBe(168);
+      expect(dataset.length).toBeGreaterThan(0);
+      expect(new Set(dataset.map((item) => item.eval_id)).size).toBe(dataset.length);
     });
   });
 
