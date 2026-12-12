@@ -3,7 +3,7 @@ import threadRepository from '../../persistence/thread/ThreadRepository.js';
 import messageRepository from '../../persistence/message/MessageRepository.js';
 
 import preRouterRewriter from '../../services/preRouterRewriter.js';
-import episodicMemoryService, { EpisodicMemoryService, formatMemoriesForPrompt } from '../../services/episodicMemory.js';
+import episodicMemoryService, { EpisodicMemoryService, formatMemoriesForPrompt, formatRememberedNotes } from '../../services/episodicMemory.js';
 import sessionFactMatrixService, { SessionFactMatrixService } from '../../services/sessionFactMatrix.js';
 import threadSummaryService, { ThreadSummaryService, ACTIVE_WINDOW_MESSAGES } from '../../services/threadSummary.js';
 import { DEFAULT_CHAT_CONTEXT_TOKENS } from '../../llm/models.js';
@@ -115,6 +115,7 @@ export class ChatApplicationService {
       contextMatrix,
       entities: extractedEntities,
       longTermMemory, // tool-backed answers get it through the summary agent (history reaches only the direct path)
+      rememberedNotes: formatRememberedNotes(longTermMemories), // shown with a connect prompt
       pendingRequest,
     });
 

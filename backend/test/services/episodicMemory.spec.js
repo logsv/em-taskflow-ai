@@ -4,6 +4,8 @@ import {
   formatMemoriesForPrompt,
   MIN_VECTOR_SIMILARITY,
   MEMORY_VECTOR_DIMENSIONS,
+  STRONG_MATCH_SIMILARITY,
+  formatRememberedNotes,
 } from '../../src/services/episodicMemory.js';
 
 const NOW = Date.parse('2026-12-12T00:00:00Z');
@@ -52,6 +54,23 @@ describe('Episodic memory', () => {
       });
       expect(ranked.map((m) => m.id)).toEqual([3, 2, 1]);
     });
+  });
+
+  it('keeps the vector similarity of each ranked memory, null for keyword-only hits', () => {
+    const ranked = rankMemories({ vectorHits: [memory(1, { score: 0.9 })], textHits: [memory(1), memory(2)], now: NOW });
+    expect(ranked.map((m) => [m.id, m.similarity])).toEqual([[1, 0.9], [2, null]]);
+  });
+
+  it('shows the user only strong matches as remembered notes, best first', () => {
+    const notes = formatRememberedNotes([
+      memory(1, { content: 'Weak but related', similarity: STRONG_MATCH_SIMILARITY - 0.01 }),
+      memory(2, { content: 'Keyword only', similarity: null }),
+      memory(3, { content: 'Platform moves to weekly releases in March', similarity: 0.9, createdAt: '2026-12-01T10:00:00Z' }),
+      memory(4, { content: 'Close match', similarity: STRONG_MATCH_SIMILARITY, createdAt: '2026-12-02T10:00:00Z' }),
+    ]);
+    expect(notes).toBe('**From your earlier notes** (what you told me before, not live data):\n'
+      + '- 2026-12-01: Platform moves to weekly releases in March\n- 2026-12-02: Close match');
+    expect(formatRememberedNotes([memory(2, { similarity: null })])).toBe('');
   });
 
   it('formats memories with their date, kind and subject, and nothing when empty', () => {

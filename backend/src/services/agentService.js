@@ -351,7 +351,11 @@ export class LangGraphAgentService {
       if (blocked.length > 0 && !anyDomainRuns) {
         decision.selectedPath = "auth-required";
         decision.reasons.push(`auth_required:${blocked.map((b) => b.provider).join(",")}`);
-        return { answer: describeBlockedIntegrations(blocked), sources: [] };
+        // What the user told us before can still answer while the integration is not connected.
+        const notes = typeof options.rememberedNotes === "string" ? options.rememberedNotes.trim() : "";
+        if (notes) decision.reasons.push("remembered_notes_shown");
+        const connect = describeBlockedIntegrations(blocked);
+        return { answer: notes ? `${connect}\n\n${notes}` : connect, sources: [] };
       }
     }
 
