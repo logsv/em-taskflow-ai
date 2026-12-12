@@ -442,6 +442,18 @@ export async function ensureAuditCronSchedule(cronExpression = '0 */4 * * *') {
 }
 
 /**
+ * Register the 4-hourly audit schedule, then run one audit through Temporal now, so the Action Hub
+ * reflects the current state after a restart instead of waiting up to 4 hours.
+ * @param {{ ensureSchedule?: Function, startAudit?: Function }} [deps] for tests
+ */
+export async function ensureAuditScheduleAndStartupAudit({ ensureSchedule = ensureAuditCronSchedule, startAudit = startEmAutonomousAuditWorkflow } = {}) {
+  const schedule = await ensureSchedule();
+  const startup = await startAudit({ triggeredBy: 'STARTUP' });
+  info({ module: 'temporalClient', action: 'startupAudit', schedule: schedule?.status || null, workflowId: startup?.workflowId || null }, startup ? 'Started startup audit through Temporal' : 'Startup audit not started (Temporal unavailable)');
+  return { schedule, startup };
+}
+
+/**
  * Trigger durable Cache Invalidation Workflow via Temporal
  */
 export async function startCacheInvalidationWorkflow(params = {}) {

@@ -8,6 +8,7 @@ import {
   harvestSopAndGovernanceActivity,
   synthesizeAuditAndActionItemsActivity,
   dispatchSlackAuditNotificationActivity,
+  closablePrefixes,
 } from '../../src/temporal/activities.js';
 import {
   sendAuditOverviewMessage,
@@ -18,6 +19,7 @@ import {
 import {
   startEmAutonomousAuditWorkflow,
   ensureAuditCronSchedule,
+  ensureAuditScheduleAndStartupAudit,
 } from '../../src/temporal/client.js';
 
 describe('Autonomous EM Task & Health Audit Engine Specs', () => {
@@ -188,6 +190,23 @@ describe('Autonomous EM Task & Health Audit Engine Specs', () => {
       expect(latest.healthScore).toBe(res.auditRun.healthScore);
     });
 
+    it('lets an audit close earlier findings only for sources it read live (never blocked Jira tickets)', () => {
+      expect(closablePrefixes({ delivery: { measured: true }, people: { measured: true }, sprintOkr: { measured: true } }))
+        .toEqual(['act_pr_', 'act_1on1_', 'act_okr_']);
+      expect(closablePrefixes({ delivery: { measured: false }, people: { measured: true } })).toEqual(['act_1on1_']);
+      expect(closablePrefixes({})).toEqual([]);
+    });
+
+    it('asks the database to close stalled-PR findings that GitHub no longer reports', async () => {
+      const record = spyOn(databaseService, 'recordAuditRun').and.resolveTo({ auditRun: { id: 77, healthScore: 100 }, actionItems: [], closedIds: ['act_pr_101'] });
+      const res = await synthesizeAuditAndActionItemsActivity({
+        triggeredBy: 'TEST',
+        harvestResults: { delivery: { measured: true, openPrs: [] }, people: { measured: false }, sprintOkr: { measured: false }, sop: {} },
+      });
+      expect(record.calls.mostRecent().args[2]).toEqual({ closeUnfoundPrefixes: ['act_pr_'] });
+      expect(res.closedIds).toEqual(['act_pr_101']);
+    });
+
     it('stores no health score, and says so, when no area was measured (never a perfect 100 from no data)', async () => {
       const res = await synthesizeAuditAndActionItemsActivity({
         triggeredBy: 'ADMIN_MANUAL',
@@ -324,6 +343,15 @@ describe('Autonomous EM Task & Health Audit Engine Specs', () => {
       const res = await startEmAutonomousAuditWorkflow({ triggeredBy: 'API_TEST' });
       // In unit test environment without real Temporal server, returns null gracefully
       expect(res === null || res.status === 'RUNNING').toBe(true);
+    });
+
+    it('registers the schedule and starts one audit through Temporal at worker startup', async () => {
+      const ensureSchedule = jasmine.createSpy('ensureSchedule').and.resolveTo({ status: 'ALREADY_EXISTS' });
+      const startAudit = jasmine.createSpy('startAudit').and.resolveTo({ workflowId: 'em-audit-1' });
+      const res = await ensureAuditScheduleAndStartupAudit({ ensureSchedule, startAudit });
+      expect(ensureSchedule).toHaveBeenCalled();
+      expect(startAudit).toHaveBeenCalledWith({ triggeredBy: 'STARTUP' });
+      expect(res.startup.workflowId).toBe('em-audit-1');
     });
 
     it('ensureAuditCronSchedule should return schedule definition or null', async () => {

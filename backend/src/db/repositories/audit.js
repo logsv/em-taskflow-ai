@@ -5,6 +5,9 @@
 import { recordHandledError } from '../../core/safe.js';
 import { safeJsonParse, mapAuditRow, mapActionItemRow } from '../rowMappers.js';
 
+/** `completed_by` of items an audit closed because it no longer found them. */
+export const AUDIT_AUTO_CLOSER = 'Autonomous audit';
+
 export class AuditRepository {
   /** Insert an audit run row with `q` (pool or transaction client). */
   async insertAuditRunWith(q, data = {}) {
@@ -263,6 +266,12 @@ export class AuditRepository {
             assignee_name = COALESCE(EXCLUDED.assignee_name, em_action_items.assignee_name),
             assignee_email = COALESCE(EXCLUDED.assignee_email, em_action_items.assignee_email),
             external_reference = EXCLUDED.external_reference,
+            -- Found again after an audit closed it: open it again. Items the owner completed,
+            -- dismissed or snoozed keep their status.
+            status = CASE WHEN em_action_items.completed_by = $12 THEN 'PENDING' ELSE em_action_items.status END,
+            completed_at = CASE WHEN em_action_items.completed_by = $12 THEN NULL ELSE em_action_items.completed_at END,
+            resolution_notes = CASE WHEN em_action_items.completed_by = $12 THEN NULL ELSE em_action_items.resolution_notes END,
+            completed_by = CASE WHEN em_action_items.completed_by = $12 THEN NULL ELSE em_action_items.completed_by END,
             updated_at = NOW()
           RETURNING *
         `;
@@ -278,22 +287,48 @@ export class AuditRepository {
           assigneeName,
           assigneeEmail,
           JSON.stringify(externalReference),
+          AUDIT_AUTO_CLOSER,
         ]);
     return mapActionItemRow(res.rows[0]);
   }
 
   /**
-   * Persist an audit run and its action items in one transaction, so an audit never exists
-   * without its items (or items point at an audit that failed to save). Throws on failure.
+   * Close open items (PENDING / IN_PROGRESS) whose id starts with one of `prefixes` and that this
+   * audit did not find again, e.g. a stalled PR that has since merged. Only pass prefixes for
+   * sources the audit read live: an unread source says nothing about whether an item is resolved.
+   * @returns {Promise<string[]>} ids of the closed items
    */
-  async recordAuditRun(auditData, actionItems = []) {
+  async closeUnfoundActionItemsWith(q, { auditRunId, prefixes = [], foundIds = [] }) {
+    if (!Array.isArray(prefixes) || prefixes.length === 0) return [];
+    const res = await q.query(`
+      UPDATE em_action_items
+         SET status = 'COMPLETED', completed_at = NOW(), completed_by = $1, resolution_notes = $2, updated_at = NOW()
+       WHERE status IN ('PENDING', 'IN_PROGRESS')
+         AND EXISTS (SELECT 1 FROM unnest($3::text[]) AS prefix WHERE starts_with(em_action_items.id, prefix))
+         AND NOT (em_action_items.id = ANY($4::text[]))
+       RETURNING id
+    `, [AUDIT_AUTO_CLOSER, `Closed automatically: audit #${auditRunId} no longer found this.`, prefixes, foundIds]);
+    return res.rows.map((row) => row.id);
+  }
+
+  /**
+   * Persist an audit run and its action items in one transaction, so an audit never exists
+   * without its items (or items point at an audit that failed to save). In the same transaction,
+   * close earlier items under `closeUnfoundPrefixes` that this run no longer found. Throws on failure.
+   */
+  async recordAuditRun(auditData, actionItems = [], { closeUnfoundPrefixes = [] } = {}) {
     const result = await this.withTransaction(async (client) => {
       const audit = await this.insertAuditRunWith(client, auditData);
       const items = [];
       for (const item of actionItems) {
         items.push(await this.upsertActionItemWith(client, { ...item, auditRunId: audit.id }));
       }
-      return { auditRun: audit, actionItems: items };
+      const closedIds = await this.closeUnfoundActionItemsWith(client, {
+        auditRunId: audit.id,
+        prefixes: closeUnfoundPrefixes,
+        foundIds: items.map((i) => i.id),
+      });
+      return { auditRun: audit, actionItems: items, closedIds };
     });
     this.inMemoryAuditRuns.unshift(result.auditRun);
     return result;
