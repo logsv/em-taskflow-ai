@@ -209,15 +209,23 @@ describe('Multi-Tier Production Caching Architecture', () => {
       expect(l1ExactCache.get('temp_q', { domain: 'dora' })).toBeNull();
     });
 
-    it('should trigger Temporal cache invalidation workflow via client without throwing', async () => {
-      const { startCacheInvalidationWorkflow } = await import('../../src/temporal/client.js');
-      
-      l1ExactCache.set('wf_q', 'wf_ans', [], { domain: 'rag' });
+    it('should start the Temporal cache invalidation workflow via client', async () => {
+      const { startCacheInvalidationWorkflow, setTemporalClientForTests } = await import('../../src/temporal/client.js');
+      const { fakeTemporalClient } = await import('../fixtures/fakeTemporalClient.js');
+      const client = fakeTemporalClient();
+      setTemporalClientForTests(client);
       const wfRes = await startCacheInvalidationWorkflow({ type: 'domain', domain: 'rag' });
-      
-      expect(wfRes).not.toBeNull();
-      expect(wfRes.workflowId).toBeDefined();
-      expect(l1ExactCache.get('wf_q', { domain: 'rag' })).toBeNull();
+      setTemporalClientForTests(null);
+
+      expect(wfRes.workflowId).toContain('cache-invalidation-domain-');
+      expect(client.started[0]).toEqual(jasmine.objectContaining({ type: 'cacheInvalidationWorkflow', args: [{ type: 'domain', domain: 'rag' }] }));
+    });
+
+    it('returns null without Temporal instead of invalidating in-process', async () => {
+      const { startCacheInvalidationWorkflow } = await import('../../src/temporal/client.js');
+      l1ExactCache.set('wf_q', 'wf_ans', [], { domain: 'rag' });
+      expect(await startCacheInvalidationWorkflow({ type: 'domain', domain: 'rag' })).toBeNull();
+      expect(l1ExactCache.get('wf_q', { domain: 'rag' })).not.toBeNull();
     });
 
     it('should emit events on domain and document invalidation', async () => {

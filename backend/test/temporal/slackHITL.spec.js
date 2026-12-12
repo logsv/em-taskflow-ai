@@ -5,7 +5,9 @@ import { postSlackMessageActivity } from '../../src/temporal/activities.js';
 import {
   startSlackPostHITLWorkflow,
   signalSlackPostApproval,
+  setTemporalClientForTests,
 } from '../../src/temporal/client.js';
+import { fakeTemporalClient } from '../fixtures/fakeTemporalClient.js';
 import adminRoutes from '../../src/routes/admin/index.js';
 
 describe('Temporal Human-in-the-Loop (HITL) Slack Post Specs', () => {
@@ -23,6 +25,7 @@ describe('Temporal Human-in-the-Loop (HITL) Slack Post Specs', () => {
 
   afterEach(() => {
     axios.post = originalPost;
+    setTemporalClientForTests(null);
   });
 
   describe('1. postSlackMessageActivity', () => {
@@ -92,7 +95,9 @@ describe('Temporal Human-in-the-Loop (HITL) Slack Post Specs', () => {
   });
 
   describe('2. Temporal Client HITL Methods', () => {
-    it('startSlackPostHITLWorkflow should return a PENDING_HUMAN_APPROVAL handle', async () => {
+    it('startSlackPostHITLWorkflow holds the draft in a Temporal workflow pending approval', async () => {
+      const client = fakeTemporalClient();
+      setTemporalClientForTests(client);
       const res = await startSlackPostHITLWorkflow({
         channel: '#engineering-retro',
         message: 'Draft Retrospective Plan',
@@ -100,12 +105,20 @@ describe('Temporal Human-in-the-Loop (HITL) Slack Post Specs', () => {
       });
 
       expect(res.status).toBe('PENDING_HUMAN_APPROVAL');
+      expect(res.orchestrator).toBe('temporal');
       expect(res.workflowId).toContain('slack-post-hitl-');
       expect(res.channel).toBe('#engineering-retro');
       expect(res.message).toBe('Draft Retrospective Plan');
+      expect(client.started[0].type).toBe('slackPostHITLWorkflow');
+    });
+
+    it('startSlackPostHITLWorkflow returns null without Temporal (no simulated handle)', async () => {
+      expect(await startSlackPostHITLWorkflow({ channel: '#eng', message: 'x' })).toBeNull();
     });
 
     it('signalSlackPostApproval should dispatch approval signal', async () => {
+      const client = fakeTemporalClient();
+      setTemporalClientForTests(client);
       const workflowId = `slack-post-hitl-${Date.now()}`;
       const res = await signalSlackPostApproval(workflowId, {
         approved: true,
@@ -116,9 +129,12 @@ describe('Temporal Human-in-the-Loop (HITL) Slack Post Specs', () => {
       expect(res.workflowId).toBe(workflowId);
       expect(res.signalSent).toBe(true);
       expect(res.approved).toBe(true);
+      expect(client.signals[0]).toEqual(jasmine.objectContaining({ workflowId, name: 'approveSlackPost' }));
     });
 
     it('signalSlackPostApproval should dispatch rejection signal', async () => {
+      const client = fakeTemporalClient();
+      setTemporalClientForTests(client);
       const workflowId = `slack-post-hitl-${Date.now()}`;
       const res = await signalSlackPostApproval(workflowId, {
         approved: false,
@@ -129,11 +145,17 @@ describe('Temporal Human-in-the-Loop (HITL) Slack Post Specs', () => {
       expect(res.workflowId).toBe(workflowId);
       expect(res.signalSent).toBe(true);
       expect(res.approved).toBe(false);
+      expect(client.signals[0]).toEqual(jasmine.objectContaining({ workflowId, name: 'rejectSlackPost' }));
+    });
+
+    it('signalSlackPostApproval returns null without Temporal (no simulated signal)', async () => {
+      expect(await signalSlackPostApproval('slack-post-hitl-1', { approved: true })).toBeNull();
     });
   });
 
   describe('3. Admin Express Temporal HITL Endpoints', () => {
     it('POST /api/admin/temporal/slack-post/request should initiate draft post', async () => {
+      setTemporalClientForTests(fakeTemporalClient());
       const res = await request
         .post('/api/admin/temporal/slack-post/request')
         .send({
@@ -148,6 +170,16 @@ describe('Temporal Human-in-the-Loop (HITL) Slack Post Specs', () => {
       expect(res.body.status).toBe('PENDING_HUMAN_APPROVAL');
     });
 
+    it('POST /api/admin/temporal/slack-post/request returns 503 without Temporal, and says nothing was posted', async () => {
+      const res = await request
+        .post('/api/admin/temporal/slack-post/request')
+        .send({ message: 'Draft', channel: '#engineering-retro' });
+
+      expect(res.status).toBe(503);
+      expect(res.body.code).toBe('DEPENDENCY_UNAVAILABLE');
+      expect(res.body.error).toContain('nothing was posted');
+    });
+
     it('POST /api/admin/temporal/slack-post/request should validate message presence', async () => {
       const res = await request
         .post('/api/admin/temporal/slack-post/request')
@@ -158,6 +190,7 @@ describe('Temporal Human-in-the-Loop (HITL) Slack Post Specs', () => {
     });
 
     it('POST /api/admin/temporal/slack-post/approve should send approval signal', async () => {
+      setTemporalClientForTests(fakeTemporalClient());
       const res = await request
         .post('/api/admin/temporal/slack-post/approve')
         .send({
@@ -172,6 +205,7 @@ describe('Temporal Human-in-the-Loop (HITL) Slack Post Specs', () => {
     });
 
     it('POST /api/admin/temporal/slack-post/reject should send rejection signal', async () => {
+      setTemporalClientForTests(fakeTemporalClient());
       const res = await request
         .post('/api/admin/temporal/slack-post/reject')
         .send({
@@ -184,6 +218,15 @@ describe('Temporal Human-in-the-Loop (HITL) Slack Post Specs', () => {
       expect(res.body.success).toBe(true);
       expect(res.body.approved).toBe(false);
       expect(res.body.reason).toBe('Needs discussion first');
+    });
+
+    it('POST /api/admin/temporal/slack-post/approve returns 503 without Temporal (nothing approved)', async () => {
+      const res = await request
+        .post('/api/admin/temporal/slack-post/approve')
+        .send({ workflowId: 'slack-post-hitl-12345' });
+
+      expect(res.status).toBe(503);
+      expect(res.body.error).toContain('approval was not sent');
     });
 
     it('GET /api/admin/temporal/slack-post/status should validate workflowId', async () => {

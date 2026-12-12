@@ -145,6 +145,9 @@ describe('Slack MCP Tool Integration & Agent Harness Specs', () => {
     });
 
     it('slack_post_message should return PENDING_HUMAN_APPROVAL when not approved by human', async () => {
+      const { setTemporalClientForTests } = await import('../../src/temporal/client.js');
+      const { fakeTemporalClient } = await import('../fixtures/fakeTemporalClient.js');
+      setTemporalClientForTests(fakeTemporalClient());
       const tools = await getSlackTools();
       const postTool = tools.find((t) => t.name === 'slack_post_message');
 
@@ -154,6 +157,15 @@ describe('Slack MCP Tool Integration & Agent Harness Specs', () => {
       expect(parsed.target_channel).toBe('#engineering-retro');
       expect(parsed.workflowId).toBeDefined();
       expect(parsed.requires_approval).toBe(true);
+      setTemporalClientForTests(null);
+    });
+
+    it('slack_post_message reports NOT_POSTED without Temporal (no simulated approval)', async () => {
+      const tools = await getSlackTools();
+      const postTool = tools.find((t) => t.name === 'slack_post_message');
+      const parsed = JSON.parse(await postTool.invoke({ message: 'Action item: fix tests', channel: '#engineering-retro' }));
+      expect(parsed.status).toBe('NOT_POSTED');
+      expect(parsed.error).toBe('APPROVAL_UNAVAILABLE');
     });
 
     it('slack_post_message ignores a model-supplied approval flag and never posts directly', async () => {

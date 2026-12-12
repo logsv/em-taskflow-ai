@@ -60,4 +60,21 @@ describe('Developer evaluation routes', () => {
     const res = await app().get('/api/admin/eval/metrics');
     expect(res.status).not.toBe(404);
   });
+
+  for (const [path, what] of [
+    ['/api/admin/eval/prompt-matrix', 'the prompt matrix evaluation did not start'],
+    ['/api/admin/eval/run-deep-benchmark', 'the deep benchmark did not start'],
+    ['/api/admin/eval/replay-traces', 'the trace replay did not start'],
+  ]) {
+    it(`POST ${path} returns 503 without Temporal instead of spawning or calling a fallback`, async () => {
+      config.features.devEvalRoutes = true;
+      const res = await app().post(path).send({});
+      expect(res.status).toBe(503);
+      expect(res.body.code).toBe('DEPENDENCY_UNAVAILABLE');
+      expect(res.body.error).toContain(what);
+      // The run is marked failed, so the next attempt is not refused as "in progress".
+      const again = await app().post(path).send({});
+      expect(again.status).toBe(503);
+    });
+  }
 });

@@ -2,6 +2,8 @@ import express from 'express';
 import supertest from 'supertest';
 import apiRouter from '../../src/routes/api.js';
 import databaseService from '../../src/db/postgres.js';
+import { setTemporalClientForTests } from '../../src/temporal/client.js';
+import { fakeTemporalClient } from '../fixtures/fakeTemporalClient.js';
 
 describe('EM Action Hub & Audit REST API Routes', () => {
   let app;
@@ -193,14 +195,29 @@ describe('EM Action Hub & Audit REST API Routes', () => {
   });
 
   describe('POST /api/actions/audit/trigger & GET /api/actions/audit-runs', () => {
-    it('should trigger immediate audit and return audit run results', async () => {
+    afterEach(() => setTemporalClientForTests(null));
+
+    it('should start an immediate audit on Temporal', async () => {
+      const client = fakeTemporalClient();
+      setTemporalClientForTests(client);
       const res = await request
         .post('/api/actions/audit/trigger')
         .send({ mode: 'consolidated' });
 
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
-      expect(res.body.orchestrator).toBeDefined();
+      expect(res.body.orchestrator).toBe('temporal');
+      expect(client.started[0]).toEqual(jasmine.objectContaining({ type: 'emAutonomousAuditWorkflow', args: [jasmine.objectContaining({ triggeredBy: 'ADMIN_MANUAL' })] }));
+    });
+
+    it('returns 503 instead of running the audit in-process when Temporal is not running', async () => {
+      const res = await request
+        .post('/api/actions/audit/trigger')
+        .send({ mode: 'consolidated' });
+
+      expect(res.status).toBe(503);
+      expect(res.body.code).toBe('DEPENDENCY_UNAVAILABLE');
+      expect(res.body.error).toContain('the audit did not start');
     });
 
     it('should list historical audit runs', async () => {
@@ -221,14 +238,27 @@ describe('EM Action Hub & Audit REST API Routes', () => {
       expect(res.body.cronSchedule).toContain('4 Hours');
     });
 
-    it('POST /api/admin/audit/trigger should trigger audit via admin route', async () => {
+    it('POST /api/admin/audit/trigger should start the audit on Temporal via admin route', async () => {
+      const client = fakeTemporalClient();
+      setTemporalClientForTests(client);
+      const res = await request
+        .post('/api/admin/audit/trigger')
+        .send({ mode: 'consolidated' });
+      setTemporalClientForTests(null);
+
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(res.body.orchestrator).toBe('temporal');
+      expect(client.started[0].type).toBe('emAutonomousAuditWorkflow');
+    });
+
+    it('POST /api/admin/audit/trigger returns 503 when Temporal is not running', async () => {
       const res = await request
         .post('/api/admin/audit/trigger')
         .send({ mode: 'consolidated' });
 
-      expect(res.status).toBe(200);
-      expect(res.body.success).toBe(true);
-      expect(res.body.orchestrator).toBeDefined();
+      expect(res.status).toBe(503);
+      expect(res.body.error).toContain('the audit did not start');
     });
   });
 

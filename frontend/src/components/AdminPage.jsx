@@ -534,7 +534,8 @@ function AdminPage({ onBackToChat }) {
         setEvalActionMsg(data.message);
         setPromptMatrixStatus(data.state);
       } else {
-        setEvalActionMsg('⚠️ ' + (data.message || 'Failed to trigger prompt matrix evaluation'));
+        setEvalActionMsg('⚠️ ' + (data.error || data.message || 'Failed to trigger prompt matrix evaluation'));
+        setIsRunningPromptMatrix(false);
       }
     } catch (err) {
       setEvalActionMsg('Prompt matrix trigger error: ' + err.message);
@@ -552,7 +553,8 @@ function AdminPage({ onBackToChat }) {
         setEvalActionMsg(data.message);
         setBenchmarkStatus(data.state);
       } else {
-        setEvalActionMsg('⚠️ ' + (data.message || 'Failed to trigger benchmark'));
+        setEvalActionMsg('⚠️ ' + (data.error || data.message || 'Failed to trigger benchmark'));
+        setIsRunningBenchmark(false);
       }
     } catch (err) {
       setEvalActionMsg('Benchmark trigger error: ' + err.message);
@@ -570,7 +572,8 @@ function AdminPage({ onBackToChat }) {
         setEvalActionMsg(data.message);
         setReplayStatus(data.state);
       } else {
-        setEvalActionMsg('⚠️ ' + (data.message || 'Failed to trigger trace replay'));
+        setEvalActionMsg('⚠️ ' + (data.error || data.message || 'Failed to trigger trace replay'));
+        setIsRunningReplay(false);
       }
     } catch (err) {
       setEvalActionMsg('Trace replay error: ' + err.message);
