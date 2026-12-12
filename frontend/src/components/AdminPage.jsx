@@ -7,6 +7,7 @@ import { DEFAULT_CHAT_MODEL } from '../constants/models';
 import { DoraTiles } from './admin/overview/DoraTiles.jsx';
 import { EvalGateCard } from './admin/overview/EvalGateCard.jsx';
 import HealthTrendChart from './admin/overview/HealthTrendChart.jsx';
+import MemoryPanel from './admin/MemoryPanel.jsx';
 
 function formatUptime(totalSeconds) {
   if (typeof totalSeconds !== 'number' || totalSeconds <= 0) return 'Just started (< 1m)';
@@ -286,7 +287,7 @@ function AdminPage({ onBackToChat }) {
     slackAppToken: false,
   });
 
-  // Active Admin View Tab with URL Query Param Sync (?tab=overview|team|settings|services|evaluation|storage)
+  // Active Admin View Tab with URL Query Param Sync (?tab=overview|team|settings|services|evaluation|storage|memory)
   const [activeTab, setActiveTab] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     return params.get('tab') || 'overview';
@@ -2465,6 +2466,8 @@ function AdminPage({ onBackToChat }) {
             <ServiceCatalog services={systemStatus?.services} />
           </section>
         )}
+
+        {activeTab === 'memory' && <MemoryPanel />}
 
         {/* TAB 4: ENTERPRISE EVALUATION & QUALITY GATES */}
         {activeTab === 'evaluation' && systemStatus?.features?.devEvalRoutes && (

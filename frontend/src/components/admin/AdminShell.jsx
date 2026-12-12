@@ -41,7 +41,7 @@ export function AdminShell({
       ? 'people'
       : activeTab === 'settings' || activeTab === 'models' || activeTab === 'tools' || activeTab === 'ai-platform'
       ? 'ai-platform'
-      : activeTab === 'services' || activeTab === 'storage' || activeTab === 'operations'
+      : activeTab === 'services' || activeTab === 'storage' || activeTab === 'memory' || activeTab === 'operations'
       ? 'operations'
       : activeTab === 'evaluation' || activeTab === 'quality'
       ? 'quality'
@@ -221,6 +221,13 @@ export function AdminShell({
             onClick={() => onSubTabChange ? onSubTabChange('storage') : onTabChange('storage')}
           >
             🗄️ Storage & RAG Management
+          </button>
+          <button
+            type="button"
+            className={`admin-subnav-pill ${activeTab === 'memory' ? 'active' : ''}`}
+            onClick={() => onSubTabChange ? onSubTabChange('memory') : onTabChange('memory')}
+          >
+            🧠 Chat Memory
           </button>
         </div>
       )}
