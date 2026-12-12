@@ -49,7 +49,10 @@ describe('Autonomous EM Task & Health Audit Engine Specs', () => {
       const dora = spyOn(databaseService, 'getDoraSnapshots').and.resolveTo([{ lead_time_hours: 20 }]);
       const res = await harvestDoraAndDeliveryActivity({});
       expect(res.source).toBe('dora_and_delivery');
-      expect(res.openPrsCount).toBe(0);
+      // Not read is not zero: nothing is reported when GitHub did not answer.
+      expect(res.measured).toBe(false);
+      expect(res.openPrsCount).toBeNull();
+      expect(res.stalledPrsCount).toBeNull();
       expect(res.avgPrReviewWaitHours).toBeNull();
       expect(res.doraSummary.measured).toBe(false);
       expect(res.doraSummary.leadTimeHours).toBeNull();
@@ -131,6 +134,7 @@ describe('Autonomous EM Task & Health Audit Engine Specs', () => {
     it('synthesizeAuditAndActionItemsActivity should compute weighted health score and persist action items', async () => {
       const harvestResults = {
         delivery: {
+          measured: true,
           openPrs: [
             { id: '#42', title: 'Stalled feature branch', author: 'alex-dev', waitHours: 38.5, isStalled: true, url: 'https://github.com/company/repo/pull/42' },
           ],
@@ -140,12 +144,14 @@ describe('Autonomous EM Task & Health Audit Engine Specs', () => {
           doraSummary: { tier: 'Elite', deploymentFrequency: 2.4, mttrHours: 0.8 },
         },
         people: {
+          measured: true,
           overdue1on1s: [
             { memberId: 'mem_sarah', name: 'Sarah Chen', email: 'sarah.chen@company.internal', daysSinceLast1on1: 16 },
           ],
           cadenceHealth: '85%',
         },
         sprintOkr: {
+          measured: true,
           completedPoints: 38,
           totalPoints: 48,
           sprintPacingPct: 79,
@@ -180,6 +186,36 @@ describe('Autonomous EM Task & Health Audit Engine Specs', () => {
       const latest = await databaseService.getLatestAuditRun();
       expect(latest).toBeDefined();
       expect(latest.healthScore).toBe(res.auditRun.healthScore);
+    });
+
+    it('stores no health score, and says so, when no area was measured (never a perfect 100 from no data)', async () => {
+      const res = await synthesizeAuditAndActionItemsActivity({
+        triggeredBy: 'ADMIN_MANUAL',
+        harvestResults: {
+          delivery: { measured: false, openPrs: [], blockedTickets: [], doraSummary: { measured: false, tier: null } },
+          people: { measured: false, overdue1on1s: [], cadenceHealth: null },
+          sprintOkr: { measured: false, atRiskOkrs: [] },
+          sop: { complianceScore: null, activeViolations: [] },
+        },
+      });
+      expect(res.auditRun.healthScore).toBeNull();
+      expect(res.auditRun.summaryMarkdown).toContain('Not enough data to score');
+      expect(res.auditRun.summaryMarkdown).not.toContain('/100');
+      const latest = await databaseService.getLatestAuditRun();
+      expect(latest.healthScore).toBeNull();
+    });
+
+    it('scores from a single measured area', async () => {
+      const res = await synthesizeAuditAndActionItemsActivity({
+        triggeredBy: 'ADMIN_MANUAL',
+        harvestResults: {
+          delivery: { measured: true, openPrs: [], blockedTickets: [], doraSummary: {} },
+          people: { measured: false, overdue1on1s: [] },
+          sprintOkr: { measured: false, atRiskOkrs: [] },
+          sop: {},
+        },
+      });
+      expect(res.auditRun.healthScore).toBe(100);
     });
   });
 

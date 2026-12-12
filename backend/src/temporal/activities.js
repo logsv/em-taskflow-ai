@@ -443,11 +443,14 @@ export async function harvestDoraAndDeliveryActivity(params = {}) {
     let stalledPrsCount = 0;
     // Not measured until open PRs are read; never a default figure.
     let avgWaitHours = null;
+    // True only once GitHub actually answered with the open PR list (an empty list counts).
+    let measured = false;
 
     if (hasUsableAuth(creds) && creds.owner && creds.repo) {
       const prList = await githubClient.getPullRequests({ ...overrides, state: 'open', perPage: 20 })
         .catch(swallow('temporal.activities.harvestDoraAndDeliveryActivity', null));
       if (Array.isArray(prList)) {
+        measured = true;
         const now = Date.now();
         let totalWait = 0;
         openPrs = prList.map((pr) => {
@@ -485,8 +488,9 @@ export async function harvestDoraAndDeliveryActivity(params = {}) {
 
     return {
       source: 'dora_and_delivery',
-      openPrsCount: openPrs.length,
-      stalledPrsCount,
+      measured,
+      openPrsCount: measured ? openPrs.length : null,
+      stalledPrsCount: measured ? stalledPrsCount : null,
       avgPrReviewWaitHours: avgWaitHours,
       openPrs,
       doraSummary,
@@ -494,13 +498,16 @@ export async function harvestDoraAndDeliveryActivity(params = {}) {
     };
   } catch (err) {
     warn({ module: 'temporalActivities', action: 'harvestDoraAndDeliveryActivity', err }, 'DORA/Delivery harvest fallback');
+    // Nothing was read, so nothing is reported: nulls, never zeros.
     return {
       source: 'dora_and_delivery',
-      openPrsCount: 0,
-      stalledPrsCount: 0,
-      avgPrReviewWaitHours: 0,
+      measured: false,
+      error: 'DELIVERY_HARVEST_FAILED',
+      openPrsCount: null,
+      stalledPrsCount: null,
+      avgPrReviewWaitHours: null,
       openPrs: [],
-      doraSummary: { tier: 'Unknown', deploymentFrequency: 0, leadTimeHours: 0, changeFailureRate: 0, mttrHours: 0 },
+      doraSummary: { measured: false, tier: null, deploymentFrequency: null, leadTimeHours: null, changeFailureRate: null, mttrHours: null },
       blockedTickets: [],
     };
   }
@@ -746,14 +753,19 @@ export async function synthesizeAuditAndActionItemsActivity(params = {}) {
   const suppressedIds = new Set(existing.filter((i) => isSuppressed(i)).map((i) => i.id));
   score += 5 * suppressedIds.size;
 
+  // A score needs at least one area that was actually measured. With none, there is no score:
+  // starting at 100 and finding nothing to subtract would report a perfect team from no data.
+  const anyMeasured = delivery.measured === true || people.measured === true || sprintOkr.measured === true;
   // Clamp health score between 20 and 100
-  const finalHealthScore = Math.max(20, Math.min(100, score));
+  const finalHealthScore = anyMeasured ? Math.max(20, Math.min(100, score)) : null;
 
   // Build Markdown executive summary
   const shown = (v, suffix = '') => (v === null || v === undefined || v === '' || Number.isNaN(Number(v)) ? 'n/a' : `${v}${suffix}`);
   const summaryMarkdown = [
     `### Autonomous EM Health Audit Summary`,
-    `- **Overall Health Score:** \`${finalHealthScore}/100\``,
+    finalHealthScore === null
+      ? `- **Overall Health Score:** Not enough data to score (no delivery, people or sprint data was read).`
+      : `- **Overall Health Score:** \`${finalHealthScore}/100\``,
     `- **DORA Metrics Tier:** \`${delivery.doraSummary?.tier || 'n/a'}\` (Deploy: ${shown(delivery.doraSummary?.deploymentFrequency, '/wk')}, MTTR: ${shown(delivery.doraSummary?.mttrHours, 'h')})`,
     `- **Active Sprint Velocity:** \`${shown(sprintOkr.completedPoints)}/${shown(sprintOkr.totalPoints)} SP\` (${shown(sprintOkr.sprintPacingPct, '%')})`,
     `- **SOP Compliance Score:** \`${sop.complianceScore === null || sop.complianceScore === undefined ? "not checked" : `${sop.complianceScore}%`}\``,

@@ -864,9 +864,13 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin }) {
                     <span className="history-trigger-badge">
                       {run.triggeredBy === 'cron' ? '⏱ 4h Cron' : '⚡ On-Demand'}
                     </span>
-                    <span className={`history-score-badge ${run.healthScore >= 80 ? 'good' : 'warning'}`}>
-                      Health Score: {run.healthScore}/100
-                    </span>
+                    {run.healthScore === null || run.healthScore === undefined ? (
+                      <span className="history-score-badge">Health score: Not enough data</span>
+                    ) : (
+                      <span className={`history-score-badge ${run.healthScore >= 80 ? 'good' : 'warning'}`}>
+                        Health Score: {run.healthScore}/100
+                      </span>
+                    )}
                   </div>
                   <span className="history-time">
                     {new Date(run.createdAt).toLocaleString(undefined, {
@@ -981,7 +985,7 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin }) {
                 <div className="preview-label">Live Slack Message Preview:</div>
                 <div className="preview-content">
                   <p><strong>🟢 EM TaskFlow AI — Autonomous Engineering Health Audit</strong></p>
-                  <p>Overall Health Score: <code>{fmtMetric(healthScore, '/100')}</code> | DORA Tier: <code>{fmtMetric(metrics?.doraTier)}</code> | Sprint Pacing: <code>{fmtMetric(metrics?.sprintPacingPct, '%')}</code></p>
+                  <p>Overall Health Score: <code>{healthScore === null || healthScore === undefined ? 'Not enough data' : `${healthScore}/100`}</code> | DORA Tier: <code>{fmtMetric(metrics?.doraTier)}</code> | Sprint Pacing: <code>{fmtMetric(metrics?.sprintPacingPct, '%')}</code></p>
                   <p>Overdue 1-on-1s: <code>{fmtMetric(metrics?.overdue1on1sCount)}</code> | Pending Actions: <code>{kanbanColumns.pending.length}</code></p>
                   {slackCustomNote && <p className="preview-memo"><em>"{slackCustomNote}"</em></p>}
                   <p>🔗 <em>&lt;http://localhost:3000/actions|Open in EM Action Hub ↗&gt;</em></p>

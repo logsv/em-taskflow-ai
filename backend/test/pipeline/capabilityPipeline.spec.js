@@ -229,3 +229,40 @@ describe('Sprint run without capacity or velocity', () => {
     expect(res.answer).toContain('### Sprint plan');
   });
 });
+
+describe('Answer note for data that was not live', () => {
+  beforeEach(() => resetMetrics());
+
+  it('says a figure came from a cached live result (up to 5 minutes old), not a stored snapshot', async () => {
+    spyOn(doraMetricsTool, 'invoke').and.resolveTo({
+      status: 'SUCCESS', staleDataWarning: true, data: { summary: 'DORA: lead time 12h' },
+      provenance: [{ source: 'github', mode: 'snapshot', dataSource: 'redis_cache', asOf: '2026-12-11T10:00:00Z' }],
+    });
+    const res = await runCapabilityPipeline('how is delivery', { domains: ['dora'] }, decision());
+    expect(res.answer).toContain('> Some figures are from a cached live result (up to 5 minutes old): dora.');
+    expect(res.answer).not.toContain('stored snapshot');
+    expect(res.answer).not.toContain('Not available right now');
+  });
+
+  it('names a source that had no data as not available right now', async () => {
+    spyOn(doraMetricsTool, 'invoke').and.resolveTo({
+      status: 'SUCCESS', staleDataWarning: true, data: { summary: 'DORA: not measured' },
+      provenance: [{ source: 'github', mode: 'none', dataSource: 'none' }],
+    });
+    const res = await runCapabilityPipeline('how is delivery', { domains: ['dora'] }, decision());
+    expect(res.answer).toContain('> Not available right now: dora.');
+    expect(res.answer).not.toContain('cached live result');
+  });
+
+  it('adds no note when the fallback was local app data such as the roster', async () => {
+    spyOn(sbiFeedbackTool, 'invoke').and.resolveTo({
+      status: 'SUCCESS', staleDataWarning: true, data: { summary: 'SBI: 2 notes' },
+      provenance: [{ source: 'roster', mode: 'snapshot', dataSource: 'postgres_team_members' }],
+    });
+    const res = await runCapabilityPipeline('feedback for alice', { domains: ['sbi'] }, decision());
+    expect(res.answer).toContain('SBI: 2 notes');
+    expect(res.answer).not.toContain('cached live result');
+    expect(res.answer).not.toContain('Not available right now');
+    expect(res.answer).not.toContain('stored snapshot');
+  });
+});
