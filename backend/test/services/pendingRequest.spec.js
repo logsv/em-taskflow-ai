@@ -90,6 +90,36 @@ describe('Pending request after a clarifying question', () => {
   });
 });
 
+describe('Engineer in focus for thread state', () => {
+  it('records the engineer a tool found on the roster', async () => {
+    spyOn(identityService, 'getAllMembers').and.resolveTo(ROSTER);
+    spyOn(peopleGrowthTool, 'invoke').and.resolveTo({
+      status: 'SUCCESS',
+      name: peopleGrowthTool.name,
+      data: { engineer_id: 'mem_alex_c', displayName: 'Alex Chen', summary: 'Career growth for Alex Chen' },
+    });
+    const decision = { reasons: [], toolsUsed: [], provenance: [] };
+
+    await new LangGraphAgentService().runRequiredDomainRecovery('career growth for Alex Chen', PEOPLE_PLAN, decision, {});
+
+    expect(decision.focusEngineer).toEqual({ id: 'mem_alex_c', name: 'Alex Chen' });
+  });
+
+  it('records no engineer when the tool did not find one on the roster', async () => {
+    spyOn(identityService, 'getAllMembers').and.resolveTo(ROSTER);
+    spyOn(peopleGrowthTool, 'invoke').and.resolveTo({
+      status: 'SUCCESS',
+      name: peopleGrowthTool.name,
+      data: { status: 'NEEDS_ENGINEER', data_availability: 'engineer_not_in_roster', summary: '"logsv" is not in the team roster.' },
+    });
+    const decision = { reasons: [], toolsUsed: [], provenance: [] };
+
+    await new LangGraphAgentService().runRequiredDomainRecovery(CAREER_QUERY, PEOPLE_PLAN, decision, { entities: { engineer: 'logsv' } });
+
+    expect(decision.focusEngineer).toBeUndefined();
+  });
+});
+
 describe('ChatApplicationService pending request hand-off', () => {
   const agentReturning = () => ({
     processQuery: jasmine.createSpy('processQuery').and.resolveTo({

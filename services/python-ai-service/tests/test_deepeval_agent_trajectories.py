@@ -235,17 +235,17 @@ def test_deepeval_retro_thematic_clustering_and_smart_actions():
 
 @needs_judge
 def test_deepeval_fact_matrix_session_memory_retention():
-    """The session memory block built from the DORA answer keeps its facts and invents none."""
+    """The thread memory saved after the DORA turn keeps the topic and stores no figures or invented facts."""
     fixture = FIXTURES["dora_scorecard"]
-    test_case = LLMTestCase(input=fixture["actual_output"], actual_output=fixture["session_fact_matrix"])
+    test_case = LLMTestCase(input=fixture["input"], actual_output=fixture["session_fact_matrix"])
     grade(
         "Fact_Matrix_Retention",
         [
-            "The input is an answer shown to the user; the actual output is the session memory saved from it.",
-            "Check that every DORA figure in the memory (deploys, lead time, change failure rate, MTTR, tier) "
-            "matches the answer exactly.",
-            "Check that the memory adds no facts, people or pull requests that are not in the answer.",
-            "Check that recommendations are recorded as suggestions that were not agreed, not as agreed actions.",
+            "The input is the user's question; the actual output is the thread memory saved after answering it.",
+            "Check that the memory records the topic of the question (DORA metrics).",
+            "Check that the memory contains no metric values, scores or tiers: those are re-fetched live, "
+            "so storing them would go stale.",
+            "Check that the memory adds no facts, people or pull requests that are not in the question.",
         ],
         test_case,
     )

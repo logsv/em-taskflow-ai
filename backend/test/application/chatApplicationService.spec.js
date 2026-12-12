@@ -104,4 +104,34 @@ describe('ChatApplicationService', () => {
     expect(result.answer).toBe('PR list');
     expect(result.meta.authRequired).toBeUndefined();
   });
+
+  it('after answering, records the turn in the thread state and offers the saved messages for summarising', async () => {
+    const dbService = {
+      ensureThread: jasmine.createSpy('ensureThread').and.resolveTo({ id: 'th_mem', title: 'Career' }),
+      getThreadMessages: jasmine.createSpy('getThreadMessages').and.resolveTo([{ id: 1, role: 'user', content: 'earlier' }]),
+      saveMessage: jasmine.createSpy('saveMessage').and.returnValues(Promise.resolve({ id: 2 }), Promise.resolve({ id: 3 })),
+    };
+    const decision = { selectedPath: 'capability-pipeline', routingPlan: { domains: ['people'] }, capabilities: ['people_growth'], focusEngineer: { id: 'mem_1', name: 'Alex Chen' } };
+    const agent = { processQuery: jasmine.createSpy('processQuery').and.resolveTo({ answer: 'ok', sources: [], meta: { decision } }) };
+    const threadState = {
+      getThreadFactMatrix: jasmine.createSpy('getThreadFactMatrix').and.resolveTo({}),
+      buildStateDelta: jasmine.createSpy('buildStateDelta').and.returnValue({ version: 2 }),
+      mergeThreadState: jasmine.createSpy('mergeThreadState').and.resolveTo({}),
+      formatMatrixAsSystemPrompt: () => '',
+    };
+    const threadSummary = {
+      getSummary: jasmine.createSpy('getSummary').and.resolveTo({ summary: 'Earlier summary.', summarizedThroughId: null }),
+      updateRollingSummary: jasmine.createSpy('updateRollingSummary').and.resolveTo(null),
+    };
+
+    await new ChatApplicationService({ dbService, agent, threadState, threadSummary }).processChat({ message: 'How is Alex?', threadId: 'th_mem' });
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(agent.processQuery.calls.mostRecent().args[1].history[0].content).toContain('Earlier summary.');
+    expect(threadState.buildStateDelta).toHaveBeenCalledWith({ query: 'How is Alex?', decision });
+    expect(threadState.mergeThreadState).toHaveBeenCalledWith('th_mem', { version: 2 });
+    const [threadId, saved] = threadSummary.updateRollingSummary.calls.mostRecent().args;
+    expect(threadId).toBe('th_mem');
+    expect(saved.map((m) => m.id)).toEqual([1, 2, 3]);
+  });
 });

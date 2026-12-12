@@ -486,6 +486,9 @@ export class LangGraphAgentService {
     if ((result.runs || []).some((r) => r?.data?.status === "NEEDS_ENGINEER")) {
       decision.pendingRequest = pendingEngineerRequest(query, routingPlan);
     }
+    // The engineer a tool found on the roster (it returned their id and name), for thread state.
+    const member = (result.runs || []).map((r) => r?.data).find((d) => d?.engineer_id && d?.displayName);
+    if (member) decision.focusEngineer = { id: String(member.engineer_id), name: String(member.displayName) };
     decision.policy = this.validatePolicy(routingPlan, decision.toolsUsed, true);
     if (result.verification.grounded && decision.policy.violations.length === 0) {
       this.runtimeMetrics.toolGroundedMet += 1;

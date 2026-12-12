@@ -4,6 +4,7 @@ import {
   collapseDetailsAccordions,
   condenseMarkdownTables,
   condenseAssistantContent,
+  estimateTokens,
 } from '../../src/application/chat/ChatApplicationService.js';
 
 describe('Chat History Pre-LLM Optimization & Progressive Condensation', () => {
@@ -103,7 +104,7 @@ describe('Chat History Pre-LLM Optimization & Progressive Condensation', () => {
       expect(result[3].content).toContain('[Collapsed Section: WIP Details]');
     });
 
-    it('should enforce hard character budget cap on bulky history', () => {
+    it('should enforce the token budget on bulky history', () => {
       const messages = [];
       for (let i = 1; i <= 6; i++) {
         messages.push({ role: 'user', content: `Detailed prompt question for sprint #${i} capacity and velocity analysis` });
@@ -113,9 +114,42 @@ describe('Chat History Pre-LLM Optimization & Progressive Condensation', () => {
         });
       }
 
-      const result = optimizeChatHistory(messages, 8, 2000);
+      // 500 tokens is about 2000 characters.
+      const result = optimizeChatHistory(messages, 8, 500);
       const totalChars = result.reduce((sum, m) => sum + m.content.length, 0);
       expect(totalChars).toBeLessThanOrEqual(2500);
+    });
+
+    it('drops the oldest messages when shortening is not enough, keeping the last two', () => {
+      const messages = Array.from({ length: 8 }, (_, i) => ({
+        role: i % 2 === 0 ? 'user' : 'assistant',
+        content: `Question ${i + 1} ` + 'q'.repeat(600),
+      }));
+
+      const result = optimizeChatHistory(messages, 8, 400);
+
+      expect(result.reduce((sum, m) => sum + estimateTokens(m.content), 0)).toBeLessThanOrEqual(400);
+      expect(result.length).toBeGreaterThanOrEqual(2);
+      expect(result[result.length - 1].content).toContain('Question 8');
+      expect(result[result.length - 2].content).toContain('Question 7');
+    });
+
+    it('anchors earlier turns with the rolling summary instead of the list of earlier questions', () => {
+      const messages = Array.from({ length: 12 }, (_, i) => ({ role: i % 2 === 0 ? 'user' : 'assistant', content: `Turn ${i + 1}` }));
+
+      const result = optimizeChatHistory(messages, 8, 1000, {}, { summary: 'The manager reviewed Alex Chen growth.' });
+
+      expect(result[0].role).toBe('system');
+      expect(result[0].content).toContain('[System Memory: Conversation Summary Anchor]');
+      expect(result[0].content).toContain('The manager reviewed Alex Chen growth.');
+      expect(result[0].content).not.toContain('Prior topics discussed');
+      expect(result.length).toBe(9);
+    });
+
+    it('puts the thread state in the anchor', () => {
+      const state = { version: 2, domains: ['people'], capabilities: [], engineer: { id: 'mem_1', name: 'Alex Chen' }, lastQuestion: 'q', updatedAt: 'now' };
+      const result = optimizeChatHistory([{ role: 'user', content: 'hi' }], 8, 1000, state);
+      expect(result[0].content).toContain('Engineer in focus: Alex Chen (mem_1)');
     });
   });
 });
