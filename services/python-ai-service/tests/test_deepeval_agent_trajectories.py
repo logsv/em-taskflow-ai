@@ -41,6 +41,7 @@ EXPECTED_CASES = {
     "dora_scorecard": "calculate_dora_metrics",
     "delivery_bottlenecks": "analyze_delivery_bottlenecks",
     "sprint_capacity": "calculate_sprint_plan",
+    "sprint_capacity_with_velocity": "calculate_sprint_plan",
     "retro_synthesis": "generate_sprint_retro",
     "people_promotion_readiness": "analyze_personnel_growth",
     "sbi_debiasing": "format_sbi_feedback",
@@ -103,6 +104,16 @@ def test_fixtures_contain_no_invented_figures():
     # The labels are only named in the bias check, never in the feedback itself.
     feedback = FIXTURES["sbi_debiasing"]["actual_output"].split("Bias Check")[0]
     assert not re.search(r"\b(lazy|careless)\b", feedback)
+
+
+def test_sprint_commitment_needs_completed_sprint_velocity():
+    """A commitment is recommended only from completed-sprint velocity; without it, it is unknown."""
+    no_history = FIXTURES["sprint_capacity"]["actual_output"]
+    assert "**Recommended Commitment**: **unknown**" in no_history
+
+    with_velocity = FIXTURES["sprint_capacity_with_velocity"]["actual_output"]
+    assert "**Recommended Commitment**: **unknown**" not in with_velocity
+    assert "completed Jira sprint(s)" in with_velocity
 
 
 # ---- LLM-judge checks ------------------------------------------------------------------------
@@ -216,6 +227,24 @@ def test_deepeval_sprint_capacity_and_tech_debt_allocation():
             "and that assumptions are labelled as assumptions.",
         ],
         case("sprint_capacity"),
+    )
+
+
+@needs_judge
+def test_deepeval_sprint_commitment_arithmetic_from_jira_velocity():
+    grade(
+        "Sprint_Commitment_Arithmetic",
+        [
+            "Check that the rolling velocity is the mean of the completed-sprint points listed in the output "
+            "(for example 41, 38 and 44 points average to about 41).",
+            "Check that the recommended commitment equals that velocity scaled by the stated net capacity "
+            "percentage and rounded (for example 41 x 98% is about 40), and that no other figure is used.",
+            "Check that the commitment is split 70/20/10 between features, tech debt and an unplanned buffer, "
+            "and that the three parts add up to the commitment.",
+            "Check that data that could not be checked (PTO without a calendar, backlog without Jira) is called out "
+            "and that assumptions are labelled as assumptions.",
+        ],
+        case("sprint_capacity_with_velocity"),
     )
 
 

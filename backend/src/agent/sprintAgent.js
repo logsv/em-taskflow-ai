@@ -6,6 +6,7 @@ import settingsService from '../services/settingsService.js';
 import { info, warn, error } from '../utils/logger.js';
 import { getDirectOrFormattedJiraUrl, formatMarkdownLinkOrCode } from '../utils/urlHelper.js';
 import { createMicroAgent, safeExecuteMCPTool } from './baseAgent.js';
+import jiraClient from '../integrations/clients/JiraClient.js';
 import { swallow, recordHandledError } from '../core/safe.js';
 
 /** Planning assumptions. They are rules of thumb, shown to the user as assumptions, not data. */
@@ -33,12 +34,63 @@ export function completedVelocities(analytics = []) {
     .slice(0, 5);
 }
 
+/**
+ * Story points a closed sprint completed: issues in its Done list that reached Done on or before
+ * the sprint's completeDate, summed over the board's estimation field. Work carried over and
+ * finished in a later sprint is not counted here. Null when the board has no points field.
+ */
+export function completedPointsInSprint(sprint, estimationField) {
+  if (!estimationField || !sprint?.complete_date) return null;
+  const closedAt = new Date(sprint.complete_date).getTime();
+  if (!Number.isFinite(closedAt)) return null;
+  return (Array.isArray(sprint.issues) ? sprint.issues : []).reduce((sum, issue) => {
+    const doneAt = new Date(issue?.fields?.statuscategorychangedate || issue?.fields?.resolutiondate || NaN).getTime();
+    if (!Number.isFinite(doneAt) || doneAt > closedAt) return sum;
+    return sum + (positiveOrNull(issue?.fields?.[estimationField]) ?? 0);
+  }, 0);
+}
+
+/** Live velocity source: the board's last closed sprints and their completed points, or null without Jira. */
+export async function readJiraVelocity() {
+  const res = await jiraClient.getClosedSprints({ limit: 5 });
+  if (!res) return null;
+  const syncedAt = new Date().toISOString();
+  if (!res.board) {
+    return { historical_velocities: [], completed_sprints: [], data_source: 'jira_agile', data_availability: res.reason || 'no_scrum_board', synced_at: syncedAt };
+  }
+  if (!res.estimation_field) {
+    return { board: res.board, historical_velocities: [], completed_sprints: [], data_source: 'jira_agile', data_availability: 'board_not_estimated_in_points', synced_at: syncedAt };
+  }
+  // A sprint whose Done list could not be read in full is left out rather than undercounted.
+  const completedSprints = res.sprints
+    .filter((s) => s.complete)
+    .map((s) => ({ id: s.id, name: s.name, complete_date: s.complete_date, completed_points: completedPointsInSprint(s, res.estimation_field) }));
+  const velocities = completedVelocities(completedSprints);
+  return {
+    board: res.board,
+    historical_velocities: velocities,
+    completed_sprints: completedSprints.filter((s) => positiveOrNull(s.completed_points) !== null),
+    data_source: 'jira_agile',
+    data_availability: velocities.length > 0 ? 'ok' : 'no_closed_sprints',
+    synced_at: syncedAt,
+  };
+}
+
+/** Why there is no velocity history, by the jira_velocity source's data_availability. */
+const VELOCITY_GAP = {
+  live_data_unavailable: 'Jira sprints could not be read',
+  no_closed_sprints: 'no closed Jira sprint has completed story points',
+  no_scrum_board: 'no Jira scrum board found',
+  multiple_scrum_boards: 'several Jira scrum boards found; set the Jira project key',
+  board_not_estimated_in_points: 'the Jira board does not estimate in story points',
+};
+
 export const sprintPlanTool = createDeterministicToolHarness({
   name: 'calculate_sprint_plan',
   description: 'Calculates sprint capacity, rolling velocity from completed sprints, capacity allocation, developer concentration risk, and the candidate backlog. Reports only measured data and states its planning assumptions.',
   featureFlagKey: 'sprint',
   schema: z.object({
-    sources: z.array(z.string()).default(['default', 'jira', 'googleCalendar']),
+    sources: z.array(z.string()).default(['default', 'jira', 'jira_velocity', 'googleCalendar']),
     mode: z.enum(['ANALYZE', 'LIST_RAW', 'CONCEPTUAL_ONLY']).default('ANALYZE'),
     sprint_id: z.string().optional(),
     sprint_name: z.string().optional(),
@@ -97,18 +149,19 @@ export const sprintPlanTool = createDeterministicToolHarness({
       }
       return null;
     },
-    // Team roster is app state. Velocity history came from the sprint_analytics snapshot, which
-    // ADR-010 removed: it stays empty (shown as "not measured") until it is read from Jira.
+    // Team roster is app state. Velocity history is read live from Jira (jira_velocity source).
     default: async (inputArgs) => {
       const members = await identityService.getTeamMembers().catch(swallow('agent.sprintAgent.default', []));
       return {
         team_size: inputArgs.team_members?.length || members.length || null,
         team_members: inputArgs.team_members?.length ? inputArgs.team_members : members.map((m) => m.displayName),
-        historical_velocities: [],
         data_source: 'team_roster',
         synced_at: new Date().toISOString(),
       };
     },
+  },
+  directApiExecutors: {
+    jira_velocity: async () => readJiraVelocity(),
   },
   // Live data only (ADR-010): past the cached live result there is no data.
   dbCacheFallback: async (source, inputArgs = {}) => {
@@ -117,6 +170,9 @@ export const sprintPlanTool = createDeterministicToolHarness({
     }
     if (source === 'googleCalendar') {
       return { pto_days_detected: null, data_source: 'none', data_availability: 'no_calendar_data' };
+    }
+    if (source === 'jira_velocity') {
+      return { historical_velocities: [], completed_sprints: [], data_source: 'none', data_availability: 'live_data_unavailable' };
     }
     return {
       sprint_id: inputArgs?.sprint_id || null,
@@ -132,6 +188,7 @@ export const sprintPlanTool = createDeterministicToolHarness({
     const defaultData = sourceResults.default?.data || {};
     const jiraData = sourceResults.jira?.data || {};
     const gcalData = sourceResults.googleCalendar?.data || {};
+    const velocityData = sourceResults.jira_velocity?.data || {};
     const mode = inputArgs.mode || 'ANALYZE';
     const { hoursPerDay, focusFactor, onCallDaysPerSprint } = SPRINT_ASSUMPTIONS;
 
@@ -155,7 +212,8 @@ export const sprintPlanTool = createDeterministicToolHarness({
     const capacityRatio = grossHours ? netAvailableHours / grossHours : null;
 
     // Velocity: completed sprints only, or an explicit target.
-    const velocities = Array.isArray(defaultData.historical_velocities) ? defaultData.historical_velocities.filter((v) => positiveOrNull(v) !== null) : [];
+    const velocities = Array.isArray(velocityData.historical_velocities) ? velocityData.historical_velocities.filter((v) => positiveOrNull(v) !== null) : [];
+    const velocitySprints = Array.isArray(velocityData.completed_sprints) ? velocityData.completed_sprints : [];
     const velocityMean = velocities.length > 0 ? Number((velocities.reduce((a, b) => a + b, 0) / velocities.length).toFixed(1)) : null;
     const velocityStdDev = velocities.length > 0
       ? Number(Math.sqrt(velocities.reduce((sum, v) => sum + (v - velocityMean) ** 2, 0) / velocities.length).toFixed(1))
@@ -212,7 +270,7 @@ export const sprintPlanTool = createDeterministicToolHarness({
     if (unestimatedCount > 0) riskWarnings.push(`❔ **Unestimated Work**: ${unestimatedCount} candidate ticket(s) have no story points.`);
 
     const missing = [];
-    if (velocitySource === 'none') missing.push('no completed-sprint velocity history (record completed sprints or pass a target velocity)');
+    if (velocitySource === 'none') missing.push(`no completed-sprint velocity history (${VELOCITY_GAP[velocityData.data_availability] || VELOCITY_GAP.live_data_unavailable}; or pass a target velocity)`);
     if (grossHours === null) missing.push('team size unknown (add the team in Admin → Team or pass team capacity)');
     if (!ptoKnown) missing.push('PTO not checked (Google Calendar not connected)');
     if (candidateTickets.length === 0) missing.push('no candidate backlog (Jira not connected)');
@@ -227,7 +285,7 @@ ${missing.length > 0 ? `\n> ⚠️ **Data gaps**: ${missing.join('; ')}.\n` : ''
 | **Gross Available Hours** | **${v(grossHours, ' hrs')}** | ${explicitCapacity ? 'explicit team capacity' : teamSize ? `${teamSize} devs × ${sprintDurationDays}d × ${hoursPerDay}h × ${focusFactor * 100}% focus (assumption)` : 'unknown team size'} |
 | **PTO & On-Call Deductions** | **${grossHours === null || explicitCapacity ? 'n/a' : `-${ptoHours + onCallHours} hrs`}** | ${ptoKnown ? `${ptoDays} PTO day(s) from calendar` : 'PTO not checked'} + ${onCallDaysPerSprint} on-call day (assumption) |
 | **Net Productive Hours** | **${v(netAvailableHours, ' hrs')}** | ${capacityRatio === null ? '—' : `${Math.round(capacityRatio * 100)}% of gross`} |
-| **Recommended Commitment** | **${v(recommendedCommitment, ' pts')}** | ${velocitySource === 'explicit_target' ? 'explicit target velocity' : velocitySource === 'completed_sprints' ? `${velocities.length} completed sprint(s)` : 'no velocity basis'} |
+| **Recommended Commitment** | **${v(recommendedCommitment, ' pts')}** | ${velocitySource === 'explicit_target' ? `explicit target velocity ${baseTargetVelocity} pts` : velocitySource === 'completed_sprints' ? `mean velocity ${velocityMean} pts of ${velocities.length} completed Jira sprint(s)${velocitySprints.length ? ` (${velocitySprints.map((s) => `${s.name || s.id}: ${s.completed_points} pts`).join(', ')})` : ''}` : 'no velocity basis'}${recommendedCommitment !== null && capacityRatio !== null && capacityRatio !== 1 ? ` × ${Math.round(capacityRatio * 100)}% net capacity, rounded` : ''} |
 
 <details>
 <summary><b>🎯 Capacity Allocation (${featurePct}/${techDebtPct}/${unplannedBufferPct} policy) & Execution Risks</b></summary>
@@ -266,6 +324,7 @@ ${candidateTickets.length > 0
         rolling_avg_velocity_points: velocityMean,
         velocity_std_dev: velocityStdDev,
         velocity_source: velocitySource,
+        velocity_sprints: velocitySprints,
         recommended_commitment_points: recommendedCommitment,
         commitment_buffer_points: bufferPoints,
       },

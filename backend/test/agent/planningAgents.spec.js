@@ -1,4 +1,6 @@
-import { sprintPlanTool, createSprintAgent, completedVelocities, extractStoryPoints } from '../../src/agent/sprintAgent.js';
+import { sprintPlanTool, createSprintAgent, completedVelocities, extractStoryPoints, completedPointsInSprint } from '../../src/agent/sprintAgent.js';
+import jiraClient from '../../src/integrations/clients/JiraClient.js';
+import { setToolResultCacheClientForTests } from '../../src/cache/toolResultCache.js';
 import databaseService from '../../src/db/postgres.js';
 import identityService from '../../src/services/identityService.js';
 import { sprintRetroTool, createRetroAgent } from '../../src/agent/retroAgent.js';
@@ -116,6 +118,77 @@ describe('Phase 5 Planning & Strategy Agents Specs: Sprint, Retro, Roadmap, OKR'
       expect(fallback.data_availability).toBe('live_data_unavailable');
       expect(fallback.data_source).toBe('none');
       expect(analytics).not.toHaveBeenCalled();
+    });
+
+    describe('velocity read live from Jira closed sprints (ADR-010)', () => {
+      const done = (at, points) => ({ fields: { statuscategorychangedate: at, customfield_10016: points } });
+      const closedSprints = {
+        board: { id: 7, name: 'PHX board' },
+        estimation_field: 'customfield_10016',
+        sprints: [
+          // 13 pts was carried over and finished after Sprint 43 closed: not Sprint 43's velocity.
+          { id: 43, name: 'Sprint 43', complete_date: '2026-11-27T17:00:00.000Z', complete: true, issues: [done('2026-11-25T10:00:00.000Z', 5), done('2026-11-26T10:00:00.000Z', 8), done('2026-12-02T10:00:00.000Z', 13)] },
+          { id: 42, name: 'Sprint 42', complete_date: '2026-11-13T17:00:00.000Z', complete: true, issues: [done('2026-11-12T10:00:00.000Z', 21)] },
+          { id: 41, name: 'Sprint 41', complete_date: '2026-10-30T17:00:00.000Z', complete: true, issues: [done('2026-10-29T10:00:00.000Z', 17), done('2026-10-29T11:00:00.000Z', null)] },
+        ],
+      };
+      const run = (args = {}) => sprintPlanTool.invoke({ sources: ['default', 'jira_velocity'], team_capacity: 200, ...args });
+
+      beforeEach(() => {
+        // No Redis copy: a failed live read goes straight to the unavailable marker.
+        setToolResultCacheClientForTests(null);
+        spyOn(identityService, 'getTeamMembers').and.resolveTo([]);
+      });
+      afterEach(() => setToolResultCacheClientForTests(undefined));
+
+      it('recommends a commitment from the completed points of closed Jira sprints', async () => {
+        spyOn(jiraClient, 'getClosedSprints').and.resolveTo(closedSprints);
+        const res = await run();
+        const m = res.data.capacity_metrics;
+        expect(m.velocity_source).toBe('completed_sprints');
+        expect(m.rolling_avg_velocity_points).toBe(17); // (13 + 21 + 17) / 3
+        expect(m.recommended_commitment_points).toBe(17);
+        const alloc = res.data.allocation_breakdown;
+        expect(alloc.feature_points + alloc.tech_debt_points + alloc.buffer_points).toBe(17);
+        expect(res.data.summary).toContain('Sprint 43: 13 pts');
+        expect(res.data.data_gaps.some((g) => g.includes('velocity'))).toBeFalse();
+      });
+
+      it('says the commitment is unknown when Jira cannot be read, without reading a snapshot table', async () => {
+        spyOn(jiraClient, 'getClosedSprints').and.rejectWith(new Error('401 Unauthorized'));
+        const analytics = spyOn(databaseService, 'getSprintAnalytics').and.resolveTo([{ completed_points: 30 }]);
+        const res = await run();
+        expect(res.data.capacity_metrics.velocity_source).toBe('none');
+        expect(res.data.capacity_metrics.recommended_commitment_points).toBeNull();
+        expect(res.data.data_gaps.some((g) => g.includes('Jira sprints could not be read'))).toBeTrue();
+        expect(res.data.summary).toContain('**Recommended Commitment**: **unknown**');
+        expect(analytics).not.toHaveBeenCalled();
+      });
+
+      it('says the commitment is unknown when the board has no closed sprints', async () => {
+        spyOn(jiraClient, 'getClosedSprints').and.resolveTo({ ...closedSprints, sprints: [] });
+        const res = await run();
+        expect(res.data.capacity_metrics.recommended_commitment_points).toBeNull();
+        expect(res.data.data_gaps.some((g) => g.includes('no closed Jira sprint has completed story points'))).toBeTrue();
+      });
+
+      it('keeps an explicit target velocity ahead of Jira history', async () => {
+        spyOn(jiraClient, 'getClosedSprints').and.resolveTo(closedSprints);
+        const res = await run({ target_velocity: 30 });
+        expect(res.data.capacity_metrics.velocity_source).toBe('explicit_target');
+        expect(res.data.capacity_metrics.recommended_commitment_points).toBe(30);
+      });
+
+      it('leaves out a sprint whose Done list was not read in full', async () => {
+        spyOn(jiraClient, 'getClosedSprints').and.resolveTo({ ...closedSprints, sprints: [{ ...closedSprints.sprints[1], complete: false }, closedSprints.sprints[2]] });
+        const res = await run();
+        expect(res.data.capacity_metrics.rolling_avg_velocity_points).toBe(17);
+      });
+
+      it('counts no points when the board does not estimate in a points field', () => {
+        expect(completedPointsInSprint(closedSprints.sprints[0], null)).toBeNull();
+        expect(completedPointsInSprint(closedSprints.sprints[0], 'customfield_10016')).toBe(13);
+      });
     });
 
     it('should create sprintAgent safely', () => {
