@@ -63,7 +63,7 @@ Background Temporal jobs run an autonomous "EM health audit" that produces actio
 | Python tests | `uv run pytest` (testpaths=`tests`) | `pyproject.toml [tool.pytest.ini_options]` |
 | Frontend | `cd frontend && npm start` (vite :3000, proxies `/api` → 127.0.0.1:4000), `npm run build` | `frontend/package.json`, `frontend/vite.config.js` |
 | Docs site | `npm run docs:dev` / `docs:build` (root) | root `package.json` |
-| Nightly eval | `scripts/run-nightly-eval.sh`, macOS launchd plist `scripts/com.emtaskflow.nightly-eval.plist` | `scripts/` |
+| Nightly eval | Temporal schedule `nightly-deep-benchmark-schedule` (Python service, `0 2 * * *`); `scripts/run-nightly-eval.sh` for a manual run (no host cron, ADR-014) | `services/python-ai-service/app/temporal/schedules.py`, `scripts/` |
 
 Notes on the commands:
 
@@ -115,7 +115,7 @@ Notes on the commands:
 | `backend/src/routes/` | HTTP layer. `v1/index.js` mounts everything; `api.js` re-mounts v1 under `/api` with deprecation headers |
 | `backend/src/middleware/` | Request IDs + in-memory rate limiting (`hardening.js`); session resolution (`sessionContext.js`) |
 | `backend/src/application/` | Use-case services (chat, session, conversation, feedback, health, upload) |
-| `backend/src/services/` | Domain services: `agentService` (orchestrator), `settingsService`, `identityService`, `githubSyncService`, `preRouterRewriter`, `episodicMemory`, `sessionFactMatrix`, `SessionCleanupWorker` (unwired) |
+| `backend/src/services/` | Domain services: `agentService` (orchestrator), `settingsService`, `identityService`, `githubSyncService`, `preRouterRewriter`, `episodicMemory`, `sessionFactMatrix` |
 | `backend/src/agent/` | LLM router (`llmRouter.js`), supervisor graph (`graph.js`), 10 domain agents + their deterministic tools, prompts, `baseAgent.js` factory |
 | `backend/src/mcp/` | "MCP" tool wrappers. Despite the name, these are LangChain `DynamicStructuredTool`s over REST clients, not MCP-protocol clients (`mcp/index.js:93-95` `getMCPClient()` returns `null`). Also OAuth helpers and `baseToolHarness.js` (3-tier fallback harness) |
 | `backend/src/integrations/clients/` | axios REST clients for GitHub, Jira, Notion, Slack, Google Calendar (`BaseIntegrationClient.js`) |
@@ -125,7 +125,7 @@ Notes on the commands:
 | `backend/src/cache/` | L1 exact (in-process), L2 semantic (Redis + in-memory), tool cache (stats only), invalidator |
 | `backend/src/grpc/client.js` | Python-service client. **Despite the name it is pure REST/axios** (`grpc/client.js:6,10`); there is no `@grpc/*` dependency |
 | `backend/src/temporal/` | Node worker (`team-sync-queue`), client helpers, workflows, activities |
-| `backend/src/workers/teamSyncWorker.js` | `setInterval` 6-hour team sync |
+| `backend/src/temporal/schedules.js` | Every recurring job as a Temporal schedule: audit 4h, team sync 6h, session cleanup daily (ADR-014) |
 | `backend/src/utils/` | logger (pino), tracer (Langfuse), DORA math, response formatter |
 | `services/python-ai-service/app/` | FastAPI REST + gRPC servicer; PDF/DOCX/tabular extraction; chunker; flashrank reranker; pgvector DB; shadow evaluator; Temporal worker (`rag-ingest-queue`) |
 | `evaluations/engine/` | Standalone Python eval CLI + Temporal eval worker (`eval-task-queue`) — DeepEval, Ragas, pairwise arena |
@@ -165,7 +165,7 @@ flowchart LR
     H[Deterministic tool harnesses<br/>MCP→API→DB fallback]
     RAG[RAG retriever<br/>L1/L2 cache, HyDE]
     TW[Temporal Node worker<br/>team-sync-queue]
-    TSW[teamSyncWorker 6h]
+    TS[Temporal schedules<br/>audit, team sync, session cleanup]
     R --> CAS --> AS
     AS --> LR
     AS --> SUP --> H
@@ -201,13 +201,11 @@ flowchart LR
 | Entry point | How it starts | What happens |
 |---|---|---|
 | **Backend HTTP server** | `node src/index.js` (`backend/package.json` start; Dockerfile CMD loads New Relic's ESM loader **(inferred from the Dockerfile comment at line ~20)**) | See the startup sequence below |
-| **Node Temporal worker** | `startTemporalNodeWorker()` called from `index.js:159-160` | Skipped when `NODE_ENV=test` (`temporal/worker.js:16`). Connects to `TEMPORAL_HOST` (default `temporal:7233`), queue `team-sync-queue`, then registers the `em-autonomous-audit-schedule` cron `0 */4 * * *` (`temporal/client.js:410-438`). Workflows: `slackPostHITLWorkflow`, `teamAutoDiscoveryWorkflow`, `emAutonomousAuditWorkflow`, `cacheInvalidationWorkflow` (`temporal/workflows.js`) |
-| **teamSyncWorker** | `teamSyncWorker.start()` at `index.js:158` | Warm-up `setTimeout`, then `setInterval` every 6h (`workers/teamSyncWorker.js:18-37`) |
-| **SessionCleanupWorker** | **Never started.** No import anywhere in `src/` | `SESSION_CLEANUP_*` config (`config.js:99-102`) is dead, so inactive sessions are never purged |
+| **Node Temporal worker** | `startTemporalNodeWorker()` called from `index.js:159-160` | Skipped when `NODE_ENV=test` (`temporal/worker.js:16`). Connects to `TEMPORAL_HOST` (default `temporal:7233`), queue `team-sync-queue`, then registers every schedule in `temporal/schedules.js` (audit `0 */4 * * *`, team sync `0 */6 * * *`, session cleanup `0 3 * * *`) and starts each job once. Workflows: `slackPostHITLWorkflow`, `teamAutoDiscoveryWorkflow`, `emAutonomousAuditWorkflow`, `cacheInvalidationWorkflow`, `sessionCleanupWorkflow` (`temporal/workflows.js`) |
 | **Python service** | `python app/main.py` (Dockerfile CMD) | gRPC server on `GRPC_PORT` (thread pool 10, insecure) (`main.py:120-132`), then `uvicorn.run("app.main:app")` (`main.py:135-141`). The FastAPI `startup` event spawns the Temporal worker (`main.py:116-119`) on `rag-ingest-queue`, which handles workflows `RAGIngestWorkflow`, `ChatFileExtractWorkflow`, `PromptEvaluationWorkflow`, `TruLensBatchEvaluationWorkflow`, `DeepEvaluationBenchmarkWorkflow`, `TraceReplayWorkflow` (`app/temporal/workflow.py`). A nightly schedule (`0 2 * * *`) is defined in `app/temporal/schedules.py:22-73` |
 | **Eval engine worker** | `evaluations/engine/temporal/worker.py` | Queue `eval-task-queue` (`worker.py:27`), max concurrency 2 |
 | **Eval CLIs** | `backend/evaluation/run-evaluation.js`, `evaluators/*.js`, `evaluations/engine/cli.py`, `scripts/run-nightly-eval.sh` | Batch evaluation against golden datasets |
-| **Admin-spawned processes** | `POST /api/v1/admin/eval/run-deep-benchmark` → `spawn('bash', [runnerScript])` (`routes/admin.js:441`); `POST /eval/replay-traces` → `spawn('uv', …)` (`admin.js:589`) | Long-running child processes, tracked in module-level state objects |
+| **Admin eval runs** | `POST /api/v1/admin/eval/run-deep-benchmark`, `/eval/replay-traces`, `/eval/prompt-matrix` | Start Temporal workflows only; 503 when Temporal is not running (no spawned processes, ADR-014) |
 | **Promptfoo server** | `backend/src/scripts/promptfooServer.js` (excluded from coverage) | Local prompt-matrix server **(inferred)** |
 | **Ad-hoc scripts** | `backend/test-agent.js`, `backend/test-minimal.js`, `backend/scripts/clean-database.js` | Developer utilities |
 
@@ -710,7 +708,7 @@ Notable gaps:
    - `domainToolNames` lists `list_pull_requests` (`agentService.js:49,59`), but the GitHub tool is `get_pull_requests` (`mcp/github.js:158`).
 5. **The people tool gets the entire query as `engineer_id`** (`agentService.js:465`).
 6. **Keyword routing uses substring matches** such as `q.includes("pr")`, `"issue"` and `"kr"` (`agentService.js:620-623,503`; `graph.js:368`). They match unrelated words: "process", "approach", "improve", "work".
-7. **`SessionCleanupWorker` is never started**, so `SESSION_INACTIVITY_TTL_DAYS` has no effect.
+7. ~~`SessionCleanupWorker` is never started~~ Fixed: session cleanup runs as the daily `session-cleanup-schedule` (ADR-014).
 8. **DB in-memory fallbacks are mostly unreachable** **(inferred)**. `ensureInitialized()` rethrows when Postgres is down, so the `if (!this.pool)` branches only run when tests pre-seed state.
 9. **`docker/postgres/init-databases.sql` creates `taskflow_backend`**, but compose already sets `POSTGRES_DB: taskflow_backend` (`docker-compose.yml:114`). The Postgres entrypoint runs init SQL with `ON_ERROR_STOP` **(inferred from the official image's behaviour)**, so the duplicate `CREATE DATABASE` likely aborts the script before `taskflow_ai` and the test/eval databases are created on a fresh volume. Verify this with a clean `docker compose up`.
 10. No `SIGTERM` handler. The Temporal worker and DB pool are not shut down cleanly in containers.
