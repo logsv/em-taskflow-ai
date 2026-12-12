@@ -1,4 +1,4 @@
-import preRouterRewriter from '../../src/services/preRouterRewriter.js';
+import preRouterRewriter, { findHandle } from '../../src/services/preRouterRewriter.js';
 
 describe('PreRouterRewriter (Tier 1 Coreference & Follow-Up Context Resolution)', () => {
   it('should return raw query untouched if no coreferences exist', () => {
@@ -106,6 +106,34 @@ describe('PreRouterRewriter (Tier 1 Coreference & Follow-Up Context Resolution)'
     expect(result.wasRewritten).toBe(false);
     expect(result.entities).toEqual({});
   });
+  it('takes an @handle in the query as the engineer, with or without history', () => {
+    expect(preRouterRewriter.resolveQuery('Check for @logsv', []).entities).toEqual({ engineer: 'logsv' });
+
+    const history = [
+      { role: 'user', content: 'Review 1-on-1 career progression notes for our senior developer' },
+      { role: 'assistant', content: 'No engineer was specified. Tell me which engineer you mean.' },
+    ];
+    const result = preRouterRewriter.resolveQuery('Check for @logsv.', history);
+    expect(result.wasRewritten).toBe(false);
+    expect(result.entities.engineer).toBe('logsv');
+  });
+
+  it('prefers the @handle in the query over an engineer named in history', () => {
+    const history = [{ role: 'assistant', content: 'Engineer Dave has an average review queue turnaround of 28 hours.' }];
+    expect(preRouterRewriter.resolveQuery('What about his growth plan, or @priya?', history).entities.engineer).toBe('priya');
+  });
+
+  it('resolves "him" to an @handle named in history', () => {
+    const history = [{ role: 'assistant', content: 'Career growth for @logsv: levels are not recorded.' }];
+    expect(preRouterRewriter.resolveQuery('Draft coaching for him', history).rewrittenQuery).toBe('Draft coaching for logsv');
+  });
+
+  it('does not take an email address or a broadcast mention for a handle', () => {
+    expect(findHandle('mail alex@example.com')).toBeNull();
+    expect(findHandle('ping @here about the retro')).toBeNull();
+    expect(preRouterRewriter.resolveQuery('Post the retro to @channel', []).entities).toEqual({});
+  });
+
   it('does not take a determiner after "feedback for" as an engineer name', () => {
     const history = [{ role: 'assistant', content: 'Here is the feedback for the team after Sprint 12.' }];
     const result = preRouterRewriter.resolveQuery('What about his growth plan?', history);

@@ -133,6 +133,23 @@ describe('PostgreSQL migrations and transactions (integration)', () => {
     expect(rows.map((r) => r.content)).toEqual(['q', 'a']);
   });
 
+  it('reads the latest messages of a long thread, oldest first, with each question before its answer', async () => {
+    useDb();
+    await pool.query("INSERT INTO chat_threads (id, title) VALUES ('th_long', 'Long')");
+    for (let turn = 1; turn <= 30; turn += 1) {
+      await db.saveMessagePair(
+        { threadId: 'th_long', role: 'user', content: `q${turn}` },
+        { threadId: 'th_long', role: 'assistant', content: `a${turn}` },
+      );
+    }
+
+    const messages = await db.getThreadMessages('th_long', 50);
+
+    expect(messages.length).toBe(50);
+    expect(messages[0].content).toBe('q6');
+    expect(messages.slice(-2).map((m) => m.content)).toEqual(['q30', 'a30']);
+  });
+
   it('records an audit run and its action items in one transaction', async () => {
     useDb();
     const ok = await db.recordAuditRun({ triggeredBy: 'TEST', healthScore: 80 }, [

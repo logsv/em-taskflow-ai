@@ -166,7 +166,7 @@ describe('Distributed Session Fact-Matrix Scratchpad Service', () => {
       expect(mockDb.store.get(threadId)).toEqual(matrix);
     });
 
-    it('should fall back gracefully to in-memory store when DB throws error', async () => {
+    it('returns an empty matrix, without throwing, when the database fails', async () => {
       const failingDb = {
         async getThreadContextMatrix() {
           throw new Error('Postgres connection failed');
@@ -179,10 +179,21 @@ describe('Distributed Session Fact-Matrix Scratchpad Service', () => {
       const threadId = 'th_fallback_999';
       const matrix = { repository: 'fallback/repo', engineers: ['@eng-fallback'] };
 
-      await fallbackService.saveThreadFactMatrix(threadId, matrix);
-      const retrieved = await fallbackService.getThreadFactMatrix(threadId);
+      await expectAsync(fallbackService.saveThreadFactMatrix(threadId, matrix)).toBeResolvedTo(matrix);
+      await expectAsync(fallbackService.getThreadFactMatrix(threadId)).toBeResolvedTo({});
+    });
 
-      expect(retrieved).toEqual(matrix);
+    it('sees a matrix another API instance saved after this one first read it', async () => {
+      const threadId = 'th_two_instances';
+      const instanceA = new SessionFactMatrixService({ db: mockDb });
+      const instanceB = new SessionFactMatrixService({ db: mockDb });
+
+      await instanceA.saveThreadFactMatrix(threadId, { repository: 'org/old' });
+      expect((await instanceA.getThreadFactMatrix(threadId)).repository).toBe('org/old');
+
+      await instanceB.saveThreadFactMatrix(threadId, { repository: 'org/new' });
+
+      expect((await instanceA.getThreadFactMatrix(threadId)).repository).toBe('org/new');
     });
   });
 

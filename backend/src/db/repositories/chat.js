@@ -656,6 +656,10 @@ export class ChatRepository {
     return result.rows;
   }
 
+  /**
+   * The latest `limit` messages of a thread, oldest first. A user message and its reply are saved
+   * in one transaction and share created_at, so `id` breaks the tie.
+   */
   async getThreadMessages(threadId, limit = 100) {
     await this.ensureInitialized();
     const safeLimit = Number.isFinite(limit) ? Math.max(1, Number(limit)) : 100;
@@ -665,12 +669,12 @@ export class ChatRepository {
              , trace_id, citations_json
         FROM chat_messages
         WHERE thread_id = $1
-        ORDER BY created_at ASC
+        ORDER BY created_at DESC, id DESC
         LIMIT $2
       `,
       [threadId, safeLimit],
     );
-    return result.rows.map((row) => ({
+    return result.rows.reverse().map((row) => ({
       ...row,
       citations: row.citations_json ? safeJsonParse(row.citations_json) : null,
       metadata: row.metadata ? safeJsonParse(row.metadata) : null,
