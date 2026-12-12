@@ -180,6 +180,48 @@ describe('PostgreSQL migrations and transactions (integration)', () => {
     expect(listed.items ? listed.items.map((i) => i.id) : listed.map((i) => i.id)).toContain('act_life_2');
   });
 
+  it('closes earlier findings an audit no longer finds, only under the prefixes it read, and reopens them if found again', async () => {
+    useDb();
+    await db.recordAuditRun({ triggeredBy: 'TEST' }, [
+      { id: 'act_pr_901', title: 'Stalled PR #901', category: 'DELIVERY', severity: 'WARNING' },
+      { id: 'act_pr_902', title: 'Stalled PR #902', category: 'DELIVERY', severity: 'WARNING' },
+      { id: 'act_pr_903', title: 'Stalled PR #903', category: 'DELIVERY', severity: 'WARNING' },
+      { id: 'act_jira_ENG_9', title: 'Blocked ENG-9', category: 'DELIVERY', severity: 'WARNING' },
+    ]);
+    await db.updateActionItem('act_pr_903', { status: 'DISMISSED', dismissedReason: 'Owned by platform' });
+
+    // GitHub not read this run: nothing is closed.
+    const unread = await db.recordAuditRun({ triggeredBy: 'TEST' }, [], { closeUnfoundPrefixes: [] });
+    expect(unread.closedIds).toEqual([]);
+
+    // GitHub read: #902 is still stalled, #901 merged.
+    const run = await db.recordAuditRun({ triggeredBy: 'TEST' }, [
+      { id: 'act_pr_902', title: 'Stalled PR #902', category: 'DELIVERY', severity: 'WARNING' },
+    ], { closeUnfoundPrefixes: ['act_pr_'] });
+    expect(run.closedIds).toEqual(['act_pr_901']);
+    const byId = Object.fromEntries((await db.getActionItemsByIds(['act_pr_901', 'act_pr_902', 'act_pr_903', 'act_jira_ENG_9'])).map((i) => [i.id, i]));
+    expect(byId.act_pr_901).toEqual(jasmine.objectContaining({ status: 'COMPLETED', completedBy: 'Autonomous audit' }));
+    expect(byId.act_pr_901.resolutionNotes).toContain(`audit #${run.auditRun.id}`);
+    expect(byId.act_pr_902.status).toBe('PENDING');
+    expect(byId.act_pr_903.status).toBe('DISMISSED');
+    expect(byId.act_jira_ENG_9.status).toBe('PENDING');
+
+    // Found again later: the audit reopens what it closed itself.
+    await db.recordAuditRun({ triggeredBy: 'TEST' }, [
+      { id: 'act_pr_901', title: 'Stalled PR #901', category: 'DELIVERY', severity: 'WARNING' },
+    ], { closeUnfoundPrefixes: [] });
+    const [reopened] = await db.getActionItemsByIds(['act_pr_901']);
+    expect(reopened).toEqual(jasmine.objectContaining({ status: 'PENDING', completedBy: null, resolutionNotes: null }));
+  });
+
+  it('keeps an item the owner completed closed when the audit finds it again', async () => {
+    useDb();
+    await db.recordAuditRun({ triggeredBy: 'TEST' }, [{ id: 'act_pr_911', title: 'Stalled PR #911', category: 'DELIVERY', severity: 'WARNING' }]);
+    await db.updateActionItem('act_pr_911', { status: 'COMPLETED', resolutionNotes: 'Reviewed', completedBy: 'Engineering Manager' });
+    await db.recordAuditRun({ triggeredBy: 'TEST' }, [{ id: 'act_pr_911', title: 'Stalled PR #911', category: 'DELIVERY', severity: 'WARNING' }]);
+    expect((await db.getActionItemsByIds(['act_pr_911']))[0]).toEqual(jasmine.objectContaining({ status: 'COMPLETED', completedBy: 'Engineering Manager' }));
+  });
+
   it('batch-upserts GitHub issues and reports rows actually written', async () => {
     useDb();
     const issues = Array.from({ length: 50 }, (_, i) => ({ number: i + 1, repo: 'o/r', title: `Issue ${i + 1}`, labels: ['bug'] }));

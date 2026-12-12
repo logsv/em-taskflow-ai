@@ -648,6 +648,19 @@ export async function harvestSopAndGovernanceActivity(params = {}) {
 }
 
 /**
+ * Id prefixes of earlier findings this audit may close when it no longer finds them: only those
+ * whose source was read live this run. Blocked Jira tickets are not read live yet, so their items
+ * are never closed automatically.
+ */
+export function closablePrefixes(harvestResults = {}) {
+  const prefixes = [];
+  if (harvestResults.delivery?.measured === true) prefixes.push('act_pr_');
+  if (harvestResults.people?.measured === true) prefixes.push('act_1on1_');
+  if (harvestResults.sprintOkr?.measured === true) prefixes.push('act_okr_');
+  return prefixes;
+}
+
+/**
  * Audit Activity 5: Synthesize health score, deduplicate & persist action items into PostgreSQL
  */
 export async function synthesizeAuditAndActionItemsActivity(params = {}) {
@@ -774,7 +787,7 @@ export async function synthesizeAuditAndActionItemsActivity(params = {}) {
   ].join('\n');
 
   // Persist the audit run and its action items in one transaction.
-  const { auditRun, actionItems: persistedActions } = await databaseService.recordAuditRun({
+  const { auditRun, actionItems: persistedActions, closedIds = [] } = await databaseService.recordAuditRun({
     triggeredBy,
     status: 'COMPLETED',
     healthScore: finalHealthScore,
@@ -801,14 +814,15 @@ export async function synthesizeAuditAndActionItemsActivity(params = {}) {
       activeViolationsCount: sop.activeViolations?.length || 0,
     },
     slackStatus: { status: 'PENDING' },
-  }, actionItems);
+  }, actionItems, { closeUnfoundPrefixes: closablePrefixes(harvestResults) });
 
-  info({ module: 'temporalActivities', action: 'synthesizeAuditAndActionItemsActivity', auditId: auditRun.id, healthScore: finalHealthScore, actionsCount: persistedActions.length }, 'Successfully synthesized and persisted autonomous audit run');
+  info({ module: 'temporalActivities', action: 'synthesizeAuditAndActionItemsActivity', auditId: auditRun.id, healthScore: finalHealthScore, actionsCount: persistedActions.length, closedCount: closedIds.length }, 'Successfully synthesized and persisted autonomous audit run');
 
   return {
     status: 'SUCCESS',
     auditRun,
     actionItems: persistedActions,
+    closedIds,
     topActions: persistedActions.slice(0, 5),
   };
 }
