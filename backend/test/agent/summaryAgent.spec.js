@@ -62,6 +62,36 @@ describe('summaryAgent', () => {
     expect(decision.reasons).toContain('summary_agent_unsupported_figures:1');
   });
 
+  it('drops the draft\'s unverified-figure warning once the composed answer no longer has those figures', async () => {
+    const draft = `${DRAFT}\n\n> ⚠️ **Unverified figures:** 114 does not appear in the sources this answer was written from. Treat it as unconfirmed.`;
+    const decision = { ...decisionFor('integration-supervisor'), verification: { figures: { checked: 3, unsupported: ['114'], supported: false } } };
+    const llm = jasmine.createSpy('llm').and.resolveTo({ value: GOOD, attempts: 1 });
+    const answer = await composeFinalAnswer({ query: 'How is delivery?', draft, evidence: EVIDENCE, decision, llm });
+    expect(answer).not.toContain('Unverified');
+    expect(answer).toContain('> 🕒 From the cached live result');
+    expect(decision.summaryAgent).toEqual(jasmine.objectContaining({ composed: true, reason: 'ok' }));
+    expect(preservedSections(draft).notices.some((l) => l.includes('Unverified'))).toBeFalse();
+  });
+
+  it('returns the draft with its warning when the composed answer repeats a figure the draft check flagged', async () => {
+    const draft = `${DRAFT.replace('is open.', 'is open. 114 issues are unverified.')}\n\n> ⚠️ **Unverified figures:** 114 does not appear in the sources this answer was written from. Treat it as unconfirmed.`;
+    const decision = { ...decisionFor('integration-supervisor'), verification: { figures: { checked: 3, unsupported: ['114'], supported: false } } };
+    const llm = jasmine.createSpy('llm').and.resolveTo({ value: { ...GOOD, answer: `${GOOD.answer} There are 114 open issues.` }, attempts: 1 });
+    const answer = await composeFinalAnswer({ query: 'How is delivery?', draft, evidence: EVIDENCE, decision, llm });
+    expect(answer).toBe(draft);
+    expect(decision.summaryAgent).toEqual(jasmine.objectContaining({ composed: false, reason: 'unsupported_figures', unsupported: ['114'] }));
+  });
+
+  it('keeps a flagged figure when the evidence the summary agent sees does contain it', async () => {
+    const draft = `${DRAFT}\n\n> ⚠️ **Unverified figures:** 114 does not appear in the sources this answer was written from. Treat it as unconfirmed.`;
+    const decision = { ...decisionFor('integration-supervisor'), verification: { figures: { checked: 3, unsupported: ['114'], supported: false } } };
+    const llm = jasmine.createSpy('llm').and.resolveTo({ value: { ...GOOD, answer: `${GOOD.answer} There are 114 open issues.` }, attempts: 1 });
+    const evidence = [...EVIDENCE, { domain: 'github', tool: 'search_issues', data: { total_count: 114 } }];
+    const answer = await composeFinalAnswer({ query: 'How is delivery?', draft, evidence, decision, llm });
+    expect(answer).toContain('114 open issues');
+    expect(answer).not.toContain('Unverified');
+  });
+
   it('returns the draft when the model is unavailable', async () => {
     const llm = jasmine.createSpy('llm').and.rejectWith(Object.assign(new Error('down'), { code: 'LLM_UNAVAILABLE' }));
     const decision = decisionFor();

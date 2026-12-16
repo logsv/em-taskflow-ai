@@ -6,12 +6,15 @@
  * - Every figure in the composed answer must appear in the draft, the evidence or the question
  *   (pipeline/verifier.js). Otherwise, or when the model fails or times out, the deterministic
  *   draft is returned unchanged and the reason is recorded. Nothing is estimated.
- * - Sections the reader must not lose (sources that returned nothing, cached-data notices,
- *   unverified-figure warnings) are copied from the draft verbatim, not re-written by the model.
+ * - Sections the reader must not lose (sources that returned nothing, cached-data notices) are
+ *   copied from the draft verbatim, not re-written by the model. The draft's unverified-figure
+ *   warning is not copied: it describes the draft. Figures it flagged stay unsupported in the
+ *   composed answer unless the evidence has them, so a composed answer either drops them or is
+ *   rejected (and the draft is shown with its warning).
  */
 import { z } from 'zod/v4';
 import { llmCall } from '../llm/gateway.js';
-import { verifyFigures } from '../pipeline/verifier.js';
+import { extractFigures, verifyFigures } from '../pipeline/verifier.js';
 import { incCounter } from '../core/metrics.js';
 import { recordHandledError } from '../core/safe.js';
 import { SUMMARY_AGENT_SYSTEM_PROMPT } from './prompts.js';
@@ -37,11 +40,13 @@ export const SummarySchema = z.object({
   next_steps: z.array(z.string()).max(6).default([]),
 });
 
+const UNVERIFIED_NOTICE_RE = /^>\s.*Unverified/;
+
 /** Lines the reader must keep: "> 🕒 From the cached…", "> ⚠️ …", and the "Not included" block. */
 export function preservedSections(draft = '') {
   const text = String(draft || '');
   const notices = text.split('\n')
-    .filter((l) => /^>\s/.test(l) && /cached live result|snapshot|Unverified|unavailable|nearest window|Notice/i.test(l))
+    .filter((l) => /^>\s/.test(l) && !UNVERIFIED_NOTICE_RE.test(l) && /cached live result|snapshot|unavailable|nearest window|Notice/i.test(l))
     .map((l) => l.trim());
   const notIncluded = text.match(/#### (?:Not included|I could not get data)[\s\S]*?(?=\n#{1,4} |\n> |$)/);
   return { notices: [...new Set(notices)], notIncluded: notIncluded ? notIncluded[0].trim() : null };
@@ -71,6 +76,25 @@ export function renderSummary(value, preserved) {
   body += bullets('Next steps', value.next_steps);
   if (preserved.notIncluded) body += `\n\n${preserved.notIncluded}`;
   return body;
+}
+
+/**
+ * Figures in the composed answer that no source supports. The draft counts as a source without its
+ * unverified-figure warning, and a figure the draft's own check flagged
+ * (decision.verification.figures) counts only if the evidence or the question has it.
+ * @returns {string[]} unsupported figures as written
+ */
+export function checkComposedFigures(answer, draft, evidenceTexts, decision, query) {
+  const draftBody = String(draft || '').split('\n').filter((l) => !UNVERIFIED_NOTICE_RE.test(l)).join('\n');
+  const unsupported = verifyFigures(answer, [draftBody, ...evidenceTexts], { query }).unsupported;
+  const flagged = new Set((decision.verification?.figures?.unsupported || [])
+    .flatMap((raw) => extractFigures(String(raw)).map((f) => f.n)));
+  if (flagged.size) {
+    for (const raw of verifyFigures(answer, evidenceTexts, { query }).unsupported) {
+      if (extractFigures(raw).some((f) => flagged.has(f.n))) unsupported.push(raw);
+    }
+  }
+  return [...new Set(unsupported)];
 }
 
 /**
@@ -120,10 +144,10 @@ export async function composeFinalAnswer({ query, draft, evidence = [], decision
       ],
     });
     const answer = renderSummary(res.value, preserved);
-    const figures = verifyFigures(answer, [text, ...evidenceTexts], { query });
-    if (!figures.supported) {
-      record(false, 'unsupported_figures', { unsupported: figures.unsupported.slice(0, 8) });
-      decision.reasons?.push(`summary_agent_unsupported_figures:${figures.unsupported.length}`);
+    const figures = checkComposedFigures(answer, text, evidenceTexts, decision, query);
+    if (figures.length) {
+      record(false, 'unsupported_figures', { unsupported: figures.slice(0, 8) });
+      decision.reasons?.push(`summary_agent_unsupported_figures:${figures.length}`);
       return draft;
     }
     record(true, 'ok', { attempts: res.attempts });

@@ -93,6 +93,23 @@ describe('Integration worker agents (ADR-012)', () => {
     expect(out.args).toEqual({ calendarId: 'primary', time_window: '1d' });
   });
 
+  it('lists upcoming calendar events from time_window, without date fields the model could fill', async () => {
+    const events = fakeTool('get_calendar_events', { calendarId: z.string().default('primary'), time_window: z.string().default('7d'), timeMin: z.string().optional(), timeMax: z.string().optional() });
+    const read = createIntegrationReadTool('calendar', [events.tool]);
+    expect(Object.keys(read.schema.shape)).not.toContain('timeMin');
+    expect(Object.keys(read.schema.shape)).not.toContain('timeMax');
+    const out = JSON.parse(await read.invoke({ time_window: '14d', timeMin: '2023-01-01T00:00:00Z' }));
+    expect(out.args).toEqual({ calendarId: 'primary', time_window: '14d' });
+  });
+
+  it('reads a sprint report from sprint_id alone, without a board_id the model could fill', async () => {
+    const sprint = fakeTool('jira_get_sprint_report', { sprint_id: z.string().default('active'), board_id: z.string().default('main_board') });
+    const read = createIntegrationReadTool('jira', [sprint.tool]);
+    expect(Object.keys(read.schema.shape)).toEqual(['sprint_id']);
+    const out = JSON.parse(await read.invoke({ sprint_id: 'active', board_id: 'BOARD-42' }));
+    expect(out.args.board_id).not.toBe('BOARD-42');
+  });
+
   it('passes only the chosen read\'s own fields to the underlying tool', async () => {
     const search = fakeTool('search_issues', { query: z.string() });
     const issue = fakeTool('issue_read', { owner: z.string().optional(), repo: z.string().optional(), issue_number: z.number() });
@@ -177,5 +194,7 @@ describe('Integration worker agents (ADR-012)', () => {
     expect(first._getType()).toBe('system');
     expect(first.text).toContain('You are the GitHub specialist');
     expect(first.text).toContain('Never invent IDs');
+    expect(first.text).toContain('Fill only the fields the request gives you a value for');
+    expect(first.text).not.toContain('Pick the one action');
   });
 });
