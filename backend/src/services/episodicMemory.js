@@ -28,6 +28,12 @@ const SUBJECT_TYPES = ['engineer', 'team', 'repository', 'general'];
 export const MIN_WORDS_TO_REMEMBER = 5;
 /** Below this cosine similarity a vector hit is noise for nomic-embed-text. */
 export const MIN_VECTOR_SIMILARITY = 0.6;
+/**
+ * A memory this close to the question is about it, so it may be shown to the user on its own
+ * (the connect prompt). Measured on nomic-embed-text: questions about a memory scored 0.74-0.91,
+ * unrelated questions sharing its words (same team, other topic) at most 0.66.
+ */
+export const STRONG_MATCH_SIMILARITY = 0.72;
 const RRF_K = 60;
 const FOCUS_BOOST = 1 / (RRF_K + 1);
 const RECENCY_HALF_LIFE_DAYS = 90;
@@ -75,26 +81,42 @@ function dayOf(iso) {
 
 /**
  * Fuse vector and keyword hits by reciprocal rank, boost the engineer in focus, decay by age.
- * @returns {Array} the top `limit` memories, best first, each with `score`
+ * @returns {Array} the top `limit` memories, best first, each with `score`, and `similarity`
+ *   (cosine to the question) when vector search found it, else null
  */
 export function rankMemories({ vectorHits = [], textHits = [], focusEngineerId = null, now = Date.now(), limit = 5 } = {}) {
   const byId = new Map();
-  const add = (hits) => hits.forEach((m, rank) => {
-    const entry = byId.get(m.id) || { memory: m, rrf: 0 };
+  const add = (hits, similarityOf) => hits.forEach((m, rank) => {
+    const entry = byId.get(m.id) || { memory: m, rrf: 0, similarity: null };
     entry.rrf += 1 / (RRF_K + rank + 1);
+    entry.similarity = entry.similarity ?? similarityOf(m);
     byId.set(m.id, entry);
   });
-  add(vectorHits.filter((m) => (m.score ?? 0) >= MIN_VECTOR_SIMILARITY));
-  add(textHits);
+  add(vectorHits.filter((m) => (m.score ?? 0) >= MIN_VECTOR_SIMILARITY), (m) => m.score);
+  add(textHits, () => null);
 
   return [...byId.values()]
-    .map(({ memory, rrf }) => {
+    .map(({ memory, rrf, similarity }) => {
       const ageDays = Math.max(0, (now - Date.parse(memory.createdAt || now)) / 86400000);
       const focus = focusEngineerId && memory.subjectType === 'engineer' && memory.subjectId === focusEngineerId ? FOCUS_BOOST : 0;
-      return { ...memory, score: (rrf + focus) * (0.5 + 0.5 * 2 ** (-ageDays / RECENCY_HALF_LIFE_DAYS)) };
+      return { ...memory, similarity, score: (rrf + focus) * (0.5 + 0.5 * 2 ** (-ageDays / RECENCY_HALF_LIFE_DAYS)) };
     })
     .sort((a, b) => b.score - a.score)
     .slice(0, limit);
+}
+
+/**
+ * The memories that answer the question on their own, as a short block for the user: shown with
+ * the connect prompt when the integrations a question needs are not connected. Only strong vector
+ * matches (keyword overlap alone is too loose to show). '' when there are none.
+ */
+export function formatRememberedNotes(memories = [], { limit = 3 } = {}) {
+  const strong = (Array.isArray(memories) ? memories : [])
+    .filter((m) => typeof m.similarity === 'number' && m.similarity >= STRONG_MATCH_SIMILARITY)
+    .sort((a, b) => b.similarity - a.similarity)
+    .slice(0, limit);
+  if (strong.length === 0) return '';
+  return ['**From your earlier notes** (what you told me before, not live data):', ...strong.map((m) => `- ${dayOf(m.createdAt)}: ${m.content}`)].join('\n');
 }
 
 /** Memories as a system-prompt block, or '' when there are none. */
