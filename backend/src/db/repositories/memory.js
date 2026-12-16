@@ -5,7 +5,8 @@
  */
 
 const COLUMNS = `id, kind, subject_type, subject_id, content, embedding_model, source_thread_id,
-  source_message_id, created_at`;
+  source_message_id, created_at, invalidated_at, superseded_by`;
+const iso = (v) => (v instanceof Date ? v.toISOString() : v ?? null);
 
 function mapMemoryRow(row) {
   return {
@@ -17,7 +18,9 @@ function mapMemoryRow(row) {
     embeddingModel: row.embedding_model ?? null,
     sourceThreadId: row.source_thread_id ?? null,
     sourceMessageId: row.source_message_id == null ? null : Number(row.source_message_id),
-    createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at,
+    createdAt: iso(row.created_at),
+    invalidatedAt: iso(row.invalidated_at),
+    supersededBy: row.superseded_by == null ? null : Number(row.superseded_by),
     ...(row.score == null ? {} : { score: Number(row.score) }),
   };
 }
@@ -40,6 +43,12 @@ async function insertWith(q, m) {
   );
   return mapMemoryRow(res.rows[0]);
 }
+
+const STATUS_FILTER = {
+  active: 'invalidated_at IS NULL',
+  inactive: 'invalidated_at IS NOT NULL',
+  all: 'TRUE',
+};
 
 export class MemoryRepository {
   /**
@@ -107,5 +116,135 @@ export class MemoryRepository {
       [String(query || ''), limit],
     );
     return res.rows.map(mapMemoryRow);
+  }
+
+  /**
+   * Memories for the Admin view, newest first.
+   * @param {{status?: 'active'|'inactive'|'all', subjectType?: string, search?: string, limit?: number, offset?: number}} filters
+   * @returns {Promise<{memories: Array, total: number}>}
+   */
+  async listMemories({ status = 'active', subjectType = null, search = '', limit = 50, offset = 0 } = {}) {
+    await this.ensureInitialized();
+    const where = [STATUS_FILTER[status] || STATUS_FILTER.active];
+    const params = [];
+    if (subjectType) {
+      params.push(subjectType);
+      where.push(`subject_type = $${params.length}`);
+    }
+    if (search) {
+      params.push(`%${String(search).replace(/[\\%_]/g, '\\$&')}%`);
+      where.push(`(content ILIKE $${params.length} OR subject_id ILIKE $${params.length})`);
+    }
+    params.push(Math.max(1, Math.min(200, Number(limit) || 50)), Math.max(0, Number(offset) || 0));
+    const res = await this.pool.query(
+      `
+        SELECT ${COLUMNS}, COUNT(*) OVER () AS total FROM chat_memories
+        WHERE ${where.join(' AND ')}
+        ORDER BY created_at DESC, id DESC
+        LIMIT $${params.length - 1} OFFSET $${params.length}
+      `,
+      params,
+    );
+    return { memories: res.rows.map(mapMemoryRow), total: res.rows.length > 0 ? Number(res.rows[0].total) : 0 };
+  }
+
+  /** Active memory counts for the Admin view: total, and how many lack a vector from `model`. */
+  async getMemoryStats(model) {
+    await this.ensureInitialized();
+    const res = await this.pool.query(
+      `
+        SELECT COUNT(*) FILTER (WHERE invalidated_at IS NULL) AS active,
+               COUNT(*) FILTER (WHERE invalidated_at IS NOT NULL) AS inactive,
+               COUNT(*) FILTER (WHERE invalidated_at IS NULL
+                                  AND (embedding IS NULL OR embedding_model IS DISTINCT FROM $1)) AS needs_embedding
+        FROM chat_memories
+      `,
+      [model],
+    );
+    const row = res.rows[0];
+    return { active: Number(row.active), inactive: Number(row.inactive), needsEmbedding: Number(row.needs_embedding) };
+  }
+
+  /**
+   * Correct an active memory in place (Admin edit): new content, and the vector for it, or no
+   * vector when embedding was unavailable. Returns the row, or null when it is not active.
+   */
+  async editMemory(id, { kind, content, embedding = null, embeddingModel = null }) {
+    await this.ensureInitialized();
+    const res = await this.pool.query(
+      `
+        UPDATE chat_memories
+        SET kind = COALESCE($2, kind), content = $3, embedding = $4::vector, embedding_model = $5
+        WHERE id = $1 AND invalidated_at IS NULL
+        RETURNING ${COLUMNS}
+      `,
+      [id, kind || null, content, toVector(embedding), embedding ? embeddingModel : null],
+    );
+    return res.rows[0] ? mapMemoryRow(res.rows[0]) : null;
+  }
+
+  /**
+   * Delete a memory and every earlier version it superseded. Returns the deleted ids
+   * (empty when the memory does not exist).
+   */
+  async deleteMemory(id) {
+    await this.ensureInitialized();
+    const res = await this.pool.query(
+      `
+        WITH RECURSIVE chain AS (
+          SELECT id FROM chat_memories WHERE id = $1
+          UNION
+          SELECT m.id FROM chat_memories m JOIN chain c ON m.superseded_by = c.id
+        )
+        DELETE FROM chat_memories WHERE id IN (SELECT id FROM chain)
+        RETURNING id
+      `,
+      [id],
+    );
+    return res.rows.map((r) => Number(r.id));
+  }
+
+  /**
+   * Retention: delete active memories created more than `retentionDays` ago, and superseded or
+   * invalidated versions invalidated more than `historyDays` ago.
+   */
+  async purgeExpiredMemories({ retentionDays, historyDays }) {
+    await this.ensureInitialized();
+    return this.withTransaction(async (client) => {
+      const expired = await client.query(
+        `DELETE FROM chat_memories WHERE invalidated_at IS NULL AND created_at < NOW() - make_interval(days => $1::int)`,
+        [retentionDays],
+      );
+      const history = await client.query(
+        `DELETE FROM chat_memories WHERE invalidated_at IS NOT NULL AND invalidated_at < NOW() - make_interval(days => $1::int)`,
+        [historyDays],
+      );
+      return { expired: expired.rowCount, history: history.rowCount };
+    });
+  }
+
+  /** Active memories with no vector, or a vector from another model than `model`; oldest first. */
+  async listMemoriesNeedingEmbedding(model, limit = 32) {
+    await this.ensureInitialized();
+    const res = await this.pool.query(
+      `
+        SELECT ${COLUMNS} FROM chat_memories
+        WHERE invalidated_at IS NULL AND (embedding IS NULL OR embedding_model IS DISTINCT FROM $1)
+        ORDER BY id
+        LIMIT $2
+      `,
+      [model, limit],
+    );
+    return res.rows.map(mapMemoryRow);
+  }
+
+  /** Store a re-computed vector, only if the content is still what was embedded. */
+  async setMemoryEmbedding(id, content, embedding, model) {
+    await this.ensureInitialized();
+    const res = await this.pool.query(
+      'UPDATE chat_memories SET embedding = $3::vector, embedding_model = $4 WHERE id = $1 AND content = $2',
+      [id, content, toVector(embedding), model],
+    );
+    return res.rowCount > 0;
   }
 }

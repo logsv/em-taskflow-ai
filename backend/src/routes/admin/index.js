@@ -12,6 +12,7 @@ import documentRoutes from './documents.js';
 import settingsRoutes from './settings.js';
 import teamRoutes from './team.js';
 import automationRoutes from './automation.js';
+import memoryRoutes from './memory.js';
 
 const router = express.Router();
 
@@ -20,6 +21,7 @@ router.use(documentRoutes);
 router.use(settingsRoutes);
 router.use(teamRoutes);
 router.use(automationRoutes);
+router.use(memoryRoutes);
 
 router.use('/eval', (req, res, next) => {
   if (getFeaturesConfig()?.devEvalRoutes) return next();
