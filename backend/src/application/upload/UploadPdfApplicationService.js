@@ -1,12 +1,14 @@
-import ragService from '../../rag/index.js';
-import { startRAGIngestWorkflow } from '../../temporal/client.js';
+import { startRAGIngestWorkflow, temporalUnavailableError } from '../../temporal/client.js';
+import { toClientError } from '../../core/errors.js';
 import { cacheInvalidator } from '../../cache/cacheInvalidator.js';
 import { warn } from '../../utils/logger.js';
-import { swallow, recordHandledError } from '../../core/safe.js';
+import { swallow } from '../../core/safe.js';
 
+/** PDF ingestion runs only as the Temporal RAG ingest workflow (ADR-014): no in-request fallback. */
 export class UploadPdfApplicationService {
-  constructor({ rag = ragService } = {}) {
-    this.ragService = rag;
+  /** @param {{ startIngest?: Function }} [deps] test seam for the workflow start */
+  constructor({ startIngest = startRAGIngestWorkflow } = {}) {
+    this.startIngest = startIngest;
   }
 
   async processUpload({ file, requestId = null }) {
@@ -25,9 +27,8 @@ export class UploadPdfApplicationService {
     // Trigger event-driven cache invalidation for this document
     cacheInvalidator.invalidateDocument(filename).catch(swallow('application.upload.UploadPdfApplicationService.processUpload'));
 
-    // Try Temporal Durable Workflow first
     try {
-      const temporalRes = await startRAGIngestWorkflow(file.path, filename);
+      const temporalRes = await this.startIngest(file.path, filename);
       if (temporalRes && temporalRes.workflowId) {
         return {
           statusCode: 202,
@@ -42,33 +43,11 @@ export class UploadPdfApplicationService {
         };
       }
     } catch (err) {
-      warn({ module: 'upload', action: 'startRAGIngestWorkflowFallback', filename, err }, 'Temporal workflow trigger fallback');
+      warn({ module: 'upload', action: 'startRAGIngestWorkflow', filename, err }, 'Could not start the RAG ingest workflow');
     }
 
-    // Direct synchronous fallback
-    const result = await this.ragService.processPDF(file.path, filename);
-    if (!result.success) {
-      return {
-        statusCode: 500,
-        body: {
-          error: 'Failed to process PDF',
-          details: result.error,
-          requestId,
-        },
-      };
-    }
-
-    return {
-      statusCode: 200,
-      body: {
-        status: 'success',
-        mode: 'direct',
-        documentId: filename,
-        filename,
-        chunks: result.chunks,
-        requestId,
-      },
-    };
+    const { status, body } = toClientError(temporalUnavailableError(`"${filename}" was not ingested`), requestId);
+    return { statusCode: status, body };
   }
 }
 

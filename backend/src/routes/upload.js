@@ -3,10 +3,9 @@ import multer from 'multer';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import pythonAIServiceClient from '../pythonAi/client.js';
 import { attachSessionContext } from '../middleware/sessionContext.js';
-import { startChatFileExtractWorkflow, getWorkflowStatus } from '../temporal/client.js';
-import { info, warn, error, debug } from '../utils/logger.js';
+import { startChatFileExtractWorkflow, getWorkflowStatus, temporalUnavailableError } from '../temporal/client.js';
+import { warn, error, debug } from '../utils/logger.js';
 import { sendError } from '../middleware/errorHandler.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -33,7 +32,7 @@ const upload = multer({
 
 /**
  * POST /api/chat/upload
- * Triggers Temporal ChatFileExtractWorkflow with synchronous fallback
+ * Starts the Temporal ChatFileExtractWorkflow (no in-request fallback, ADR-014); 503 when Temporal is down
  */
 router.post('/', upload.single('file'), attachSessionContext, async (req, res) => {
   try {
@@ -44,7 +43,6 @@ router.post('/', upload.single('file'), attachSessionContext, async (req, res) =
     const { originalname, mimetype, path: filePath, size } = req.file;
     debug({ module: 'upload', action: 'receiveChatUpload', originalname, mimetype, size }, `Chat file upload received: ${originalname}`);
 
-    // Try Temporal Durable Workflow first
     try {
       const temporalRes = await startChatFileExtractWorkflow(filePath, originalname, mimetype);
       if (temporalRes && temporalRes.workflowId) {
@@ -57,31 +55,10 @@ router.post('/', upload.single('file'), attachSessionContext, async (req, res) =
         });
       }
     } catch (err) {
-      warn({ module: 'upload', action: 'startChatFileExtractWorkflowFallback', filename: originalname, err }, 'Temporal Chat File Extract workflow fallback');
+      warn({ module: 'upload', action: 'startChatFileExtractWorkflow', filename: originalname, err }, 'Could not start the chat file extract workflow');
     }
 
-    // Direct synchronous fallback via Python AI Service
-    const buffer = fs.readFileSync(filePath);
-    const extractionResult = await pythonAIServiceClient.extractDocument(buffer, originalname, mimetype);
-
-    const attachmentPayload = {
-      id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-      filename: originalname,
-      mimeType: mimetype,
-      sizeBytes: size,
-      extractedText: extractionResult.extracted_text || '',
-      pageCount: extractionResult.page_count || 1,
-      extractionMethod: extractionResult.extraction_method || 'none',
-      timestamp: new Date().toISOString(),
-    };
-
-    return res.status(200).json({
-      success: true,
-      mode: 'direct',
-      attachment: attachmentPayload,
-      message: 'Attachment extracted successfully for chat prompt injection',
-      requestId: req.requestId,
-    });
+    throw temporalUnavailableError(`"${originalname}" was not extracted`);
   } catch (err) {
     error({ module: 'upload', action: 'chatUploadError', err }, 'Chat upload failed');
     return sendError(req, res, err, 'File attachment extraction failed');

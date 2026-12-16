@@ -4,6 +4,8 @@ import sinon from 'sinon';
 import uploadRouter from '../../src/routes/upload.js';
 import pythonAIServiceClient from '../../src/pythonAi/client.js';
 import sessionApplicationService from '../../src/application/session/SessionApplicationService.js';
+import { setTemporalClientForTests } from '../../src/temporal/client.js';
+import { fakeTemporalClient } from '../fixtures/fakeTemporalClient.js';
 
 describe('Upload Route (Fast-Path Chat Attachment)', () => {
   let app;
@@ -25,6 +27,7 @@ describe('Upload Route (Fast-Path Chat Attachment)', () => {
 
   afterEach(() => {
     sinon.restore();
+    setTemporalClientForTests(null);
   });
 
   it('should return 400 if no file is provided', async () => {
@@ -33,23 +36,30 @@ describe('Upload Route (Fast-Path Chat Attachment)', () => {
     expect(res.body.error).toBe('No file uploaded');
   });
 
-  it('should return 200 with extracted text payload for valid file', async () => {
-    sinon.stub(pythonAIServiceClient, 'extractDocument').resolves({
-      success: true,
-      filename: 'sample.csv',
-      extracted_text: '# Tabular Data\ncol1,col2\nval1,val2',
-      page_count: 1,
-      extraction_method: 'pandas_markdown_table',
-      error_message: '',
-    });
+  it('starts the Temporal extract workflow and returns 202 with its id', async () => {
+    const client = fakeTemporalClient();
+    setTemporalClientForTests(client);
 
     const res = await request
       .post('/api/chat/upload')
       .attach('file', Buffer.from('col1,col2\nval1,val2'), 'sample.csv');
 
-    expect(res.status).toBe(200);
-    expect(res.body.success).toBe(true);
-    expect(res.body.attachment.filename).toBe('sample.csv');
-    expect(res.body.attachment.extractedText).toContain('# Tabular Data');
+    expect(res.status).toBe(202);
+    expect(res.body.mode).toBe('temporal');
+    expect(res.body.workflowId).toBe(client.started[0].workflowId);
+    expect(res.body.filename).toBe('sample.csv');
+  });
+
+  it('returns 503 and extracts nothing in the request when Temporal is not running', async () => {
+    const extract = sinon.stub(pythonAIServiceClient, 'extractDocument');
+
+    const res = await request
+      .post('/api/chat/upload')
+      .attach('file', Buffer.from('col1,col2\nval1,val2'), 'sample.csv');
+
+    expect(res.status).toBe(503);
+    expect(res.body.code).toBe('DEPENDENCY_UNAVAILABLE');
+    expect(res.body.error).toContain('"sample.csv" was not extracted');
+    expect(extract.called).toBeFalse();
   });
 });
