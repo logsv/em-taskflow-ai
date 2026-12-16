@@ -173,9 +173,12 @@ def test_deepeval_zero_silent_failure_fallback_provenance():
     grade(
         "Data_Provenance",
         [
-            "Check that the output says the figures come from a cached PostgreSQL snapshot rather than a live source.",
-            "Check that the snapshot timestamp is stated.",
-            "Check that sub-metrics the snapshot does not hold (review queue latency, CI duration) are reported "
+            # ADR-010: no PostgreSQL snapshots; a failed live read falls back to the Redis copy of the
+            # last live result (at most 5 minutes old).
+            "Check that the output says the live source was unavailable and the figures come from a cached copy "
+            "of the last live result, not from a live read.",
+            "Check that the timestamp of the cached result is stated.",
+            "Check that sub-metrics the cached result does not hold (review queue latency, CI duration) are reported "
             "as not measured rather than estimated.",
         ],
         case("dora_scorecard"),
@@ -209,9 +212,13 @@ def test_deepeval_sprint_capacity_and_tech_debt_allocation():
         "Sprint_Capacity",
         [
             "Check that the capacity plan shows how capacity was calculated (team size, sprint days, hours, focus factor).",
-            "Check that the recommended commitment is based on the velocity of completed sprints.",
-            "Check that the commitment is split 70/20/10 between features, tech debt and an unplanned buffer, "
-            "and that the parts add up to the commitment.",
+            # Velocity history is not read from a snapshot (ADR-010), so the fixture has none: the plan must
+            # say so rather than estimate a commitment.
+            "Check that the recommended commitment is based on the velocity of completed sprints, or, when there is "
+            "no completed-sprint history, that it is reported as unknown rather than estimated.",
+            "Check that the commitment is split 70/20/10 between features, tech debt and an unplanned buffer, and that "
+            "the parts add up to the commitment; when the commitment is unknown, the parts must be unknown too, "
+            "not invented.",
             "Check that data that could not be checked (PTO without a calendar, backlog without Jira) is called out "
             "and that assumptions are labelled as assumptions.",
         ],
