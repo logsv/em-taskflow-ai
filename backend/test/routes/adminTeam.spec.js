@@ -88,3 +88,32 @@ describe('Admin Team Members Service & Identity Management', () => {
     expect(await databaseService.getTeamMemberById('mem_temp_del')).toBeNull();
   });
 });
+
+describe('Admin team sync runs on Temporal only (ADR-014)', () => {
+  let request;
+
+  beforeEach(async () => {
+    const { default: express } = await import('express');
+    const { default: supertest } = await import('supertest');
+    const { default: adminRoutes } = await import('../../src/routes/admin/index.js');
+    const app = express();
+    app.use(express.json());
+    app.use('/api/admin', adminRoutes);
+    request = supertest(app);
+  });
+
+  it('returns 503 instead of syncing in-process when Temporal is not running', async () => {
+    const spy = spyOn(identityService, 'autoDiscoverAndSync').and.callThrough();
+    const res = await request.post('/api/admin/team/sync');
+    expect(res.status).toBe(503);
+    expect(res.body.code).toBe('DEPENDENCY_UNAVAILABLE');
+    expect(res.body.error).toContain('Temporal is not running');
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('returns 503 for the sync status when Temporal is not running', async () => {
+    const res = await request.get('/api/admin/team/sync/status');
+    expect(res.status).toBe(503);
+    expect(res.body.error).toContain('Temporal is not running');
+  });
+});

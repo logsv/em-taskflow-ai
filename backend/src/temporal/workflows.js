@@ -194,3 +194,12 @@ export async function cacheInvalidationWorkflow(params = {}) {
   };
 }
 
+
+/**
+ * Daily session cleanup (`session-cleanup-schedule`, ADR-014): purges chat sessions past the
+ * inactivity TTL.
+ */
+export async function sessionCleanupWorkflow() {
+  const result = await activities.purgeInactiveSessionsActivity();
+  return { status: 'COMPLETED', ...result };
+}

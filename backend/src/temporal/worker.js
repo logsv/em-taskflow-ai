@@ -36,8 +36,8 @@ export async function startTemporalNodeWorker() {
     });
 
     info({ module: 'temporalWorker', action: 'listening', taskQueue: 'team-sync-queue' }, "Node.js Temporal Worker listening on task queue: 'team-sync-queue'");
-    // Register the audit schedule and run one audit now (it executes once worker.run() below polls).
-    import('./client.js').then((m) => m.ensureAuditScheduleAndStartupAudit()).catch(swallow('temporal.worker.startTemporalNodeWorker'));
+    // Register every schedule and start each job once (they run once worker.run() below polls).
+    import('./schedules.js').then((m) => m.ensureSchedulesAndStartupRuns()).catch(swallow('temporal.worker.startTemporalNodeWorker'));
 
     // Run worker in background
     worker.run().catch(err => {

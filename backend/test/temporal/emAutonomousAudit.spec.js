@@ -16,11 +16,7 @@ import {
   sendActionItemNudge,
   getAvailableSlackChannels,
 } from '../../src/mcp/slack.js';
-import {
-  startEmAutonomousAuditWorkflow,
-  ensureAuditCronSchedule,
-  ensureAuditScheduleAndStartupAudit,
-} from '../../src/temporal/client.js';
+import { startEmAutonomousAuditWorkflow } from '../../src/temporal/client.js';
 
 describe('Autonomous EM Task & Health Audit Engine Specs', () => {
   let originalPost;
@@ -338,25 +334,11 @@ describe('Autonomous EM Task & Health Audit Engine Specs', () => {
     });
   });
 
-  describe('4. Temporal Client & Cron Schedule Helpers', () => {
+  describe('4. Temporal Client', () => {
     it('startEmAutonomousAuditWorkflow should return null gracefully when Temporal is offline in tests', async () => {
       const res = await startEmAutonomousAuditWorkflow({ triggeredBy: 'API_TEST' });
       // In unit test environment without real Temporal server, returns null gracefully
       expect(res === null || res.status === 'RUNNING').toBe(true);
-    });
-
-    it('registers the schedule and starts one audit through Temporal at worker startup', async () => {
-      const ensureSchedule = jasmine.createSpy('ensureSchedule').and.resolveTo({ status: 'ALREADY_EXISTS' });
-      const startAudit = jasmine.createSpy('startAudit').and.resolveTo({ workflowId: 'em-audit-1' });
-      const res = await ensureAuditScheduleAndStartupAudit({ ensureSchedule, startAudit });
-      expect(ensureSchedule).toHaveBeenCalled();
-      expect(startAudit).toHaveBeenCalledWith({ triggeredBy: 'STARTUP' });
-      expect(res.startup.workflowId).toBe('em-audit-1');
-    });
-
-    it('ensureAuditCronSchedule should return schedule definition or null', async () => {
-      const res = await ensureAuditCronSchedule('0 */4 * * *');
-      expect(res === null || res.status === 'CREATED' || res.status === 'ALREADY_EXISTS').toBe(true);
     });
   });
 

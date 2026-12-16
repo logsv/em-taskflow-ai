@@ -1,35 +1,26 @@
 /**
- * Background workers: team sync, session cleanup and the Temporal worker (team-sync-queue).
+ * Background work runs only on Temporal (ADR-014): this starts the Node Temporal worker
+ * (team-sync-queue), which registers the schedules (audit, team sync, session cleanup).
  * Started either inside the API process (WORKERS_IN_PROCESS=true, the local default) or in a
  * separate process via src/worker.js, so a crashing or busy worker cannot take the API down.
  */
-import teamSyncWorker from './teamSyncWorker.js';
-import sessionCleanupWorker from '../services/SessionCleanupWorker.js';
 import { incCounter } from '../core/metrics.js';
 import { info, warn } from '../utils/logger.js';
 import { swallow } from '../core/safe.js';
 
 let temporalWorker = null;
 
-/** Start every worker. Each one fails on its own: one failing never stops the others. */
-export async function startWorkers({ temporal = true } = {}) {
+/**
+ * Start the Temporal worker. Without Temporal no background job runs, and that is logged and
+ * counted: there is no in-process fallback.
+ * @param {{ temporal?: boolean, startTemporal?: Function }} [opts] `startTemporal` is a test seam
+ */
+export async function startWorkers({ temporal = true, startTemporal } = {}) {
   const started = [];
-  for (const [name, start] of [
-    ['teamSync', () => teamSyncWorker.start()],
-    ['sessionCleanup', () => sessionCleanupWorker.start()],
-  ]) {
-    try {
-      start();
-      started.push(name);
-    } catch (err) {
-      incCounter('worker_start_failed_total', { worker: name }, 1, 'Background workers that failed to start');
-      warn({ module: 'workers', worker: name, err: err.message }, `Worker ${name} failed to start`);
-    }
-  }
   if (temporal) {
     try {
-      const { startTemporalNodeWorker } = await import('../temporal/worker.js');
-      temporalWorker = await startTemporalNodeWorker();
+      const start = startTemporal || (await import('../temporal/worker.js')).startTemporalNodeWorker;
+      temporalWorker = await start();
       if (temporalWorker) started.push('temporal');
       else incCounter('worker_start_failed_total', { worker: 'temporal' }, 1, 'Background workers that failed to start');
     } catch (err) {
@@ -42,8 +33,6 @@ export async function startWorkers({ temporal = true } = {}) {
 }
 
 export async function stopWorkers() {
-  teamSyncWorker.stop?.();
-  sessionCleanupWorker.stop?.();
   if (temporalWorker && typeof temporalWorker.shutdown === 'function') {
     await Promise.resolve(temporalWorker.shutdown()).catch(swallow('workers.temporalShutdown'));
   }

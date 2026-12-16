@@ -41,6 +41,13 @@ describe('Node.js Temporal Team Sync Activities & Workflows', () => {
     expect(Array.isArray(res.members)).toBe(true);
   });
 
+  it('reports zero synced members (not invented ones) when no integration returned anyone', async () => {
+    const res = await reconcileAndPersistTeamActivity({ harvestResults: [
+      { source: 'github', members: [] }, { source: 'jira', members: [] }, { source: 'notion', members: [] }, { source: 'gcal', members: [] },
+    ] });
+    expect(res.persistedCount).toBe(0);
+  });
+
   it('should reconcile parallel harvests across tools with email correlation in reconcileAndPersistTeamActivity', async () => {
     const harvestResults = [
       {

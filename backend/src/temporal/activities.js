@@ -13,6 +13,7 @@ import { info, warn } from '../utils/logger.js';
 import { swallow, recordHandledError } from '../core/safe.js';
 import { buildDoraResponse } from '../domain/dora.js';
 import { isSuppressed } from '../domain/actionItems.js';
+import { getSessionsConfig } from '../config.js';
 
 /** A connected OAuth token, or a static token that is not a placeholder. */
 function hasUsableAuth(creds = {}) {
@@ -905,3 +906,22 @@ export async function invalidateCacheActivity(params = {}) {
   }
 }
 
+
+/**
+ * Delete chat sessions inactive for longer than the configured TTL, in batches. Runs from the
+ * daily `session-cleanup-schedule` (ADR-014). A failed purge is recorded and reported, not thrown.
+ * @param {{ db?: object, cfg?: object }} [params] `db` and `cfg` are test seams
+ */
+export async function purgeInactiveSessionsActivity({ db = databaseService, cfg = getSessionsConfig() || {} } = {}) {
+  if (cfg.cleanupEnabled === false) return { purgedSessions: 0, disabled: true };
+  const ttlDays = cfg.inactivityTtlDays ?? 7;
+  const batchSize = cfg.cleanupBatchSize ?? 500;
+  try {
+    const result = await db.purgeInactiveSessions(ttlDays, batchSize);
+    info({ module: 'temporalActivities', action: 'purgeInactiveSessions', ttlDays, batchSize, purgedSessions: result?.purgedSessions ?? 0 }, 'Session cleanup completed');
+    return result;
+  } catch (err) {
+    recordHandledError('temporal.activities.purgeInactiveSessions', err);
+    return { purgedSessions: 0, error: err.message };
+  }
+}
