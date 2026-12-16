@@ -108,10 +108,12 @@ const cachedLive = {
     default: { team_members: members.map((m) => m.displayName), past_retro_items: [], synced_at: SYNCED_AT },
   },
 };
+// Cached live results that only one case has (set per case from its `cachedLive` field).
+let caseCachedLive = {};
 setToolResultCacheClientForTests({
   get: async (key) => {
     const [, toolName, source] = key.split(':');
-    const data = cachedLive[toolName]?.[source];
+    const data = caseCachedLive[toolName]?.[source] ?? cachedLive[toolName]?.[source];
     return data ? JSON.stringify({ cachedAt: SYNCED_AT, data }) : null;
   },
   set: async () => 'OK',
@@ -155,6 +157,25 @@ const cases = [
     input: 'Plan Sprint 44 capacity for the team, allocating 20% to tech debt.',
     tool: sprintPlanTool,
     args: { sprint_name: 'Sprint 44', custom_tech_debt_percentage: 20 },
+  },
+  {
+    // Same plan with completed-sprint velocity read from Jira closed sprints (jira_velocity source).
+    id: 'sprint_capacity_with_velocity',
+    input: 'Plan Sprint 44 capacity for the team from our recent velocity, allocating 20% to tech debt.',
+    tool: sprintPlanTool,
+    args: { sprint_name: 'Sprint 44', custom_tech_debt_percentage: 20 },
+    cachedLive: {
+      calculate_sprint_plan: {
+        jira_velocity: {
+          board: { id: 7, name: 'PHX board' },
+          historical_velocities: sprintAnalytics.map((s) => s.completed_points),
+          completed_sprints: sprintAnalytics.map((s, i) => ({ id: 43 - i, name: s.sprint_id, complete_date: s.created_at, completed_points: s.completed_points })),
+          data_source: 'jira_agile',
+          data_availability: 'ok',
+          synced_at: SYNCED_AT,
+        },
+      },
+    },
   },
   {
     id: 'retro_synthesis',
@@ -209,6 +230,7 @@ for (const c of cases) {
   // Re-pinned per call: the settings service copies saved settings into the environment when it loads.
   process.env.JIRA_BASE_URL = 'https://acme.atlassian.net';
   process.env.GITHUB_REPO = 'acme/payments-service';
+  caseCachedLive = c.cachedLive || {};
   const res = await c.tool.invoke({ fetch_fresh_data: false, ...c.args });
   const summary = res?.data?.summary;
   if (res?.status !== 'SUCCESS' || !summary) {
