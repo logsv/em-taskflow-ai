@@ -3,7 +3,7 @@
  */
 import express from 'express';
 import databaseService from '../../db/postgres.js';
-import { startSlackPostHITLWorkflow, signalSlackPostApproval, startEmAutonomousAuditWorkflow, getWorkflowStatus } from '../../temporal/client.js';
+import { startSlackPostHITLWorkflow, signalSlackPostApproval, startEmAutonomousAuditWorkflow, getWorkflowStatus, temporalUnavailableError } from '../../temporal/client.js';
 import { sendError } from '../../middleware/errorHandler.js';
 
 const router = express.Router();
@@ -21,12 +21,13 @@ router.post('/temporal/slack-post/request', async (req, res) => {
       sprintName,
       requestedBy,
     });
+    if (!hitlRes?.workflowId) throw temporalUnavailableError('the draft was not held for approval and nothing was posted');
 
     res.json({
       success: true,
-      workflowId: hitlRes?.workflowId,
-      status: hitlRes?.status || 'PENDING_HUMAN_APPROVAL',
-      orchestrator: hitlRes?.orchestrator || 'temporal',
+      workflowId: hitlRes.workflowId,
+      status: hitlRes.status,
+      orchestrator: 'temporal',
       channel,
       message: 'Draft Slack post created and held in Temporal HITL workflow pending approval.',
       requestId: req.requestId,
@@ -50,6 +51,7 @@ router.post('/temporal/slack-post/approve', async (req, res) => {
       modifiedMessage,
       targetChannel,
     });
+    if (!signalRes) throw temporalUnavailableError('the approval was not sent and nothing was posted');
 
     res.json({
       success: signalRes.signalSent !== false,
@@ -76,6 +78,7 @@ router.post('/temporal/slack-post/reject', async (req, res) => {
       approver,
       reason,
     });
+    if (!signalRes) throw temporalUnavailableError('the rejection was not sent');
 
     res.json({
       success: signalRes.signalSent !== false,
@@ -130,44 +133,7 @@ router.post('/audit/trigger', async (req, res) => {
       });
     }
 
-    // Fallback: in-process execution
-    const {
-      harvestDoraAndDeliveryActivity,
-      harvestPeopleAndCadenceActivity,
-      harvestSprintAndOkrActivity,
-      harvestSopAndGovernanceActivity,
-      synthesizeAuditAndActionItemsActivity,
-      dispatchSlackAuditNotificationActivity,
-    } = await import('../../temporal/activities.js');
-
-    const [delivery, people, sprintOkr, sop] = await Promise.all([
-      harvestDoraAndDeliveryActivity(),
-      harvestPeopleAndCadenceActivity(),
-      harvestSprintAndOkrActivity(),
-      harvestSopAndGovernanceActivity(),
-    ]);
-
-    const synthesis = await synthesizeAuditAndActionItemsActivity({
-      triggeredBy: 'ADMIN_MANUAL',
-      harvestResults: { delivery, people, sprintOkr, sop },
-    });
-
-    await dispatchSlackAuditNotificationActivity({
-      auditRun: synthesis.auditRun,
-      topActions: synthesis.topActions,
-      mode,
-      channel,
-    });
-
-    res.json({
-      success: true,
-      orchestrator: 'in_process_fallback',
-      auditRunId: synthesis.auditRun.id,
-      healthScore: synthesis.auditRun.healthScore,
-      actionItemsCount: synthesis.actionItems.length,
-      message: '✅ Autonomous EM Audit executed successfully in-process!',
-      requestId: req.requestId,
-    });
+    throw temporalUnavailableError('the audit did not start');
   } catch (err) {
     return sendError(req, res, err, 'Failed to trigger audit');
   }

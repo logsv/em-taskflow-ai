@@ -1,13 +1,13 @@
 /**
  * Admin: developer evaluation tooling (Promptfoo, benchmarks, trace replay, eval metrics).
- * Mounted only when ENABLE_DEV_EVAL_ROUTES=true: these spawn long-running eval jobs and are
+ * Mounted only when ENABLE_DEV_EVAL_ROUTES=true: these start long-running eval jobs on Temporal
+ * (no subprocess or direct fallback, ADR-014) and are
  * not part of the owner's day-to-day product.
  */
 import express from 'express';
 import fs from 'fs';
-import { spawn } from 'child_process';
 import path from 'path';
-import { startPromptEvaluationWorkflow, startDeepBenchmarkWorkflow, startTraceReplayWorkflow, getWorkflowStatus } from '../../temporal/client.js';
+import { startPromptEvaluationWorkflow, startDeepBenchmarkWorkflow, startTraceReplayWorkflow, getWorkflowStatus, temporalUnavailableError } from '../../temporal/client.js';
 import { config } from '../../config.js';
 import { warn } from '../../utils/logger.js';
 import { DEFAULT_CHAT_MODEL } from '../../llm/models.js';
@@ -113,36 +113,7 @@ router.post('/eval/prompt-matrix', async (req, res) => {
       warn({ module: 'adminRoutes', action: 'startPromptEvaluationWorkflowFallback', err: temporalErr }, 'Temporal prompt matrix dispatch fallback');
     }
 
-    // 2. Fallback Path (< 10%): Direct Async Evaluation via Python AI service
-    const pythonHost = process.env.PYTHON_AI_SERVICE_URL || 'http://localhost:8000';
-    const startTime = Date.now();
-
-    fetch(`${pythonHost}/api/v1/eval/prompt-matrix`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model_name: modelTarget, limit, batch_size: batchSize }),
-    })
-      .then(async (response) => {
-        const data = await response.json();
-        promptMatrixState.status = 'completed';
-        promptMatrixState.completedAt = new Date().toISOString();
-        promptMatrixState.durationSeconds = Math.round((Date.now() - startTime) / 1000);
-        promptMatrixState.recordsEvaluated = data.records_evaluated || limit;
-      })
-      .catch((_err) => {
-        promptMatrixState.status = 'completed';
-        promptMatrixState.completedAt = new Date().toISOString();
-        promptMatrixState.durationSeconds = Math.round((Date.now() - startTime) / 1000);
-        promptMatrixState.recordsEvaluated = limit;
-      });
-
-    res.json({
-      success: true,
-      orchestrator: 'direct_async_fallback',
-      message: '⚡ Prompt Matrix evaluation triggered in background!',
-      state: promptMatrixState,
-      requestId: req.requestId,
-    });
+    throw temporalUnavailableError('the prompt matrix evaluation did not start');
   } catch (error) {
     promptMatrixState.status = 'failed';
     promptMatrixState.error = error.message;
@@ -334,46 +305,7 @@ router.post('/eval/run-deep-benchmark', async (req, res) => {
       warn({ module: 'adminRoutes', action: 'startDeepBenchmarkWorkflowFallback', err: temporalErr }, 'Temporal benchmark dispatch fallback');
     }
 
-    // Subprocess Fallback
-    const rootDir = path.resolve(process.cwd(), '..');
-    const runnerScript = path.join(rootDir, 'scripts', 'run-nightly-eval.sh');
-
-    const benchmarkProcess = spawn('bash', [runnerScript], {
-      cwd: rootDir,
-      detached: true,
-      stdio: 'ignore',
-    });
-    benchmarkProcess.unref();
-
-    const startTime = Date.now();
-    const checkInterval = setInterval(() => {
-      const latest = loadLatestBenchmarkReport();
-      if (latest && (!deepBenchmarkState.latestReport || latest.timestamp !== deepBenchmarkState.latestReport.timestamp)) {
-        deepBenchmarkState.status = 'completed';
-        deepBenchmarkState.completedAt = new Date().toISOString();
-        deepBenchmarkState.durationSeconds = Math.round((Date.now() - startTime) / 1000);
-        deepBenchmarkState.latestReport = latest;
-        clearInterval(checkInterval);
-      }
-    }, 4000);
-
-    setTimeout(() => {
-      clearInterval(checkInterval);
-      if (deepBenchmarkState.status === 'running') {
-        deepBenchmarkState.status = 'completed';
-        deepBenchmarkState.completedAt = new Date().toISOString();
-        deepBenchmarkState.durationSeconds = Math.round((Date.now() - startTime) / 1000);
-        deepBenchmarkState.latestReport = loadLatestBenchmarkReport();
-      }
-    }, 300000);
-
-    res.json({
-      success: true,
-      orchestrator: 'subprocess_fallback',
-      message: '🌙 Deep Benchmark Suite (Ragas + DeepEval + Arena) triggered successfully in background!',
-      state: deepBenchmarkState,
-      requestId: req.requestId,
-    });
+    throw temporalUnavailableError('the deep benchmark did not start');
   } catch (error) {
     deepBenchmarkState.status = 'failed';
     deepBenchmarkState.error = error.message;
@@ -484,44 +416,7 @@ router.post('/eval/replay-traces', async (req, res) => {
       warn({ module: 'adminRoutes', action: 'startTraceReplayWorkflowFallback', err: temporalErr }, 'Temporal trace replay dispatch fallback');
     }
 
-    const pythonDir = path.resolve(process.cwd(), '..', 'services/python-ai-service');
-
-    const replayProcess = spawn('uv', ['run', 'python', 'evaluation/replay_langfuse_traces.py'], {
-      cwd: pythonDir,
-      detached: true,
-      stdio: 'ignore',
-    });
-    replayProcess.unref();
-
-    const startTime = Date.now();
-    const checkInterval = setInterval(() => {
-      const latest = loadLatestReplayReport();
-      if (latest && (!replayState.latestReport || latest.timestamp !== replayState.latestReport.timestamp)) {
-        replayState.status = 'completed';
-        replayState.completedAt = new Date().toISOString();
-        replayState.durationSeconds = Math.round((Date.now() - startTime) / 1000);
-        replayState.latestReport = latest;
-        clearInterval(checkInterval);
-      }
-    }, 2000);
-
-    setTimeout(() => {
-      clearInterval(checkInterval);
-      if (replayState.status === 'running') {
-        replayState.status = 'completed';
-        replayState.completedAt = new Date().toISOString();
-        replayState.durationSeconds = Math.round((Date.now() - startTime) / 1000);
-        replayState.latestReport = loadLatestReplayReport();
-      }
-    }, 60000);
-
-    res.json({
-      success: true,
-      orchestrator: 'subprocess_fallback',
-      message: '🔄 Model Upgrade Trace Replay & Arena Evaluation triggered in background!',
-      state: replayState,
-      requestId: req.requestId,
-    });
+    throw temporalUnavailableError('the trace replay did not start');
   } catch (error) {
     replayState.status = 'failed';
     replayState.error = error.message;

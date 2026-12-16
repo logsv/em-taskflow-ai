@@ -2,8 +2,8 @@ import express from 'express';
 import databaseService from '../db/postgres.js';
 import {
   startEmAutonomousAuditWorkflow,
-  executeEmAutonomousAuditWorkflow,
   getWorkflowStatus,
+  temporalUnavailableError,
 } from '../temporal/client.js';
 import { info, warn } from '../utils/logger.js';
 import { sendError } from '../middleware/errorHandler.js';
@@ -192,7 +192,7 @@ router.patch('/:id', async (req, res) => {
   }
 });
 
-// POST /api/actions/audit/trigger - Trigger immediate autonomous audit via Temporal or In-Process fallback
+// POST /api/actions/audit/trigger - Trigger an immediate autonomous audit on Temporal (no in-process fallback, ADR-014)
 router.post('/audit/trigger', async (req, res) => {
   const { mode = 'consolidated', channel = null } = req.body || {};
   try {
@@ -212,43 +212,7 @@ router.post('/audit/trigger', async (req, res) => {
       });
     }
 
-    // 2. In-process execution fallback
-    const {
-      harvestDoraAndDeliveryActivity,
-      harvestPeopleAndCadenceActivity,
-      harvestSprintAndOkrActivity,
-      harvestSopAndGovernanceActivity,
-      synthesizeAuditAndActionItemsActivity,
-      dispatchSlackAuditNotificationActivity,
-    } = await import('../temporal/activities.js');
-
-    const [delivery, people, sprintOkr, sop] = await Promise.all([
-      harvestDoraAndDeliveryActivity(),
-      harvestPeopleAndCadenceActivity(),
-      harvestSprintAndOkrActivity(),
-      harvestSopAndGovernanceActivity(),
-    ]);
-
-    const synthesis = await synthesizeAuditAndActionItemsActivity({
-      triggeredBy: 'ADMIN_MANUAL',
-      harvestResults: { delivery, people, sprintOkr, sop },
-    });
-
-    await dispatchSlackAuditNotificationActivity({
-      auditRun: synthesis.auditRun,
-      topActions: synthesis.topActions,
-      mode,
-      channel,
-    });
-
-    res.json({
-      success: true,
-      orchestrator: 'in_process_fallback',
-      auditRunId: synthesis.auditRun.id,
-      healthScore: synthesis.auditRun.healthScore,
-      actionItemsCount: synthesis.actionItems.length,
-      message: '✅ Autonomous EM Audit executed successfully in-process!',
-    });
+    throw temporalUnavailableError('the audit did not start');
   } catch (err) {
     warn({ module: 'actionsRoute', action: 'triggerAuditError', err }, 'Failed to trigger autonomous audit');
     return sendError(req, res, err, 'actions.js');

@@ -7,9 +7,24 @@ import { Connection, Client } from '@temporalio/client';
 import { info, warn, debug } from '../utils/logger.js';
 import { DEFAULT_CHAT_MODEL } from '../llm/models.js';
 import { config } from '../config.js';
+import { AppError } from '../core/errors.js';
+
+/**
+ * The error to send when background work cannot start because Temporal is not running (ADR-014:
+ * there is no in-process fallback). Maps to DEPENDENCY_UNAVAILABLE (HTTP 503).
+ * @param {string} what what did not happen, e.g. "the audit did not start"
+ */
+export function temporalUnavailableError(what) {
+  return new AppError('DEPENDENCY_UNAVAILABLE', `Temporal is not running, so ${what}. Start it with \`docker compose up -d temporal\`.`);
+}
 
 let temporalClient = null;
 let hasLoggedTestWarning = false;
+
+/** Test hook: the Temporal client to use (null: Temporal unavailable, the default in specs). */
+export function setTemporalClientForTests(client) {
+  temporalClient = client || null;
+}
 
 export async function getTemporalClient() {
   if (temporalClient) return temporalClient;
@@ -266,17 +281,8 @@ export async function startSlackPostHITLWorkflow(params = {}) {
   const client = await getTemporalClient();
   const workflowId = `slack-post-hitl-${Date.now()}`;
 
-  if (!client) {
-    info({ module: 'temporalClient', action: 'startSlackPostHITLWorkflowSimulated', workflowId }, 'Temporal client unavailable; returning simulated HITL handle');
-    return {
-      workflowId,
-      runId: `run-${Date.now()}`,
-      status: 'PENDING_HUMAN_APPROVAL',
-      orchestrator: 'in_memory_hitl',
-      channel: params.channel || '#engineering-retro',
-      message: params.message || '',
-    };
-  }
+  // No simulated handle (ADR-014): without Temporal the draft is not held, and callers say so.
+  if (!client) return null;
 
   try {
     const handle = await client.workflow.start('slackPostHITLWorkflow', {
@@ -295,14 +301,7 @@ export async function startSlackPostHITLWorkflow(params = {}) {
     };
   } catch (err) {
     warn({ module: 'temporalClient', action: 'startSlackPostHITLWorkflowFallback', err }, 'Failed to start Temporal Slack Post HITL Workflow');
-    return {
-      workflowId,
-      runId: `run-${Date.now()}`,
-      status: 'PENDING_HUMAN_APPROVAL',
-      orchestrator: 'in_memory_hitl',
-      channel: params.channel || '#engineering-retro',
-      message: params.message || '',
-    };
+    return null;
   }
 }
 
@@ -319,15 +318,8 @@ export async function signalSlackPostApproval(workflowId, options = {}) {
   } = options;
 
   const client = await getTemporalClient();
-  if (!client) {
-    info({ module: 'temporalClient', action: 'signalSlackPostApprovalSimulated', workflowId, approved }, 'Simulated signal dispatch (Temporal offline)');
-    return {
-      workflowId,
-      signalSent: true,
-      approved,
-      status: approved ? 'APPROVED_SIMULATED' : 'REJECTED_SIMULATED',
-    };
-  }
+  // No simulated signal (ADR-014): without Temporal nothing was approved or rejected.
+  if (!client) return null;
 
   try {
     const handle = client.workflow.getHandle(workflowId);
@@ -414,21 +406,8 @@ export async function executeEmAutonomousAuditWorkflow(params = {}) {
  */
 export async function startCacheInvalidationWorkflow(params = {}) {
   const client = await getTemporalClient();
-  if (!client) {
-    // Direct in-process fallback when Temporal is offline
-    try {
-      const { invalidateCacheActivity } = await import('./activities.js');
-      const directResult = await invalidateCacheActivity(params);
-      return {
-        workflowId: `simulated-cache-invalidation-${Date.now()}`,
-        status: 'COMPLETED_DIRECT',
-        result: directResult,
-      };
-    } catch (err) {
-      warn({ module: 'temporalClient', action: 'directCacheInvalidationFallbackError', err }, 'Direct cache invalidation error');
-      return null;
-    }
-  }
+  // No direct in-process run (ADR-014): without Temporal nothing is invalidated through this path.
+  if (!client) return null;
 
   const workflowId = `cache-invalidation-${params.type || 'all'}-${Date.now()}`;
   try {
