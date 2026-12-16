@@ -10,10 +10,13 @@ EM TaskFlow AI utilizes **Temporal** for durable background execution, distribut
 | :--- | :--- | :--- | :--- |
 | **`emAutonomousAuditWorkflow`** | `em-audit-queue` | Temporal Cron `0 */4 * * *` or UI Trigger | Orchestrates 4 parallel domain harvests, synthesizes health score, and dispatches Slack notifications. |
 | **`slackPostHITLWorkflow`** | `slack-hitl-queue` | Agent/Admin Slack Request | Holds draft retrospective summaries in an approval queue with a 60-minute window for human sign-off. |
-| **`teamAutoDiscoveryWorkflow`** | `team-sync-queue` | Admin UI or First-Boot Auto-Discovery | Concurrently harvests team profiles from GitHub, Jira, Notion, and Google Calendar, reconciling identities. |
+| **`teamAutoDiscoveryWorkflow`** | `team-sync-queue` | Temporal schedule `0 */6 * * *`, worker startup, or Admin UI | Concurrently harvests team profiles from GitHub, Jira, Notion, and Google Calendar, reconciling identities. |
 | **`cacheInvalidationWorkflow`** | `cache-invalidation-queue` | Document Mutation / Settings Rotation | Durably purges stale entries across L1 exact, L2 semantic Redis, and Tier 2 MCP tool caches. |
+| **`sessionCleanupWorkflow`** | `team-sync-queue` | Temporal schedule `0 3 * * *` and worker startup | Purges chat sessions inactive for longer than `SESSION_INACTIVITY_TTL_DAYS`. |
 | **`ragIngestWorkflow`** | `rag-ingest-queue` | File Upload (`/api/v1/rag/upload`) | Durable multi-format document chunking, embedding, and HNSW vector index persistence in Python AI Service. |
 | **`scheduledDeepBenchmarkWorkflow`** | `deep-benchmark-queue` | Nightly Temporal Schedule (`0 2 * * *`) | Executes multi-agent Golden dataset, DeepEval, Ragas, and EM Tau-Bench evaluation against local SLMs. |
+
+Every recurring Node job is listed in `backend/src/temporal/schedules.js` (ADR-014). The worker registers the schedules at startup, updates a schedule whose cron changed, and starts each job once. When Temporal is not running, nothing runs in-process: actions that start these workflows (audit, Slack post approval, uploads, eval runs) return `DEPENDENCY_UNAVAILABLE` (HTTP 503). List the schedules with `temporal schedule list` or the Temporal UI (http://localhost:8233).
 
 ---
 

@@ -15,7 +15,6 @@
     "eval:promptfoo": "cd backend && npm run eval:promptfoo",
     "eval:promptfoo:view": "cd backend && npm run eval:promptfoo:view",
     "eval:nightly": "bash scripts/run-nightly-eval.sh",
-    "eval:setup-daemon": "bash scripts/setup-nightly-eval-daemon.sh",
     "eval:enterprise": "npm run eval && npm run eval:deepeval && npm run eval:ragas",
     "docs:dev": "cd docs && npm run docs:dev",
     "docs:build": "cd docs && npm run docs:build",

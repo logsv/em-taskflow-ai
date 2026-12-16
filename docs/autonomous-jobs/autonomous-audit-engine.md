@@ -99,10 +99,9 @@ Allows the Engineering Manager to click **"💬 Nudge"** on any action item card
 
 ---
 
-## 🛡️ In-Process Fallback Engine
+## 🛡️ When Temporal Is Not Running
 
-If the Temporal server is offline or restarting:
-1. The backend automatically switches to an in-process orchestration fallback (`teamSyncWorker.js` / async harvest handler).
-2. The 4 domain harvests execute via Node.js `Promise.all()`.
-3. Action items and health scores are persisted directly to PostgreSQL.
-4. The user is informed via clear status indicators without API interruption.
+The audit runs only on Temporal (ADR-014). There is no in-process fallback:
+1. The 4-hour schedule and the startup run wait until Temporal is back (`docker compose up -d temporal`).
+2. **Run Audit** returns `DEPENDENCY_UNAVAILABLE` (HTTP 503) with "Temporal is not running, so the audit did not start", and the UI shows that message.
+3. The Action Hub keeps showing the last completed audit.
