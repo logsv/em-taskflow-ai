@@ -12,7 +12,8 @@ from app.services.rag_processor.chunker import RAGChunker
 from app.services.rag_processor.reranker import CrossEncoderReranker
 from app.services.rag_processor.database import RAGDatabaseService
 from app.telemetry.shadow_evaluator import ShadowEvaluatorWorker
-from app.model_config import DEFAULT_LLM_MODEL
+from app.model_config import DEFAULT_LLM_MODEL, DEFAULT_EMBEDDING_MODEL
+from app.services.embeddings import embed_texts, EmbeddingUnavailable, MAX_TEXTS
 
 router = APIRouter()
 file_processor = FileUploadProcessor()
@@ -46,6 +47,10 @@ class CandidateItem(BaseModel):
     content: str
     filename: Optional[str] = ""
     chunk_index: Optional[int] = 0
+
+
+class EmbedRequest(BaseModel):
+    texts: List[str]
 
 
 class RerankApiRequest(BaseModel):
@@ -132,6 +137,18 @@ def rerank_candidates(req: RerankApiRequest):
     chunks_dict = [c.dict() for c in req.candidate_chunks]
     ranked = reranker.rerank(req.query, chunks_dict, top_n=req.top_n)
     return {"query": req.query, "reranked_chunks": ranked}
+
+
+@router.post("/api/v1/embeddings")
+def embed(req: EmbedRequest):
+    """Embed up to MAX_TEXTS texts with the local embedding model. Stores nothing (ADR-014)."""
+    if not req.texts or len(req.texts) > MAX_TEXTS:
+        raise HTTPException(status_code=422, detail=f"texts must hold 1 to {MAX_TEXTS} items")
+    try:
+        vectors = embed_texts(req.texts)
+    except EmbeddingUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    return {"model": DEFAULT_EMBEDDING_MODEL, "dimensions": len(vectors[0]), "embeddings": vectors}
 
 
 @router.post("/api/v1/eval/shadow-evaluate")

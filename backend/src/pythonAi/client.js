@@ -25,6 +25,12 @@ const RerankResponseSchema = z.object({
   reranked_chunks: z.array(z.object({ id: z.union([z.string(), z.number()]), rerank_score: z.number() }).passthrough()),
 }).passthrough();
 
+const EmbeddingsResponseSchema = z.object({
+  model: z.string(),
+  dimensions: z.number().int().positive(),
+  embeddings: z.array(z.array(z.number()).min(1)).min(1),
+}).passthrough();
+
 const DocumentsResponseSchema = z.object({
   documents: z.array(z.object({ filename: z.string() }).passthrough()),
 }).passthrough();
@@ -166,6 +172,22 @@ class PythonAIServiceClient {
       incCounter('python_service_fallback_total', { endpoint: 'searchRAG' }, 1, 'Python AI service calls that fell back');
     }
     return [];
+  }
+
+  /**
+   * Embed texts with the local embedding model (POST /api/v1/embeddings; the Python service
+   * stores nothing). Throws when the service or Ollama cannot embed, or the reply breaks the
+   * contract: callers decide what to do without vectors (ADR-014).
+   * @param {string[]} texts at most 32
+   * @returns {Promise<{ model: string, dimensions: number, embeddings: number[][] }>}
+   */
+  async embedTexts(texts, { timeoutMs = 10000 } = {}) {
+    const response = await axios.post(`${this.baseUrl}/api/v1/embeddings`, { texts }, { timeout: timeoutMs });
+    const data = validateResponse('embeddings', EmbeddingsResponseSchema, response.data);
+    if (!data || data.embeddings.length !== texts.length) {
+      throw new Error('Python AI service returned embeddings that do not match the request');
+    }
+    return data;
   }
 
   /**

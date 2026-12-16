@@ -62,6 +62,22 @@ describe('summaryAgent', () => {
     expect(decision.reasons).toContain('summary_agent_unsupported_figures:1');
   });
 
+  it('gives the user notes to the model apart from the evidence, and accepts their dates', async () => {
+    const notes = '[System Memory: Long-term]\n- (2026-12-01, decision, team platform) The platform team moves to weekly releases from February.';
+    const llm = jasmine.createSpy('llm').and.resolveTo({ value: { ...GOOD, answer: 'You noted on 2026-12-01 that the platform team moves to weekly releases from February.' }, attempts: 1 });
+    const decision = decisionFor();
+    const answer = await composeFinalAnswer({ query: 'When does platform release weekly?', draft: DRAFT, evidence: EVIDENCE, notes, decision, llm });
+
+    const prompt = llm.calls.mostRecent().args[0].messages[1].content;
+    expect(prompt).toContain('USER NOTES (from earlier conversations; not evidence):\n[System Memory: Long-term]');
+    expect(prompt.indexOf('EVIDENCE')).toBeLessThan(prompt.indexOf('USER NOTES'));
+    expect(answer).toContain('You noted on 2026-12-01');
+    expect(decision.summaryAgent.composed).toBeTrue();
+
+    await composeFinalAnswer({ query: 'q', draft: DRAFT, evidence: EVIDENCE, decision: decisionFor(), llm });
+    expect(llm.calls.mostRecent().args[0].messages[1].content).not.toContain('USER NOTES');
+  });
+
   it('returns the draft when the model is unavailable', async () => {
     const llm = jasmine.createSpy('llm').and.rejectWith(Object.assign(new Error('down'), { code: 'LLM_UNAVAILABLE' }));
     const decision = decisionFor();

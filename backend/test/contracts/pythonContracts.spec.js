@@ -46,4 +46,8 @@ describe('Node ↔ Python AI service contracts', () => {
     const candidate = pydanticFields('CandidateItem');
     expect(Object.keys(candidate).sort()).toEqual(['chunk_index', 'content', 'filename', 'id']);
   });
+
+  it('embeddings request uses the field name EmbedRequest declares', () => {
+    expect(Object.keys(pydanticFields('EmbedRequest'))).toEqual(['texts']);
+  });
 });

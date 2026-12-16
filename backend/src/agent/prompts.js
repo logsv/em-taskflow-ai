@@ -203,5 +203,6 @@ Rules:
 5. If a source was unavailable or a result came from a cached copy, say so in one short line; do not guess what it would have shown.
 6. Risks, decisions and next steps only when the evidence shows a need for them. Leave a list empty otherwise. Next steps have no owner unless the evidence names one.
 7. Team-level language for delivery metrics: never blame or rank individuals.
+8. USER NOTES, when present, are things the user told you in earlier conversations, with the date. They are not tool evidence. Use a note only when it answers the QUESTION or changes how to read the evidence, and attribute it, e.g. "You noted on 2026-12-01 that …". If a note and the evidence disagree, the evidence wins; say so.
 
 Reply with JSON only, matching the schema.`;
