@@ -95,4 +95,36 @@ describe('JiraClient.searchJql with a project key', () => {
     await jiraClient.searchJql('');
     expect(get.calls.mostRecent().args[1].params.jql).toBe('project = "PHX" order by created DESC');
   });
+
+  describe('search address', () => {
+    const connect = (get, post) => {
+      spyOn(jiraClient, 'resolveCredentials').and.resolveTo({ url: 'https://acme.atlassian.net', authHeader: 'Basic x', projectKey: '' });
+      spyOn(jiraClient, 'createAxiosInstance').and.returnValue({ get, post });
+    };
+
+    it('uses the current Jira Cloud search, and asks for the total when there are more pages', async () => {
+      const get = jasmine.createSpy('get').and.resolveTo({ data: { issues: [{ key: 'A-1' }], isLast: false, nextPageToken: 't' } });
+      const post = jasmine.createSpy('post').and.resolveTo({ data: { count: 57 } });
+      connect(get, post);
+      expect((await jiraClient.searchJql('status = Blocked ORDER BY priority DESC')).total).toBe(57);
+      expect(get.calls.allArgs().map(([url]) => url)).toEqual(['https://acme.atlassian.net/rest/api/3/search/jql']);
+      expect(post).toHaveBeenCalledOnceWith('https://acme.atlassian.net/rest/api/3/search/approximate-count', { jql: 'status = Blocked' });
+      post.and.rejectWith(new Error('count failed'));
+      expect((await jiraClient.searchJql('status = Blocked')).issues.length).toBe(1);
+      await jiraClient.searchJql('');
+      expect(get.calls.mostRecent().args[1].params.jql).toBe('created is not EMPTY order by created DESC');
+    });
+
+    it('falls back to the older search on Jira Server, but not on other errors', async () => {
+      const fail = (status) => Object.assign(new Error(String(status)), { response: { status } });
+      const get = jasmine.createSpy('get').and.callFake(async (url) => {
+        if (url.endsWith('/search/jql')) throw fail(404);
+        return { data: { issues: [], total: 3 } };
+      });
+      connect(get);
+      expect((await jiraClient.searchJql('status = Blocked')).total).toBe(3);
+      get.and.rejectWith(fail(401));
+      await expectAsync(jiraClient.searchJql('status = Blocked')).toBeRejected();
+    });
+  });
 });

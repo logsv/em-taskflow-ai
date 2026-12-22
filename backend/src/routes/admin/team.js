@@ -120,13 +120,17 @@ router.post('/team', async (req, res) => {
   }
 });
 
+const CLEARABLE = { currentLevel: 'current_level', targetLevel: 'target_level', tenureMonths: 'tenure_months' };
+/** Fields the owner sent empty on purpose; fields left out of the request keep their value. */
+const emptiedFields = (body = {}) => Object.keys(CLEARABLE).filter((f) => f in body && (body[f] === null || body[f] === '')).map((f) => CLEARABLE[f]);
+
 // PUT /api/admin/team/:id - Update team member
 router.put('/team/:id', async (req, res) => {
   try {
     const saved = await databaseService.upsertTeamMember({
       ...req.body,
       id: req.params.id,
-    });
+    }, { clear: emptiedFields(req.body) });
     await identityService.getAllMembers();
     res.json({
       success: true,

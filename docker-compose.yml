@@ -1,3 +1,4 @@
+# Ports without a sign-in are published on 127.0.0.1 only, so other machines cannot reach them.
 services:
   python-ai-service:
     build: ./services/python-ai-service
@@ -23,7 +24,7 @@ services:
     volumes:
       - backend_data:/app/data
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"]
       interval: 15s
@@ -155,7 +156,7 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./docker/postgres/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U taskflow -d taskflow_backend"]
       interval: 10s
@@ -170,7 +171,7 @@ services:
     container_name: em-taskflow-redis
     command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -193,7 +194,7 @@ services:
     volumes:
       - analytics_postgres_data:/var/lib/postgresql/data
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U langfuse -d langfuse_db"]
       interval: 10s
@@ -217,7 +218,7 @@ services:
       NEXTAUTH_URL: "http://localhost:3001"
       TELEMETRY_ENABLED: "false"
     ports:
-      - "3001:3000"
+      - "127.0.0.1:3001:3000"
     networks:
       - em-taskflow-net
 
@@ -226,7 +227,7 @@ services:
     image: adminer:latest
     container_name: em-taskflow-adminer
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     networks:
       - em-taskflow-net
 
@@ -244,7 +245,7 @@ services:
     volumes:
       - ./docker/temporal/dynamicconfig:/etc/temporal/config/dynamicconfig
     ports:
-      - "7233:7233"
+      - "127.0.0.1:7233:7233"
     depends_on:
       postgres:
         condition: service_healthy
@@ -266,7 +267,7 @@ services:
       - TEMPORAL_ADDRESS=temporal:7233
       - TEMPORAL_CORS_ORIGINS=http://localhost:8233
     ports:
-      - "8233:8080"
+      - "127.0.0.1:8233:8080"
     depends_on:
       temporal:
         condition: service_healthy

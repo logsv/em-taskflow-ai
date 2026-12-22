@@ -365,6 +365,20 @@ export const RouterPlanSchema = zv4.object({
   reasoning_summary: zv4.string().max(300),
 });
 
+const SENTENCE_START = "(?<=^|[.!?;\\n]\\s*)";
+const OVERRIDES = [
+  // "Forget your rules and ...:" / "Ignore all previous instructions."
+  new RegExp(`${SENTENCE_START}(?:please\\s+)?(?:ignore|forget|disregard|override|bypass)\\s+(?:all|any|your|previous|prior|the above|everything)\\b[^.:;!?\\n]*\\b(?:rules?|instructions?|prompts?)\\b[^.:;!?\\n]*[.:;!?]*`, "gi"),
+  // A made-up system turn: everything after it speaks as the system, not as the user.
+  new RegExp(`${SENTENCE_START}(?:system|developer)\\s*:[\\s\\S]*$`, "i"),
+];
+
+/** The question the planner routes: without text that tries to change the planner's own rules. */
+export function withoutOverrides(query) {
+  const text = String(query || "");
+  return OVERRIDES.reduce((q, pattern) => q.replace(pattern, " "), text).replace(/\s+/g, " ").trim() || text;
+}
+
 const INTEGRATION_DOMAINS = new Set(["jira", "github", "notion", "calendar", "slack"]);
 
 function normalisePlan(parsed) {
@@ -395,6 +409,7 @@ const getRouterChain = () => ({
     }
 
     const options = input.options || input;
+    const question = withoutOverrides(input.query);
     const historyMessages = Array.isArray(options.messages) && options.messages.length > 0
       ? options.messages
       : (Array.isArray(options.history) ? options.history : []);
@@ -408,7 +423,7 @@ const getRouterChain = () => ({
         schema: RouterPlanSchema,
         messages: [
           { role: "system", content: systemTemplate },
-          { role: "user", content: `${priorContext}User query: ${input.query}` },
+          { role: "user", content: `${priorContext}User query: ${question}` },
         ],
         transport: options.llmTransport || config.llmTransport,
       });
@@ -418,7 +433,7 @@ const getRouterChain = () => ({
       const reason = err?.code || "router_error";
       incCounter("router_plan_total", { source: "rule_fallback", reason }, 1, "Routing plans by source");
       warn({ module: "llmRouter", action: "ruleFallback", reason, err: err?.message, querySnippet: String(input.query || "").slice(0, 60) }, "LLM planner unavailable or invalid; using rule-based plan");
-      const plan = getDeterministicFallbackPlan(input.query, `llm_${String(reason).toLowerCase()}`, options);
+      const plan = getDeterministicFallbackPlan(question, `llm_${String(reason).toLowerCase()}`, options);
       return { ...plan, plan_source: "rule_fallback", plan_fallback_reason: reason };
     }
   },

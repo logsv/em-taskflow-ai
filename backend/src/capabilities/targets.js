@@ -4,7 +4,11 @@
  */
 import { hasKeyword } from '../utils/keywords.js';
 
+const asksForBlockedPrs = (q) => hasKeyword(q, 'block') && (hasKeyword(q, 'pr') || q.includes('pull request'));
+
 const RULES = [
+  ['BLOCKERS', (q) => asksForBlockedPrs(q) && (hasKeyword(q, 'ticket') || hasKeyword(q, 'jira'))],
+  ['BLOCKED_PRS', asksForBlockedPrs],
   ['PRS', (q) => hasKeyword(q, 'pr') || q.includes('pull request')],
   ['WIP_ITEMS', (q) => hasKeyword(q, 'wip')],
   ['BLOCKERS', (q) => hasKeyword(q, 'block') || hasKeyword(q, 'dependency') || hasKeyword(q, 'dependencies')],

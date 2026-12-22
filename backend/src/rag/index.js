@@ -16,6 +16,7 @@ export {
   agenticRetrieve,
   simpleRetrieve,
   getRetrieverStatus,
+  RELATED_PASSAGE_SIMILARITY,
 } from './retriever.js';
 
 // Combined RAG service for backward compatibility

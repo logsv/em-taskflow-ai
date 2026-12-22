@@ -263,6 +263,14 @@ describe('Phase 3 Core Analytics Agents Specs: DORA & Delivery Harnesses', () =>
         expect(data.summary).not.toContain('ENG-1');
       });
 
+      it('answers a question about blocked pull requests with only those, and why', async () => {
+        const { data } = await deliveryBottlenecksTool.invoke({ sources: ['github', 'jira'], target: 'BLOCKED_PRS' });
+        expect(data.items.map((p) => p.number)).toEqual([7]);
+        expect(data.summary).toContain('cannot merge (1)');
+        expect(data.summary).toContain('has merge conflicts. Resolve the conflicts with main.');
+        expect(data.summary).not.toContain('Jira');
+      });
+
       it('says what it checked when nothing is blocked', async () => {
         search.and.callFake(async (jql) => (jql.includes('Flagged') ? { issues: [] } : { total: 250, issues: [issue('ENG-1')] }));
         githubClient.getOpenPrStates.and.resolveTo(new Map());
