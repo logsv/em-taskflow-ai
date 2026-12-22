@@ -1,0 +1,103 @@
+/**
+ * One roster member's open work and 1-on-1s, read live, for the person page and 1-on-1 prep.
+ * Each source reports its own status, so an unread source is never shown as "nothing open".
+ */
+import databaseService from '../../db/postgres.js';
+import identityService from '../../services/identityService.js';
+import settingsService from '../../services/settingsService.js';
+import { githubClient } from '../../integrations/clients/GitHubClient.js';
+import { jiraClient } from '../../integrations/clients/JiraClient.js';
+import { googleCalendarClient } from '../../integrations/clients/GoogleCalendarClient.js';
+import { oneOnOneCadence } from '../../domain/auditSignals.js';
+import { pullRequestsForMe } from '../../domain/myDay.js';
+import { buildAgenda } from '../../domain/oneOnOnePrep.js';
+import { toTicketRow, urgency } from '../today/ticketRow.js';
+import { AppError } from '../../core/errors.js';
+import { recordHandledError, swallow } from '../../core/safe.js';
+
+const DAY_MS = 86400000;
+const DAYS_BACK = 45;
+const DAYS_AHEAD = 14;
+const EVENT_LIMIT = 2500; // the most Google returns in one page
+
+const NOT_CONNECTED = { status: 'not_connected', items: [] };
+/** The roster does not say who this person is in that tool. */
+const NOT_LINKED = { status: 'not_linked', items: [] };
+const lower = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
+
+async function pullRequests(member) {
+  if (!member.githubUsername) return NOT_LINKED;
+  const { authHeader, owner, repo } = await githubClient.resolveCredentials();
+  if (!authHeader || !owner || !repo) return NOT_CONNECTED;
+  const [pulls, states] = await Promise.all([
+    githubClient.getPullRequests({ state: 'open', perPage: 100 }),
+    githubClient.getOpenPrStates().catch(swallow('application.people.openPrStates', new Map())),
+  ]);
+  const theirs = pulls.filter((p) => lower(p.user?.login) === lower(member.githubUsername));
+  return { items: pullRequestsForMe(theirs, states, member.githubUsername) };
+}
+
+async function tickets(member) {
+  const assignee = member.jiraAccountId || member.jiraEmail || member.email;
+  if (!assignee) return NOT_LINKED;
+  if (!(await jiraClient.isReadable())) return NOT_CONNECTED;
+  const { issues, flaggedKeys, siteUrl, more } = await jiraClient.searchOpenIssues(`assignee = ${JSON.stringify(assignee)}`);
+  const rows = issues.map((issue) => toTicketRow(issue, { flaggedKeys, siteUrl }));
+  return { items: rows.sort((a, b) => urgency(a) - urgency(b)), more };
+}
+
+async function oneOnOnes(member) {
+  if (!member.email && !member.gcalEmail) return NOT_LINKED;
+  const { apiKey } = await googleCalendarClient.resolveCredentials();
+  if (!apiKey) return NOT_CONNECTED;
+  const at = (days) => new Date(Date.now() + days * DAY_MS).toISOString();
+  const events = await googleCalendarClient.getEvents('primary', { timeMin: at(-DAYS_BACK), timeMax: at(DAYS_AHEAD), maxResults: EVENT_LIMIT });
+  // A cut-off list cannot show that a 1-on-1 is missing.
+  if (events.length >= EVENT_LIMIT) throw new Error('Too many calendar events to read');
+  const [cadence] = oneOnOneCadence(events, [member]);
+  return { lastAt: cadence.lastAt, nextAt: cadence.nextAt, daysBack: DAYS_BACK, daysAhead: DAYS_AHEAD };
+}
+
+async function actions(member) {
+  const lists = await Promise.all(['PENDING', 'IN_PROGRESS']
+    .map((status) => databaseService.listActionItems({ status, limit: 200 })));
+  const names = [member.displayName, member.githubUsername, ...(member.aliases || [])].map(lower).filter(Boolean);
+  const emails = [member.email, member.jiraEmail, member.gcalEmail].map(lower).filter(Boolean);
+  return {
+    items: lists.flat()
+      .filter((a) => names.includes(lower(a.assigneeName)) || emails.includes(lower(a.assigneeEmail)))
+      .map(({ id, title, severity, status, suggestedAction }) => ({ id, title, severity, status, suggestedAction })),
+  };
+}
+
+async function read(name, reader, member) {
+  try {
+    return { status: 'ok', ...(await reader(member)) };
+  } catch (err) {
+    recordHandledError(`application.people.${name}`, err);
+    return { status: 'unavailable', items: [] };
+  }
+}
+
+/** Everything the person page shows. Throws NOT_FOUND when the id is not on the roster. */
+export async function readPerson(id) {
+  await settingsService.initialize();
+  const member = (await identityService.getAllMembers()).find((m) => m.id === id);
+  if (!member) throw new AppError('NOT_FOUND', 'This person is not on the team roster.');
+  const owner = await identityService.getOwnerMember();
+  const isOwner = owner?.id === member.id;
+  const [prs, jira, meetings, open] = await Promise.all([
+    read('pullRequests', pullRequests, member),
+    read('tickets', tickets, member),
+    isOwner ? { status: 'self' } : read('oneOnOnes', oneOnOnes, member),
+    read('actions', actions, member),
+  ]);
+  return {
+    person: { id: member.id, displayName: member.displayName, currentLevel: member.currentLevel || null, targetLevel: member.targetLevel || null, isOwner },
+    pullRequests: prs,
+    tickets: jira,
+    oneOnOnes: meetings,
+    actions: open,
+    agenda: buildAgenda({ tickets: jira.items, pullRequests: prs.items, actions: open.items }),
+  };
+}
