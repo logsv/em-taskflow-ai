@@ -13,6 +13,8 @@ import { isBotAccount, mergeRosterEntries } from '../services/identityService.js
 import { info, warn } from '../utils/logger.js';
 import { swallow, recordHandledError } from '../core/safe.js';
 import { buildDoraResponse } from '../domain/dora.js';
+import { prBlockers, ticketSignal } from '../domain/auditSignals.js';
+import { measureMergedPrs } from '../utils/doraMetrics.js';
 import { isSuppressed } from '../domain/actionItems.js';
 import { getSessionsConfig } from '../config.js';
 
@@ -390,6 +392,62 @@ export async function postSlackMessageActivity(params = {}) {
 }
 
 /**
+ * Open Jira tickets that need attention. `measured` is true only when Jira answered; `complete`
+ * only when every open ticket was seen, so an audit may close findings it no longer makes.
+ */
+async function readTicketsNeedingAttention() {
+  const none = { measured: false, complete: false, tickets: [] };
+  try {
+    if (!(await jiraClient.isReadable())) return none;
+    const [open, flagged] = await Promise.all([
+      jiraClient.searchJql('statusCategory != Done ORDER BY priority DESC', { maxResults: 100 }),
+      // Sites without the Flagged field reject this query (400): then nothing can be flagged.
+      jiraClient.searchJql('statusCategory != Done AND Flagged is not EMPTY', { maxResults: 100 })
+        .catch((err) => {
+          recordHandledError('temporal.activities.readTicketsNeedingAttention.flagged', err);
+          return { issues: [], failed: err.response?.status !== 400 };
+        }),
+    ]);
+    const seenAll = open.isLast !== false && (open.total ?? 0) <= open.issues.length;
+    const overdue = seenAll ? { issues: [] } : await jiraClient.searchJql('statusCategory != Done AND duedate < startOfDay()', { maxResults: 100 });
+    const flaggedKeys = new Set(flagged.issues.map((i) => i.key));
+    const issues = new Map([...open.issues, ...overdue.issues, ...flagged.issues].map((i) => [i.key, i]));
+    const siteUrl = jiraClient.getCredentials().url;
+    return {
+      measured: true,
+      complete: seenAll && !flagged.failed,
+      tickets: [...issues.values()].map((i) => ticketSignal(i, { flaggedKeys, siteUrl })).filter(Boolean),
+    };
+  } catch (err) {
+    recordHandledError('temporal.activities.readTicketsNeedingAttention', err);
+    return none;
+  }
+}
+
+const NO_DORA = { measured: false, tier: null, deploymentFrequency: null, leadTimeHours: null, changeFailureRate: null, mttrHours: null };
+
+/** DORA figures for the last 30 days, or unmeasured when GitHub does not answer. */
+async function readDoraSummary(overrides) {
+  let snapshots = [];
+  try {
+    const { pull_requests: pulls } = await githubClient.getDoraEvents({ ...overrides, time_window: '30d' });
+    const m = measureMergedPrs(pulls, 30);
+    snapshots = [{ deployment_frequency: m.deploymentFrequencyPerWeek, lead_time_hours: m.leadTimeHours, change_failure_rate: m.changeFailureRatePct }];
+  } catch (err) {
+    recordHandledError('temporal.activities.readDoraSummary', err);
+  }
+  const dora = buildDoraResponse(snapshots);
+  return {
+    measured: dora.measured,
+    tier: dora.rating,
+    deploymentFrequency: dora.metrics.deployment_frequency.numeric,
+    leadTimeHours: dora.lead_time_hours,
+    changeFailureRate: dora.change_failure_rate_pct,
+    mttrHours: dora.mttr_hours,
+  };
+}
+
+/**
  * Audit Activity 1: Harvest DORA metrics & PR delivery bottlenecks
  */
 export async function harvestDoraAndDeliveryActivity(params = {}) {
@@ -409,9 +467,15 @@ export async function harvestDoraAndDeliveryActivity(params = {}) {
     let avgWaitHours = null;
     // True only once GitHub actually answered with the open PR list (an empty list counts).
     let measured = false;
+    const githubReady = hasUsableAuth(creds) && creds.owner && creds.repo;
+    const [jira, doraSummary, prStates] = await Promise.all([
+      readTicketsNeedingAttention(),
+      githubReady ? readDoraSummary(overrides) : NO_DORA,
+      githubReady ? githubClient.getOpenPrStates(overrides).catch(swallow('temporal.activities.openPrStates', new Map())) : new Map(),
+    ]);
 
-    if (hasUsableAuth(creds) && creds.owner && creds.repo) {
-      const prList = await githubClient.getPullRequests({ ...overrides, state: 'open', perPage: 20 })
+    if (githubReady) {
+      const prList = await githubClient.getPullRequests({ ...overrides, state: 'open', perPage: 100 })
         .catch(swallow('temporal.activities.harvestDoraAndDeliveryActivity', null));
       if (Array.isArray(prList)) {
         measured = true;
@@ -430,25 +494,12 @@ export async function harvestDoraAndDeliveryActivity(params = {}) {
             waitHours,
             isStalled,
             url: pr.html_url,
+            blockers: prBlockers(prStates.get(pr.number)),
           };
         });
         if (openPrs.length > 0) avgWaitHours = Number((totalWait / openPrs.length).toFixed(1));
       }
     }
-
-    // ADR-010: no PostgreSQL snapshots. Without a live GitHub answer there are no PRs to report,
-    // DORA metrics are not measured here (the DORA agent reads them live), and blocked tickets are
-    // not read from the sprint_analytics snapshot.
-    const dora = buildDoraResponse([]);
-    const doraSummary = {
-      measured: dora.measured,
-      tier: dora.rating,
-      deploymentFrequency: dora.metrics.deployment_frequency.numeric,
-      leadTimeHours: dora.lead_time_hours,
-      changeFailureRate: dora.change_failure_rate_pct,
-      mttrHours: dora.mttr_hours,
-    };
-    const blockedTickets = [];
 
     return {
       source: 'dora_and_delivery',
@@ -457,8 +508,13 @@ export async function harvestDoraAndDeliveryActivity(params = {}) {
       stalledPrsCount: measured ? stalledPrsCount : null,
       avgPrReviewWaitHours: avgWaitHours,
       openPrs,
+      // At the page limit there may be more open PRs, so unseen ones must not be closed.
+      openPrsComplete: openPrs.length < 100,
       doraSummary,
-      blockedTickets,
+      jiraMeasured: jira.measured,
+      jiraComplete: jira.complete,
+      blockedTickets: jira.tickets.filter((t) => t.kind === 'BLOCKED'),
+      lateTickets: jira.tickets.filter((t) => t.kind !== 'BLOCKED'),
     };
   } catch (err) {
     warn({ module: 'temporalActivities', action: 'harvestDoraAndDeliveryActivity', err }, 'DORA/Delivery harvest fallback');
@@ -471,7 +527,7 @@ export async function harvestDoraAndDeliveryActivity(params = {}) {
       stalledPrsCount: null,
       avgPrReviewWaitHours: null,
       openPrs: [],
-      doraSummary: { measured: false, tier: null, deploymentFrequency: null, leadTimeHours: null, changeFailureRate: null, mttrHours: null },
+      doraSummary: NO_DORA,
       blockedTickets: [],
     };
   }
@@ -613,12 +669,12 @@ export async function harvestSopAndGovernanceActivity(params = {}) {
 
 /**
  * Id prefixes of earlier findings this audit may close when it no longer finds them: only those
- * whose source was read live this run. Blocked Jira tickets are not read live yet, so their items
- * are never closed automatically.
+ * whose source was read live, and completely, this run.
  */
 export function closablePrefixes(harvestResults = {}) {
   const prefixes = [];
-  if (harvestResults.delivery?.measured === true) prefixes.push('act_pr_');
+  if (harvestResults.delivery?.measured === true && harvestResults.delivery.openPrsComplete !== false) prefixes.push('act_pr_');
+  if (harvestResults.delivery?.jiraMeasured === true && harvestResults.delivery.jiraComplete === true) prefixes.push('act_jira_');
   if (harvestResults.people?.measured === true) prefixes.push('act_1on1_');
   if (harvestResults.sprintOkr?.measured === true) prefixes.push('act_okr_');
   return prefixes;
@@ -652,13 +708,15 @@ export async function synthesizeAuditAndActionItemsActivity(params = {}) {
         const rawPrId = String(pr.number || pr.id || 'unknown').replace(/^#/, '').trim();
         const prCleanId = rawPrId.replace(/[^a-zA-Z0-9_-]/g, '_');
         penalties.set(`act_pr_${prCleanId}`, penalty);
+        const blockers = pr.blockers || [];
+        const why = blockers.map((b) => b.text).join(' and ');
         actionItems.push({
           id: `act_pr_${prCleanId}`,
           title: `Stalled PR #${prCleanId}: ${pr.title || 'Untitled PR'}`.trim(),
-          description: `PR has been open for ${pr.waitHours} hours (target is under 24 hours).`,
+          description: [`PR has been open for ${pr.waitHours} hours (target is under 24 hours).`, why && `It ${why}.`].filter(Boolean).join(' '),
           category: 'DELIVERY',
           severity: pr.waitHours > 36.0 ? 'CRITICAL' : 'WARNING',
-          suggestedAction: `Open the PR and check what blocks it: conflicts, failing checks or a missing review.`,
+          suggestedAction: blockers.length ? blockers.map((b) => b.action).join(' ') : `Open the PR and check what blocks it: conflicts, failing checks or a missing review.`,
           assigneeName: pr.author || 'unassigned',
           externalReference: { source: 'github', id: `#${prCleanId}`, url: pr.url || null },
         });
@@ -675,14 +733,28 @@ export async function synthesizeAuditAndActionItemsActivity(params = {}) {
       actionItems.push({
         id: `act_jira_${keyClean}`,
         title: `Blocked Jira Ticket ${t.key}: ${t.summary || 'Blocked Issue'}`,
-        description: Number.isFinite(Number(t.daysBlocked)) ? `Ticket has been blocked for ${t.daysBlocked} days.` : 'Ticket is blocked (blocked duration unknown).',
+        description: t.reasons?.length ? t.reasons.join(' ') : Number.isFinite(Number(t.daysBlocked)) ? `Ticket has been blocked for ${t.daysBlocked} days.` : 'Ticket is blocked (blocked duration unknown).',
         category: 'DELIVERY',
         severity: 'WARNING',
         suggestedAction: `Triage impediment in daily standup and review dependency chain.`,
         assigneeName: t.assignee || 'unassigned',
-        externalReference: { source: 'jira', id: t.key },
+        externalReference: { source: 'jira', id: t.key, ...(t.url ? { url: t.url } : {}) },
       });
     }
+  }
+  for (const t of delivery.lateTickets || []) {
+    score -= 5;
+    const overdue = t.kind === 'OVERDUE';
+    actionItems.push({
+      id: `act_jira_${t.key.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+      title: `${overdue ? 'Overdue Jira Ticket' : 'High-Priority Ticket Not Started'} ${t.key}: ${t.summary}`,
+      description: t.reasons.join(' '),
+      category: 'DELIVERY',
+      severity: 'WARNING',
+      suggestedAction: overdue ? 'Finish it, agree a new due date, or drop it.' : 'Start it, or lower its priority.',
+      assigneeName: t.assignee || 'unassigned',
+      externalReference: { source: 'jira', id: t.key, ...(t.url ? { url: t.url } : {}) },
+    });
   }
 
   // 3. Overdue 1-on-1s -> Actions (Deduplicated with Deterministic ID)
@@ -740,7 +812,7 @@ export async function synthesizeAuditAndActionItemsActivity(params = {}) {
 
   // A score needs at least one area that was actually measured. With none, there is no score:
   // starting at 100 and finding nothing to subtract would report a perfect team from no data.
-  const anyMeasured = delivery.measured === true || people.measured === true || sprintOkr.measured === true;
+  const anyMeasured = delivery.measured === true || delivery.jiraMeasured === true || people.measured === true || sprintOkr.measured === true;
   // Clamp health score between 20 and 100
   const finalHealthScore = anyMeasured ? Math.max(20, Math.min(100, score)) : null;
 
@@ -751,7 +823,7 @@ export async function synthesizeAuditAndActionItemsActivity(params = {}) {
     finalHealthScore === null
       ? `- **Overall Health Score:** Not enough data to score (no delivery, people or sprint data was read).`
       : `- **Overall Health Score:** \`${finalHealthScore}/100\``,
-    `- **DORA Metrics Tier:** \`${delivery.doraSummary?.tier || 'n/a'}\` (Deploy: ${shown(delivery.doraSummary?.deploymentFrequency, '/wk')}, MTTR: ${shown(delivery.doraSummary?.mttrHours, 'h')})`,
+    `- **DORA Metrics Tier:** \`${delivery.doraSummary?.tier || 'n/a'}\` (Deploy: ${shown(delivery.doraSummary?.deploymentFrequency, '/wk')}, Lead time: ${shown(delivery.doraSummary?.leadTimeHours, 'h')}, MTTR: ${shown(delivery.doraSummary?.mttrHours, 'h')})`,
     `- **Active Sprint Velocity:** \`${shown(sprintOkr.completedPoints)}/${shown(sprintOkr.totalPoints)} SP\` (${shown(sprintOkr.sprintPacingPct, '%')})`,
     `- **SOP Compliance Score:** \`${sop.complianceScore === null || sop.complianceScore === undefined ? "not checked" : `${sop.complianceScore}%`}\``,
     `- **Pending Action Items:** \`${actionItems.length}\` items require engineering manager review.`,

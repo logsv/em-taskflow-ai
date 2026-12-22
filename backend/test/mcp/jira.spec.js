@@ -82,3 +82,17 @@ describe('JiraClient.getClosedSprints (Agile REST API)', () => {
     await expectAsync(jiraClient.getClosedSprints()).toBeRejected();
   });
 });
+
+describe('JiraClient.searchJql with a project key', () => {
+  it('keeps ORDER BY outside the project filter and asks for due dates and links', async () => {
+    const get = jasmine.createSpy('get').and.resolveTo({ data: { issues: [], total: 0 } });
+    spyOn(jiraClient, 'resolveCredentials').and.resolveTo({ url: 'https://acme.atlassian.net', authHeader: 'Basic x', projectKey: 'PHX' });
+    spyOn(jiraClient, 'createAxiosInstance').and.returnValue({ get });
+    await jiraClient.searchJql('status = "To Do" OR status = Blocked ORDER BY priority DESC');
+    const { params } = get.calls.mostRecent().args[1];
+    expect(params.jql).toBe('project = "PHX" AND (status = "To Do" OR status = Blocked) ORDER BY priority DESC');
+    expect(params.fields).toContain('duedate,issuelinks');
+    await jiraClient.searchJql('');
+    expect(get.calls.mostRecent().args[1].params.jql).toBe('project = "PHX" order by created DESC');
+  });
+});
