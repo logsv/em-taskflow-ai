@@ -7,13 +7,14 @@ import axios from 'axios';
 import { githubClient } from '../integrations/clients/GitHubClient.js';
 import { jiraClient } from '../integrations/clients/JiraClient.js';
 import { notionClient } from '../integrations/clients/NotionClient.js';
+import { googleCalendarClient } from '../integrations/clients/GoogleCalendarClient.js';
 import databaseService from '../db/postgres.js';
 import settingsService from '../services/settingsService.js';
-import { isBotAccount, mergeRosterEntries } from '../services/identityService.js';
+import identityService, { isBotAccount, mergeRosterEntries } from '../services/identityService.js';
 import { info, warn } from '../utils/logger.js';
 import { swallow, recordHandledError } from '../core/safe.js';
 import { buildDoraResponse } from '../domain/dora.js';
-import { prBlockers, ticketSignal } from '../domain/auditSignals.js';
+import { oneOnOneCadence, prBlockers, ticketSignal } from '../domain/auditSignals.js';
 import { measureMergedPrs } from '../utils/doraMetrics.js';
 import { isSuppressed } from '../domain/actionItems.js';
 import { getSessionsConfig } from '../config.js';
@@ -533,28 +534,48 @@ export async function harvestDoraAndDeliveryActivity(params = {}) {
   }
 }
 
+const CADENCE_WINDOW_DAYS = 45;
+
+/** 1-on-1 cadence from the owner's calendar; empty (not measured) when it cannot be read. */
+async function readOneOnOneCadence(members) {
+  try {
+    const { apiKey } = await googleCalendarClient.resolveCredentials();
+    if (!apiKey || members.length === 0) return [];
+    const at = (days) => new Date(Date.now() + days * 86400000).toISOString();
+    const limit = 2500; // the most Google returns in one page
+    const events = await googleCalendarClient.getEvents('primary', { timeMin: at(-CADENCE_WINDOW_DAYS), timeMax: at(14), maxResults: limit });
+    // No events at all, or a cut-off list, cannot show that a 1-on-1 is missing.
+    return events.length > 0 && events.length < limit ? oneOnOneCadence(events, members) : [];
+  } catch (err) {
+    recordHandledError('temporal.activities.readOneOnOneCadence', err);
+    return [];
+  }
+}
+
 /**
  * Audit Activity 2: Harvest 1-on-1 cadence & team career growth
  */
 export async function harvestPeopleAndCadenceActivity(params = {}) {
   try {
     const teamMembers = databaseService.getTeamMembers ? await databaseService.getTeamMembers().catch(swallow('temporal.activities.harvestPeopleAndCadenceActivity', [])) : [];
-    // Only members with a recorded last 1-on-1 can be judged; the rest are "not measured", not on track.
-    const measured = teamMembers.filter((m) => m.last1on1Date && !Number.isNaN(new Date(m.last1on1Date).getTime()));
-    const overdue1on1s = [];
-
-    for (const m of measured) {
-      const days = Math.round((Date.now() - new Date(m.last1on1Date).getTime()) / 86400000);
-      if (days > 14) {
-        overdue1on1s.push({
-          memberId: m.id,
-          name: m.displayName,
-          email: m.email,
-          daysSinceLast1on1: days,
-          status: 'OVERDUE',
-        });
-      }
+    const owner = await identityService.getOwnerMember();
+    const cadence = await readOneOnOneCadence(teamMembers.filter((m) => m.id !== owner?.id));
+    // Members the calendar cannot judge are "not measured" unless a last 1-on-1 is recorded.
+    const judged = new Set(cadence.map((c) => c.member.id));
+    for (const m of teamMembers) {
+      const last = m.last1on1Date ? new Date(m.last1on1Date).getTime() : NaN;
+      if (judged.has(m.id) || Number.isNaN(last)) continue;
+      const daysSince = Math.round((Date.now() - last) / 86400000);
+      cadence.push({ member: m, daysSince, overdue: daysSince > 14 });
     }
+    const measured = cadence;
+    const overdue1on1s = cadence.filter((c) => c.overdue).map(({ member: m, daysSince }) => ({
+      memberId: m.id,
+      name: m.displayName,
+      email: m.email,
+      daysSinceLast1on1: daysSince,
+      status: 'OVERDUE',
+    }));
 
     return {
       source: 'people_and_cadence',
@@ -767,7 +788,7 @@ export async function synthesizeAuditAndActionItemsActivity(params = {}) {
       actionItems.push({
         id: `act_1on1_${rawMember}`,
         title: `Overdue 1-on-1 Sync: ${o.name || 'Team Member'}`,
-        description: Number.isFinite(Number(o.daysSinceLast1on1)) ? `Last 1-on-1 was ${o.daysSinceLast1on1} days ago (recommended cadence is <=14 days).` : 'No 1-on-1 found in the calendar window (recommended cadence is <=14 days).',
+        description: Number.isFinite(o.daysSinceLast1on1) ? `Last 1-on-1 was ${o.daysSinceLast1on1} days ago (recommended cadence is <=14 days).` : `No 1-on-1 in your calendar in the last ${CADENCE_WINDOW_DAYS} days, and none booked (recommended cadence is <=14 days).`,
         category: 'PEOPLE',
         severity: Number(o.daysSinceLast1on1) > 20 ? 'CRITICAL' : 'WARNING',
         suggestedAction: `Schedule 30-minute 1-on-1 check-in via Google Calendar.`,

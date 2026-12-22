@@ -1,4 +1,4 @@
-import { prBlockers, ticketSignal } from '../../src/domain/auditSignals.js';
+import { oneOnOneCadence, prBlockers, ticketSignal } from '../../src/domain/auditSignals.js';
 
 const NOW = new Date('2026-12-22T10:00:00Z').getTime();
 const DAY = 86400000;
@@ -64,6 +64,40 @@ describe('Audit signals', () => {
 
     it('gives no link when the site is unknown', () => {
       expect(ticketSignal({ ...issue({ duedate: '2026-12-01' }), self: 'https://api.atlassian.com/ex/jira/x/rest/api/3/issue/1' }, { now: NOW }).url).toBeNull();
+    });
+  });
+
+  describe('oneOnOneCadence', () => {
+    const sam = { id: 'mem_sam', email: 'Sam@x.io' };
+    const meet = (days, over = {}) => ({
+      start: { dateTime: daysFromNow(days) },
+      attendees: [{ email: 'me@x.io', self: true }, { email: 'sam@x.io', responseStatus: 'accepted' }], ...over,
+    });
+    const check = (events, members = [sam]) => oneOnOneCadence(events, members, { now: NOW })[0];
+
+    it('uses the latest past meeting between the two people', () => {
+      expect(check([meet(-30), meet(-5)])).toEqual(jasmine.objectContaining({ daysSince: 5, overdue: false }));
+      expect(check([meet(-20)])).toEqual(jasmine.objectContaining({ daysSince: 20, overdue: true }));
+    });
+
+    it('does not chase a member whose next 1-on-1 is already booked', () => {
+      expect(check([meet(-20), meet(3)]).overdue).toBeFalse();
+    });
+
+    it('ignores group, declined, cancelled and all-day events, but not a meeting room', () => {
+      const pair = meet(-2).attendees;
+      const ignored = [
+        meet(-2, { attendees: [...pair, { email: 'ann@x.io' }] }),
+        meet(-2, { attendees: [pair[0], { ...pair[1], responseStatus: 'declined' }] }),
+        meet(-2, { status: 'cancelled' }),
+        meet(-2, { start: { date: '2026-12-20' } }),
+      ];
+      expect(check(ignored)).toEqual(jasmine.objectContaining({ daysSince: null, overdue: true }));
+      expect(check([meet(-2, { attendees: [...pair, { email: 'room@x.io', resource: true }] })]).daysSince).toBe(2);
+    });
+
+    it('leaves out a member without an email, who cannot be matched', () => {
+      expect(oneOnOneCadence([meet(-2)], [{ id: 'mem_x', displayName: 'X' }], { now: NOW })).toEqual([]);
     });
   });
 });

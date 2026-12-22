@@ -1,7 +1,9 @@
 import databaseService from '../../src/db/postgres.js';
+import identityService from '../../src/services/identityService.js';
 import githubClient from '../../src/integrations/clients/GitHubClient.js';
 import jiraClient from '../../src/integrations/clients/JiraClient.js';
-import { closablePrefixes, harvestDoraAndDeliveryActivity, synthesizeAuditAndActionItemsActivity } from '../../src/temporal/activities.js';
+import { googleCalendarClient } from '../../src/integrations/clients/GoogleCalendarClient.js';
+import { closablePrefixes, harvestDoraAndDeliveryActivity, harvestPeopleAndCadenceActivity, synthesizeAuditAndActionItemsActivity } from '../../src/temporal/activities.js';
 
 const ago = (days) => new Date(Date.now() - days * 86400000).toISOString();
 
@@ -74,5 +76,40 @@ describe('Audit reads live delivery data', () => {
     expect(res.doraSummary).toEqual(jasmine.objectContaining({ measured: false, deploymentFrequency: null }));
     const [, items] = await synthesize(res);
     expect(items.find((i) => i.id === 'act_pr_7').suggestedAction).toContain('check what blocks it');
+  });
+});
+
+describe('Audit reads 1-on-1s from the calendar', () => {
+  const me = { id: 'mem_me', displayName: 'Me', email: 'me@x.io' };
+  const sam = { id: 'mem_sam', displayName: 'Sam', email: 'sam@x.io' };
+  const pair = (email, days) => ({ start: { dateTime: ago(days) }, attendees: [{ email: me.email, self: true }, { email }] });
+  let events;
+
+  beforeEach(() => {
+    spyOn(databaseService, 'getTeamMembers').and.resolveTo([me, sam]);
+    spyOn(identityService, 'getOwnerMember').and.resolveTo(me);
+    spyOn(googleCalendarClient, 'resolveCredentials').and.resolveTo({ apiKey: 'k' });
+    events = spyOn(googleCalendarClient, 'getEvents').and.resolveTo([pair(sam.email, 20)]);
+  });
+
+  it('judges team members, never the owner', async () => {
+    const res = await harvestPeopleAndCadenceActivity({});
+    expect(res.measuredMembers).toBe(1);
+    expect(res.overdue1on1s).toEqual([jasmine.objectContaining({ memberId: 'mem_sam', daysSinceLast1on1: 20 })]);
+  });
+
+  it('says that no 1-on-1 was found, not that it was 0 days ago', async () => {
+    events.and.resolveTo([pair('someone@else.io', 2)]);
+    const record = spyOn(databaseService, 'recordAuditRun').and.callFake(async (run, items) => ({ auditRun: { id: 1, ...run }, actionItems: items }));
+    spyOn(databaseService, 'getActionItemsByIds').and.resolveTo([]);
+    await synthesizeAuditAndActionItemsActivity({ triggeredBy: 'TEST', harvestResults: { people: await harvestPeopleAndCadenceActivity({}) } });
+    expect(record.calls.mostRecent().args[1][0].description).toContain('No 1-on-1 in your calendar in the last 45 days');
+  });
+
+  it('measures nothing from a failed or empty calendar', async () => {
+    events.and.rejectWith(new Error('401'));
+    expect((await harvestPeopleAndCadenceActivity({})).measured).toBeFalse();
+    events.and.resolveTo([]);
+    expect((await harvestPeopleAndCadenceActivity({})).measured).toBeFalse();
   });
 });
