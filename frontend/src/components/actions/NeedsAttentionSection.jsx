@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { Card, Badge, Button, IconButton } from '../ui';
+import { hasAssignee, primaryAction, runPrimaryAction } from './primaryAction.js';
 import './NeedsAttentionSection.css';
 
 /**
@@ -23,28 +24,7 @@ function PriorityActionItem({ item, onInspect, onUpdateStatus, onNudge }) {
 
   const severityNorm = (item.severity || 'info').toLowerCase();
 
-  // Smart derivation of Primary CTA
-  const isSlackNudgeSuggested =
-    item.suggestedAction?.toLowerCase().includes('ping') ||
-    item.suggestedAction?.toLowerCase().includes('slack') ||
-    item.suggestedAction?.toLowerCase().includes('nudge') ||
-    item.suggestedAction?.toLowerCase().includes('sync');
-
-  const handlePrimaryCTA = () => {
-    if (isSlackNudgeSuggested && item.assigneeName) {
-      onNudge(item);
-    } else if (item.status === 'PENDING') {
-      onUpdateStatus(item, 'IN_PROGRESS');
-    } else {
-      onUpdateStatus(item, 'COMPLETED');
-    }
-  };
-
-  const primaryBtnLabel = isSlackNudgeSuggested && item.assigneeName
-    ? (item.suggestedAction?.length < 24 ? item.suggestedAction : `💬 Ping @${item.assigneeName.split(' ')[0]}`)
-    : (item.suggestedAction?.length < 24 ? item.suggestedAction : 'Start Progress');
-
-  const primaryBtnIcon = isSlackNudgeSuggested ? '💬' : '⏳';
+  const primary = primaryAction(item);
 
   return (
     <Card
@@ -60,7 +40,7 @@ function PriorityActionItem({ item, onInspect, onUpdateStatus, onNudge }) {
           <Badge variant="neutral" size="sm">
             {item.category?.replace('_', ' ')}
           </Badge>
-          {item.assigneeName && (
+          {hasAssignee(item) && (
             <span className="ah-priority-owner">
               👤 @{item.assigneeName}
             </span>
@@ -209,11 +189,11 @@ function PriorityActionItem({ item, onInspect, onUpdateStatus, onNudge }) {
           <Button
             variant={severityNorm === 'critical' ? 'danger' : 'primary'}
             size="sm"
-            icon={<span aria-hidden="true">{primaryBtnIcon}</span>}
-            onClick={handlePrimaryCTA}
+            icon={<span aria-hidden="true">{primary.icon}</span>}
+            onClick={() => runPrimaryAction(item, { onInspect, onNudge, onUpdateStatus })}
             title={item.suggestedAction || 'Take recommended action'}
           >
-            {primaryBtnLabel}
+            {primary.label}
           </Button>
         </div>
       </div>

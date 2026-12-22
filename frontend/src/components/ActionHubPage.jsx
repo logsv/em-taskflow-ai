@@ -16,6 +16,27 @@ export function fmtMetric(value, suffix = '') {
   return value === null || value === undefined || value === '' ? 'n/a' : `${value}${suffix}`;
 }
 
+const RULE_STATUS_LABEL = { PASS: '🟢 PASS', WARN: '⚠️ WARN', FAIL: '🔴 FAIL', NOT_CHECKED: 'Not checked' };
+
+/** How an audit run was started. */
+export function auditTriggerLabel(triggeredBy) {
+  if (triggeredBy === 'CRON_4H') return '⏱ Scheduled';
+  if (triggeredBy === 'STARTUP') return '🔄 On startup';
+  return '⚡ On-Demand';
+}
+
+/** Which areas an audit run really read, from its stored figures. */
+export function auditAreas(run) {
+  const has = (v) => v !== null && v !== undefined;
+  return [
+    { label: '📦 PR delivery', measured: has(run.deliverySummary?.openPrsCount) },
+    { label: '🚀 DORA', measured: run.doraSummary?.measured === true },
+    { label: '👥 1-on-1s', measured: has(run.peopleSummary?.cadenceHealth) },
+    { label: '📊 Sprint', measured: has(run.sprintOkrSummary?.totalPoints) },
+    { label: '🛡️ SOP', measured: has(run.sopSummary?.complianceScore) },
+  ];
+}
+
 export default function ActionHubPage({ onBackToChat, onOpenAdmin }) {
   const [activeTab, setActiveTab] = useState('actions'); // 'actions' | 'sop' | 'people' | 'performance' | 'history'
   const [viewMode, setViewMode] = useState('kanban'); // 'kanban' | 'table' | 'grid'
@@ -26,6 +47,7 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin }) {
   const [sopData, setSopData] = useState(null);
   const [teamMembers, setTeamMembers] = useState([]);
   const [slackChannels, setSlackChannels] = useState([]);
+  const [ownerName, setOwnerName] = useState('');
   
   const [isLoading, setIsLoading] = useState(true);
   const [isAuditing, setIsAuditing] = useState(false);
@@ -107,6 +129,14 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin }) {
     fetchActionData();
   }, [fetchActionData]);
 
+  useEffect(() => {
+    fetch(apiUrl('/admin/team/owner'))
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => setOwnerName(data?.owner?.displayName || ''))
+      .catch((err) => logger.warn('Failed to load the owner profile', { error: err.message }));
+  }, []);
+  const completedBy = ownerName || 'Signed-in owner';
+
   // Trigger Autonomous Audit
   const handleTriggerAudit = async () => {
     try {
@@ -132,101 +162,108 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin }) {
     }
   };
 
-  // Status transitions
+  const showMessage = (text) => {
+    setAuditMessage(text);
+    setTimeout(() => setAuditMessage(''), 5000);
+  };
+
+  // Send a JSON body and reload. Returns { data } on success or { error } with a message to show.
+  const sendUpdate = async (path, method, body) => {
+    try {
+      const res = await fetch(apiUrl(path), {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { error: data.error || `Update failed (${res.status})` };
+      await fetchActionData();
+      return { data };
+    } catch (err) {
+      logger.error('Failed to update action items', { error: err.message });
+      return { error: err.message };
+    }
+  };
+
+  const completeItem = async (item, notes) => {
+    const { error } = await sendUpdate(`/actions/${item.id}`, 'PATCH', {
+      status: 'COMPLETED', resolutionNotes: notes, completedBy,
+    });
+    return error || null;
+  };
+
+  // Status transitions. Completing and dismissing ask for notes first; `ids` marks a bulk change.
+  const askForNotes = (target, targetStatus) => {
+    setResolvingItem({ ...target, targetStatus });
+    setResolutionNotes('');
+    setResolutionError('');
+  };
+
   const handleUpdateStatus = async (item, newStatus) => {
     if (newStatus === 'COMPLETED' || newStatus === 'DISMISSED') {
-      setResolvingItem({ ...item, targetStatus: newStatus });
-      setResolutionNotes('');
+      askForNotes(item, newStatus);
       return;
     }
-
-    try {
-      const res = await fetch(apiUrl(`/actions/${item.id}`), {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: newStatus }),
-      });
-      if (res.ok) {
-        setActionItems((prev) =>
-          prev.map((i) => (i.id === item.id ? { ...i, status: newStatus } : i))
-        );
-        fetchActionData();
-      }
-    } catch (err) {
-      logger.error('Failed to update action item status', { error: err.message });
-    }
+    const error = await handlePatchItem(item, { status: newStatus });
+    if (error) showMessage(`⚠️ ${error}`);
   };
 
   const handleConfirmResolution = async () => {
     if (!resolvingItem) return;
-    const targetStatus = resolvingItem.targetStatus || 'COMPLETED';
-    // The backend requires a reason to dismiss (it no longer counts against the health score).
-    const body = targetStatus === 'DISMISSED'
-      ? { status: 'DISMISSED', dismissedReason: resolutionNotes.trim() }
-      : { status: 'COMPLETED', resolutionNotes, completedBy: 'Engineering Manager' };
-    try {
-      setIsSavingResolution(true);
-      setResolutionError('');
-      const res = await fetch(apiUrl(`/actions/${resolvingItem.id}`), {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      if (res.ok) {
-        setResolvingItem(null);
-        setResolutionNotes('');
-        await fetchActionData();
-      } else {
-        const data = await res.json().catch(() => ({}));
-        setResolutionError(data.error || `Update failed (${res.status})`);
-      }
-    } catch (err) {
-      logger.error('Failed to resolve action item', { error: err.message });
-    } finally {
-      setIsSavingResolution(false);
+    const notes = resolutionNotes.trim();
+    setIsSavingResolution(true);
+    setResolutionError('');
+    let error;
+    if (resolvingItem.ids) {
+      error = await updateSelected(resolvingItem.targetStatus, { dismissedReason: notes });
+    } else if (resolvingItem.targetStatus === 'DISMISSED') {
+      // The backend requires a reason to dismiss (it no longer counts against the health score).
+      ({ error } = await sendUpdate(`/actions/${resolvingItem.id}`, 'PATCH', { status: 'DISMISSED', dismissedReason: notes }));
+    } else {
+      error = await completeItem(resolvingItem, notes);
     }
+    setIsSavingResolution(false);
+    if (error) {
+      setResolutionError(error);
+      return;
+    }
+    // The drawer would keep showing the old status.
+    setInspectingItem(null);
+    setResolvingItem(null);
+    setResolutionNotes('');
   };
 
   // Lifecycle patch (snooze, due date). Returns an error message, or null on success.
   const handlePatchItem = async (item, patch) => {
-    try {
-      const res = await fetch(apiUrl(`/actions/${item.id}`), {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(patch),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) return data.error || `Update failed (${res.status})`;
-      if (data.item) setInspectingItem((cur) => (cur && cur.id === item.id ? { ...cur, ...data.item } : cur));
-      await fetchActionData();
-      return null;
-    } catch (err) {
-      logger.error('Failed to update action item', { error: err.message });
-      return err.message;
-    }
+    const { data, error } = await sendUpdate(`/actions/${item.id}`, 'PATCH', patch);
+    if (error) return error;
+    if (data.item) setInspectingItem((cur) => (cur && cur.id === item.id ? { ...cur, ...data.item } : cur));
+    return null;
   };
 
-  // Batch status update
+  // Bulk status update. Returns an error message, or null on success.
+  const updateSelected = async (status, extra = {}) => {
+    const { error } = await sendUpdate('/actions/batch', 'POST', {
+      actionIds: selectedActionIds,
+      operation: 'status_update',
+      status,
+      resolutionNotes: `Batch marked as ${status}`,
+      completedBy,
+      ...extra,
+    });
+    if (error) return error;
+    setSelectedActionIds([]);
+    return null;
+  };
+
   const handleBatchUpdate = async (status) => {
     if (selectedActionIds.length === 0) return;
-    try {
-      const res = await fetch(apiUrl('/actions/batch'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          actionIds: selectedActionIds,
-          operation: 'status_update',
-          status,
-          resolutionNotes: `Batch marked as ${status} by EM`,
-        }),
-      });
-      if (res.ok) {
-        setSelectedActionIds([]);
-        await fetchActionData();
-      }
-    } catch (err) {
-      logger.error('Failed to batch update actions', { error: err.message });
+    if (status === 'DISMISSED') {
+      askForNotes({ ids: selectedActionIds, title: `${selectedActionIds.length} selected item(s)` }, status);
+      return;
     }
+    const error = await updateSelected(status);
+    if (error) showMessage(`⚠️ ${error}`);
   };
 
   // Slack Dispatch Execution
@@ -461,9 +498,9 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin }) {
           {/* Empty State */}
           {!isLoading && filteredActions.length === 0 && (
             <div className="empty-state">
-              <span className="empty-icon">🎉</span>
-              <h3>No Action Items Match Filters!</h3>
-              <p>All engineering pipelines, PR SLAs, 1-on-1 cadences, and SOP standards are healthy.</p>
+              <span className="empty-icon">🔍</span>
+              <h3>No action items to show</h3>
+              <p>Nothing matches the current filters. Reset them to see every item.</p>
               <button
                 type="button"
                 className="btn-primary"
@@ -697,12 +734,12 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin }) {
             <div className="sop-header-info">
               <h2>🛡️ ADR Architecture & Engineering SOP Governance</h2>
               <p>
-                Enforcing strict Database-Per-Service Isolation (ADR-008), 24h PR turnaround SLA, zero cloud keys, and non-blocking telemetry.
+                Team standards and what the latest audit could check. Rules without a data source stay "Not checked".
               </p>
             </div>
             <div className="sop-score-box">
-              <span className="sop-score-val">{fmtMetric(sopData?.complianceScore, '%')}</span>
-              <span className="sop-score-lbl">Compliance Rating</span>
+              <span className="sop-score-val">{sopData?.checkedRules ?? 0} of {sopData?.totalRules ?? 0}</span>
+              <span className="sop-score-lbl">Rules checked</span>
             </div>
           </div>
 
@@ -713,14 +750,14 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin }) {
                   <span className="rule-id">{rule.id}</span>
                   <span className="rule-cat">{rule.category}</span>
                   <span className={`rule-status-badge badge-${rule.status.toLowerCase()}`}>
-                    {rule.status === 'PASS' ? '🟢 PASS' : '⚠️ WARN'}
+                    {RULE_STATUS_LABEL[rule.status] || rule.status}
                   </span>
                   <span className="rule-impact">Impact: <strong>{rule.impact}</strong></span>
                 </div>
                 <h3 className="rule-title">{rule.title}</h3>
                 <p className="rule-desc">{rule.description}</p>
                 <div className="rule-footer">
-                  <span className="last-checked-label">Last Verified: {new Date(rule.lastChecked).toLocaleString()}</span>
+                  <span className="last-checked-label">{rule.lastChecked ? `Last checked: ${new Date(rule.lastChecked).toLocaleString()}` : rule.details}</span>
                 </div>
               </div>
             ))}
@@ -812,7 +849,7 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin }) {
                   </div>
                   <div className="metric-box">
                     <span className="metric-val">{fmtMetric(metrics.avgPrReviewWaitHours, 'h')}</span>
-                    <span className="metric-lbl">Avg PR Review Wait</span>
+                    <span className="metric-lbl">Avg open PR age</span>
                   </div>
                   <div className="metric-box">
                     <span className="metric-val">{fmtMetric(metrics.stalledPrsCount)} / {fmtMetric(metrics.openPrsCount)}</span>
@@ -862,7 +899,7 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin }) {
                   <div className="history-header-left">
                     <span className="history-id">Audit Run #{run.id}</span>
                     <span className="history-trigger-badge">
-                      {run.triggeredBy === 'cron' ? '⏱ 4h Cron' : '⚡ On-Demand'}
+                      {auditTriggerLabel(run.triggeredBy)}
                     </span>
                     {run.healthScore === null || run.healthScore === undefined ? (
                       <span className="history-score-badge">Health score: Not enough data</span>
@@ -884,10 +921,9 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin }) {
                 </div>
 
                 <div className="history-domains-row">
-                  <span className="history-domain-chip">📦 DORA & PR Delivery: <strong>Harvested</strong></span>
-                  <span className="history-domain-chip">👥 People & 1-on-1s: <strong>Harvested</strong></span>
-                  <span className="history-domain-chip">📊 Sprint & OKRs: <strong>Harvested</strong></span>
-                  <span className="history-domain-chip">🛡️ SOP & ADR-008: <strong>Harvested</strong></span>
+                  {auditAreas(run).map((a) => (
+                    <span key={a.label} className="history-domain-chip">{a.label}: <strong>{a.measured ? 'Measured' : 'Not measured'}</strong></span>
+                  ))}
                 </div>
 
                 <div className="history-summary">
@@ -1099,6 +1135,7 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin }) {
           item={inspectingItem}
           onClose={() => setInspectingItem(null)}
           onUpdateStatus={handleUpdateStatus}
+          onResolve={completeItem}
           onPatchItem={handlePatchItem}
           onNudge={(item) => {
             setNudgingItem(item);

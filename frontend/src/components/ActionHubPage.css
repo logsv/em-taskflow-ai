@@ -375,6 +375,8 @@
 /* Tabs */
 .action-hub-tabs {
   display: flex;
+  /* overflow-x lets a flex child shrink to nothing: the tab bar collapsed to 1px. */
+  flex-shrink: 0;
   gap: 8px;
   border-bottom: 1px solid #1e293b;
   margin-bottom: 18px;
