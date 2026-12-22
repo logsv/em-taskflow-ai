@@ -1,8 +1,7 @@
 import ragService from '../../rag/index.js';
 import { startRAGIngestWorkflow } from '../../temporal/client.js';
-import { cacheInvalidator } from '../../cache/cacheInvalidator.js';
 import { warn } from '../../utils/logger.js';
-import { swallow, recordHandledError } from '../../core/safe.js';
+import { swallow } from '../../core/safe.js';
 
 export class UploadPdfApplicationService {
   constructor({ rag = ragService } = {}) {
@@ -21,9 +20,6 @@ export class UploadPdfApplicationService {
     }
 
     const filename = file.originalname || 'unknown.pdf';
-
-    // Trigger event-driven cache invalidation for this document
-    cacheInvalidator.invalidateDocument(filename).catch(swallow('application.upload.UploadPdfApplicationService.processUpload'));
 
     // Try Temporal Durable Workflow first
     try {
@@ -51,12 +47,14 @@ export class UploadPdfApplicationService {
       return {
         statusCode: 500,
         body: {
-          error: 'Failed to process PDF',
+          error: 'The document was not added',
           details: result.error,
           requestId,
         },
       };
     }
+
+    await this.ragService.documentChanged?.(filename)?.catch(swallow('application.upload.UploadPdfApplicationService.processUpload'));
 
     return {
       statusCode: 200,

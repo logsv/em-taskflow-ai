@@ -1,4 +1,5 @@
 import ragService from "../rag/index.js";
+import { RELATED_PASSAGE_SIMILARITY } from "../rag/retriever.js";
 import { ensureLLMReady, getChatModel, getLLMStatus } from "../llm/index.js";
 import { executeAgentQuery, checkAgentReadiness, getAgentTools, RAG_TOOL_NAME } from "../agent/graph.js";
 import identityService from "./identityService.js";
@@ -99,8 +100,9 @@ export class LangGraphAgentService {
     await ensureLLMReady();
 
     const runtime = getRuntimeConfig();
-    const ragStatus = await ragService.getStatus().catch(swallow('services.agentService', { ready: false }));
-    this.ragEnabled = !!ragStatus.ready;
+    const ragStatus = await ragService.getStatus().catch(swallow('services.agentService', { initialized: false }));
+    // Enabled, not "reachable now": this runs once, and a search that fails says so itself.
+    this.ragEnabled = !!ragStatus.initialized;
 
     if (runtime.mode === "full") {
       const readiness = await checkAgentReadiness();
@@ -239,10 +241,13 @@ export class LangGraphAgentService {
       decision.routingPlan = routingPlan;
 
       if (!bypassConfidenceCheck && routingPlan.confidence < (routerRuntime.lowConfidenceThreshold ?? 0.45)) {
-        this.runtimeMetrics.lowConfidenceClarifications += 1;
-        decision.selectedPath = "clarification";
-        decision.needsClarification = true;
-        result = this.buildClarificationResult(queryToRun, routingPlan);
+        result = await this.answerFromDocuments(queryToRun, routingPlan, decision, options);
+        if (!result) {
+          this.runtimeMetrics.lowConfidenceClarifications += 1;
+          decision.selectedPath = "clarification";
+          decision.needsClarification = true;
+          result = this.buildClarificationResult(queryToRun, routingPlan);
+        }
       } else {
         result = await this.runEnforcedPolicy(queryToRun, routingPlan, decision, options);
       }
@@ -324,7 +329,34 @@ export class LangGraphAgentService {
     return this.runLlmExecutor(query);
   }
 
+  /**
+   * Questions the uploaded documents may answer although the plan does not say so: no domain at
+   * all (the model would answer from memory), or a question about our procedures. Not requests to
+   * audit something against a procedure: those need the SOP tool.
+   */
+  mayBeInDocuments(query, routingPlan, options) {
+    if (!this.ragEnabled || options.includeRag === false) return false;
+    if (["ATTACHMENT_DIRECT", "CONTEXTUAL_SYNTHESIS"].includes(routingPlan?.intent_type)) return false;
+    const domains = toArray(routingPlan?.domains);
+    if (domains.length === 0) return true;
+    return domains.every((d) => d === "sop") && !/\b(audit|check|verify|validate|comply|complies|compliance|compliant|draft|generate)\b/i.test(query);
+  }
+
+  /** An answer from closely related uploaded passages, or null. */
+  async answerFromDocuments(query, routingPlan, decision, options) {
+    if (!this.mayBeInDocuments(query, routingPlan, options)) return null;
+    const found = await this.tryRag(query, "baseline", { ...options, minSimilarity: RELATED_PASSAGE_SIMILARITY });
+    if (!found.sources?.length) return null;
+    decision.ragHit = true;
+    decision.selectedPath = "rag+llm";
+    decision.reasons.push("answered_from_documents");
+    return this.verifiedRagResult(query, found, decision);
+  }
+
   async runEnforcedPolicy(query, routingPlan, decision, options = {}) {
+    const fromDocuments = await this.answerFromDocuments(query, routingPlan, decision, options);
+    if (fromDocuments) return fromDocuments;
+
     if (routingPlan?.intent_type === "DIRECT_LLM" || routingPlan?.intent_type === "ATTACHMENT_DIRECT" || routingPlan?.intent_type === "CONTEXTUAL_SYNTHESIS" || (Array.isArray(routingPlan?.domains) && routingPlan.domains.length === 0 && !routingPlan.must_use_tools && !routingPlan.allow_rag)) {
       decision.selectedPath = routingPlan?.intent_type === "CONTEXTUAL_SYNTHESIS" ? "contextual-synthesis" : "direct-llm-fastpath";
       info({ module: "agentService", action: "fastPathExecution", selectedPath: decision.selectedPath, querySnippet: query.slice(0, 40) }, `Fast-path execution (${decision.selectedPath}) for query`);
@@ -390,13 +422,13 @@ export class LangGraphAgentService {
         decision.selectedPath = "rag-unavailable";
         decision.reasons.push(`rag_unavailable:${ragResult?.error || "not_ready"}`);
         return {
-          answer: `### 📄 Knowledge Base Search\n\n> **Status**: Document search is unavailable right now (${ragResult?.error || "RAG service not ready"}), so I could not check your documents. This is not the same as "no matching documents".\n\nCheck that the Python AI service is running (\`/api/v1/health/ready/details\`), then ask again.`,
+          answer: `### 📄 Knowledge Base Search\n\n> **Status**: Document search is unavailable right now (${ragResult?.error || "RAG service not ready"}), so I could not check your documents. This is not the same as "no matching documents".\n\nCheck **Admin → Overview** to see which service is down, then ask again.`,
           sources: [],
         };
       }
       decision.selectedPath = "rag-zero-hit-guidance";
       return {
-        answer: `### 📄 Knowledge Base Search\n\n> **Status**: No matching document chunks found in knowledge base for query.\n\n- **Query**: *"${query}"*\n- **Action Needed**: To search internal engineering documentation, please upload your architecture guidelines, runbooks, or PDF rubrics using the **Attach File** or **Upload Document** feature in the sidebar.\n- **Supported Formats**: \`.pdf\`, \`.md\`, \`.txt\`, \`.csv\`, \`.docx\`, Architecture Decision Records (ADRs).`,
+        answer: `### 📄 Knowledge Base Search\n\n> **Status**: No matching document chunks found for: *"${query}"*\n\nIf the answer should be there, check that the document is listed in **Admin → Documents**, or add it there (PDF, Word, Markdown, text, CSV or an image).`,
         sources: [],
       };
     }

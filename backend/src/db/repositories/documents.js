@@ -5,14 +5,6 @@
 import pythonAIServiceClient from '../../pythonAi/client.js';
 
 export class DocumentRepository {
-  async upsertPdfChunks(chunks) {
-    if (!Array.isArray(chunks) || chunks.length === 0) return 0;
-    const filename = chunks[0]?.filename || 'doc.pdf';
-    const textContent = chunks.map((c) => c.content).join('\n\n');
-    const res = await pythonAIServiceClient.processRAGIngestion(textContent, filename);
-    return res?.chunks?.length || chunks.length;
-  }
-
   async hybridSearchPdfChunks({ query, embedding = null, topK = 20, metadataFilter = null } = {}) {
     const filterFilename = metadataFilter?.filename || '';
     const results = await pythonAIServiceClient.searchRAG(query, topK, filterFilename);
@@ -24,23 +16,21 @@ export class DocumentRepository {
       content: r.pageContent,
       parentContent: r.metadata.parentContent,
       score: r.metadata.score,
+      similarity: r.metadata.similarity,
     }));
   }
 
   async getPdfChunksByFilename(filename, topK = 100) {
     const results = await pythonAIServiceClient.getDocumentChunks(filename);
-    if (results && results.length > 0) {
-      return results.map((r) => ({
-        id: r.metadata.id,
-        documentId: r.metadata.filename,
-        filename: r.metadata.filename,
-        chunkIndex: r.metadata.chunkIndex,
-        content: r.pageContent,
-        parentContent: r.metadata.parentContent,
-        score: r.metadata.score,
-      }));
-    }
-    return this.hybridSearchPdfChunks({ query: '', topK, metadataFilter: { filename } });
+    return results.slice(0, topK).map((r) => ({
+      id: r.metadata.id,
+      documentId: r.metadata.filename,
+      filename: r.metadata.filename,
+      chunkIndex: r.metadata.chunkIndex,
+      content: r.pageContent,
+      parentContent: r.metadata.parentContent,
+      score: r.metadata.score,
+    }));
   }
 
   async deletePdfDocument(filename) {
