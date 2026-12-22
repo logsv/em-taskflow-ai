@@ -9,6 +9,7 @@ import { info, warn } from '../utils/logger.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { validateActionItemUpdate } from '../domain/actionItems.js';
 import { AppError } from '../core/errors.js';
+import { createActionItem } from '../application/actions/createActionItem.js';
 import { buildWeeklyBrief } from '../domain/weeklyBrief.js';
 
 const router = express.Router();
@@ -168,6 +169,16 @@ router.get('/sop/compliance', async (_req, res) => {
     });
   } catch (err) {
     return sendError(_req, res, err, 'actions.js');
+  }
+});
+
+// POST /api/actions - Create an action item the owner confirmed (from chat or by hand)
+router.post('/', async (req, res) => {
+  try {
+    const item = await createActionItem(req.body || {});
+    res.status(201).json({ success: true, item });
+  } catch (err) {
+    return sendError(req, res, err, 'actions.js');
   }
 });
 

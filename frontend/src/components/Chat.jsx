@@ -6,6 +6,7 @@ import { apiUrl } from '../services/apiClient.js';
 import logger from '../utils/logger.js';
 import './Chat.css';
 import ConnectIntegrationCard from './ConnectIntegrationCard';
+import CreateActionForm, { selectedTextIn } from './CreateActionForm';
 
 /** The three Quick Actions shown above the chat box, with short labels. The rest live in ⌘K. */
 const QUICK_ACTIONS = [
@@ -53,6 +54,12 @@ function deriveShortHeader(text) {
   return firstLine;
 }
 
+/** Plain text of an assistant-ui message, whatever shape its content has. */
+function textOf(msg) {
+  if (Array.isArray(msg.content)) return msg.content.map((c) => (typeof c === 'string' ? c : c?.text || '')).join('\n');
+  return typeof msg.content === 'string' ? msg.content : (msg.content?.text || '');
+}
+
 function Chat({ 
   sessionSummary, 
   setSessionSummary, 
@@ -80,6 +87,7 @@ function Chat({
   const messagesEndRef = useRef(null);
   const textareaRef = useRef(null);
   
+  const [actionDraft, setActionDraft] = useState(null); // { messageId, title } while the form is open
   const [feedbackSent, setFeedbackSent] = useState({}); // { messageIndex: 'thumbs_up' | 'thumbs_down' }
 
   // Reactive state from assistant-ui thread store with null-safety
@@ -522,9 +530,7 @@ function Chat({
         <div className="chat-messages">
           {messages.map((msg, idx) => {
             const role = msg.role;
-            const textContent = Array.isArray(msg.content)
-              ? msg.content.map(c => (typeof c === 'string' ? c : c?.text || '')).join('\n')
-              : (typeof msg.content === 'string' ? msg.content : (msg.content?.text || ''));
+            const textContent = textOf(msg);
             const sources = sourcesMap[idx] || [];
             
             const isLastMessage = idx === messages.length - 1;
@@ -602,6 +608,16 @@ function Chat({
                           </div>
                         )}
 
+                        <button
+                          type="button"
+                          className="decision-pill-btn"
+                          onMouseDown={(e) => e.preventDefault() /* keep the text selection */}
+                          onClick={(e) => setActionDraft({ messageId: msg.id, title: selectedTextIn(e.currentTarget.closest('.message-body')) })}
+                          title="Create an action item. Select text in the answer first to use it as the title."
+                        >
+                          ＋ Create action
+                        </button>
+
                         {/* Feedback Telemetry Buttons */}
                         <div className="message-feedback">
                           <button 
@@ -622,6 +638,15 @@ function Chat({
                           </button>
                         </div>
                       </div>
+                    )}
+                    {actionDraft && actionDraft.messageId === msg.id && (
+                      <CreateActionForm
+                        key={`${actionDraft.messageId}-${actionDraft.title}`}
+                        initialTitle={actionDraft.title}
+                        question={messages[idx - 1]?.role === 'user' ? textOf(messages[idx - 1]) : ''}
+                        onClose={() => setActionDraft(null)}
+                        onOpenActionHub={onOpenActionHub}
+                      />
                     )}
                   </div>
                 </div>

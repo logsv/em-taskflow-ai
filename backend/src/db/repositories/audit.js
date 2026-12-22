@@ -430,24 +430,7 @@ export class AuditRepository {
       values.push(limit, offset);
 
       const res = await this.pool.query(query, values);
-      return res.rows.map((row) => ({
-        id: row.id,
-        auditRunId: row.audit_run_id ? Number(row.audit_run_id) : null,
-        title: row.title,
-        description: row.description,
-        category: row.category,
-        severity: row.severity,
-        status: row.status,
-        suggestedAction: row.suggested_action,
-        assigneeName: row.assignee_name,
-        assigneeEmail: row.assignee_email,
-        externalReference: safeJsonParse(row.external_reference),
-        resolutionNotes: row.resolution_notes,
-        completedAt: row.completed_at,
-        completedBy: row.completed_by,
-        createdAt: row.created_at,
-        updatedAt: row.updated_at,
-      }));
+      return res.rows.map(mapActionItemRow);
     } catch (_e) { recordHandledError('db.postgres.listActionItems', _e); }
 
     let items = [...this.inMemoryActionItems];

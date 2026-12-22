@@ -1,0 +1,32 @@
+.create-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+  padding: var(--space-3);
+  background: var(--ah-bg-card);
+  border: 1px solid var(--ah-border-medium);
+  border-radius: var(--ah-radius-md);
+  font-size: var(--font-size-sm);
+}
+.create-action label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  color: var(--ah-text-secondary);
+  font-size: var(--font-size-xs);
+}
+.create-action-title { flex: 1 1 100%; }
+.create-action input, .create-action select {
+  padding: var(--space-2);
+  background: var(--ah-bg-canvas);
+  border: 1px solid var(--ah-border-medium);
+  border-radius: var(--ah-radius-sm);
+  color: var(--ah-text-primary);
+  color-scheme: dark;
+  font: inherit;
+  font-size: var(--font-size-sm);
+}
+.create-action-buttons { display: flex; gap: var(--space-2); margin-left: auto; }
+.create-action-error { flex: 1 1 100%; margin: 0; color: var(--ah-critical-text); }
