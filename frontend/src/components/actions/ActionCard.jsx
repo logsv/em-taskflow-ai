@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Card, Badge, Button, IconButton } from '../ui';
+import { ageNote, hasAssignee, primaryAction, runPrimaryAction } from './primaryAction.js';
 import './ActionCard.css';
 
 /**
@@ -31,49 +32,8 @@ export function ActionCard({
   const sevNorm = (item.severity || 'info').toLowerCase();
   const statusNorm = (item.status || 'pending').toLowerCase();
 
-  // Smart derivation of Primary CTA
-  const isSlackNudgeSuggested =
-    item.suggestedAction?.toLowerCase().includes('ping') ||
-    item.suggestedAction?.toLowerCase().includes('slack') ||
-    item.suggestedAction?.toLowerCase().includes('nudge') ||
-    item.suggestedAction?.toLowerCase().includes('sync');
-
-  const handlePrimaryCTA = (e) => {
-    e.stopPropagation();
-    if (isSlackNudgeSuggested && item.assigneeName) {
-      onNudge(item);
-    } else if (item.status === 'PENDING') {
-      onUpdateStatus(item, 'IN_PROGRESS');
-    } else if (item.status === 'IN_PROGRESS') {
-      onUpdateStatus(item, 'COMPLETED');
-    } else {
-      onInspect(item);
-    }
-  };
-
-  let primaryBtnLabel = 'Review Action';
-  let primaryBtnIcon = '👁️';
-
-  if (isSlackNudgeSuggested && item.assigneeName) {
-    const firstName = item.assigneeName.split(' ')[0];
-    primaryBtnLabel = item.suggestedAction?.length < 20 ? item.suggestedAction : `Ping @${firstName}`;
-    primaryBtnIcon = '💬';
-  } else if (item.status === 'PENDING') {
-    primaryBtnLabel = item.suggestedAction?.length < 20 ? item.suggestedAction : 'Start Progress';
-    primaryBtnIcon = '⏳';
-  } else if (item.status === 'IN_PROGRESS') {
-    primaryBtnLabel = 'Mark Done';
-    primaryBtnIcon = '✅';
-  }
-
-  // Extract SLA / Age note from description or created timestamp
-  let slaNote = null;
-  if (item.description?.toLowerCase().includes('hour') || item.description?.toLowerCase().includes('day') || item.description?.toLowerCase().includes('waiting')) {
-    const waitMatch = item.description.match(/(?:waiting for (?:review for )?|since last sync )?(\d+(?:\.\d+)?\s*(?:hours?|days?|h|d))/i);
-    if (waitMatch) {
-      slaNote = `⏱ ${waitMatch[1]} wait`;
-    }
-  }
+  const primary = primaryAction(item);
+  const slaNote = ageNote(item);
 
   return (
     <Card
@@ -216,7 +176,7 @@ export function ActionCard({
           </span>
         )}
 
-        {item.assigneeName && (
+        {hasAssignee(item) && (
           <span className="ah-kcard-owner-pill" title={`Assigned to ${item.assigneeName}`}>
             👤 @{item.assigneeName}
           </span>
@@ -275,10 +235,13 @@ export function ActionCard({
           <Button
             variant={statusNorm === 'completed' ? 'ghost' : sevNorm === 'critical' ? 'danger' : 'primary'}
             size="sm"
-            icon={<span aria-hidden="true">{primaryBtnIcon}</span>}
-            onClick={handlePrimaryCTA}
+            icon={<span aria-hidden="true">{primary.icon}</span>}
+            onClick={(e) => {
+              e.stopPropagation();
+              runPrimaryAction(item, { onInspect, onNudge, onUpdateStatus });
+            }}
           >
-            {primaryBtnLabel}
+            {primary.label}
           </Button>
         </div>
       </div>

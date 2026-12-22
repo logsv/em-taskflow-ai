@@ -27,22 +27,25 @@ export function ExecutiveSummary({
       i.status === 'PENDING' &&
       (i.severity === 'CRITICAL' ||
         i.title?.toLowerCase().includes('overdue') ||
-        i.description?.toLowerCase().includes('waiting') ||
-        i.description?.toLowerCase().includes('stalled'))
+        i.title?.toLowerCase().includes('stalled'))
   ).length;
 
   // Derive oldest age note
   const oldestCritical = actionItems.find((i) => i.severity === 'CRITICAL' && i.status === 'PENDING');
   let oldestNote = 'Review & 1-on-1 SLAs';
   if (oldestCritical) {
-    oldestNote = 'SLA breached (>24h)';
+    oldestNote = 'Past the 24h target';
   }
 
   const healthScore = summary?.healthScore ?? null;
   const m = summary?.metrics || {};
   const fmt = (v, suffix = '') => (v === null || v === undefined || v === '' ? 'n/a' : `${v}${suffix}`);
   const healthSeverity = healthScore === null ? 'info' : healthScore >= 85 ? 'success' : healthScore >= 65 ? 'warning' : 'critical';
-  const complianceScore = sopData?.complianceScore ?? null;
+  // One failed check out of four is not "0% compliant": show how many were checked and passed.
+  const checkedRules = (sopData?.rules || []).filter((r) => r.status !== 'NOT_CHECKED');
+  const sopNote = checkedRules.length
+    ? `${checkedRules.filter((r) => r.status === 'PASS').length} of ${checkedRules.length} checked passed`
+    : 'not checked';
 
   // Close popover on outside click
   useEffect(() => {
@@ -121,7 +124,7 @@ export function ExecutiveSummary({
             {healthScore === null ? 'Not enough data' : healthScore}{healthScore !== null && <span className="ah-val-denom">/100</span>}
           </div>
           <div className="ah-summary-card-sub">
-            DORA tier: {fmt(m.doraTier)} · SOP: {fmt(complianceScore, '%')}
+            DORA tier: {fmt(m.doraTier)} · SOP: {sopNote}
           </div>
         </Card>
 
@@ -144,7 +147,7 @@ export function ExecutiveSummary({
                 <strong>{fmt(m.doraTier)}</strong>
               </div>
               <div className="ah-popover-row">
-                <span>⏱️ PR Turnaround SLA:</span>
+                <span>⏱️ PR age:</span>
                 <strong>{fmt(m.avgPrReviewWaitHours, 'h')} avg ({fmt(m.stalledPrsCount)} stalled)</strong>
               </div>
               <div className="ah-popover-row">
@@ -157,7 +160,7 @@ export function ExecutiveSummary({
               </div>
               <div className="ah-popover-row">
                 <span>🛡️ SOP checks:</span>
-                <strong>{fmt(complianceScore, '%')}</strong>
+                <strong>{sopNote}</strong>
               </div>
             </div>
             <div className="ah-popover-footer">
@@ -178,7 +181,7 @@ export function ExecutiveSummary({
         </div>
         <div className="ah-summary-card-val ah-val-sm">4h Cron</div>
         <div className="ah-summary-card-sub">
-          <span>Next audit in ~3h 48m</span>
+          <span>Runs every 4 hours</span>
         </div>
       </Card>
     </section>
