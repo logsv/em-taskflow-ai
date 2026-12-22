@@ -2,7 +2,9 @@
 Unit Tests for FastAPI REST Endpoints via TestClient
 """
 
+import psycopg
 from fastapi.testclient import TestClient
+from app.api import rest_router
 from app.main import app
 
 client = TestClient(app)
@@ -59,3 +61,14 @@ def test_shadow_evaluate_endpoint():
     assert "sampled" in data
     assert data["trace_id"] == "test_trace_123"
 
+
+def test_document_store_failure_is_reported(monkeypatch):
+    def fail(*args, **kwargs):
+        raise psycopg.OperationalError("connection refused")
+
+    monkeypatch.setattr(rest_router.db_service, "upsert_chunks", fail)
+    monkeypatch.setattr(rest_router.db_service, "list_documents", fail)
+    upload = client.post("/api/v1/rag/chunk", json={"filename": "doc.pdf", "text": "Some text"})
+    assert upload.status_code == 503
+    assert "connection refused" not in upload.text
+    assert client.get("/api/v1/rag/documents").status_code == 503
