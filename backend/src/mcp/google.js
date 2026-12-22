@@ -8,6 +8,50 @@ import { z } from "zod";
 import googleCalendarClient from "../integrations/clients/GoogleCalendarClient.js";
 import { info, warn, debug } from "../utils/logger.js";
 
+const JOIN_URL = /<?https?:\/\/[^\s<>"]*(?:teams\.microsoft\.com|teams\.live\.com|zoom\.us|zoomgov\.com|meet\.google\.com|webex\.com|gotomeet(?:ing)?\.(?:me|com)|whereby\.com|chime\.aws|bluejeans\.com)[^\s<>"]*>?/gi;
+const JOIN_ID = /\b(?:meeting|webinar|conference|phone conference)\s+(?:id|number)\s*(?::|=|\bis\b)\s*[\d][\d \-]*#?/gi;
+const JOIN_SECRET = /\b(?:pass\s?code|password|pwd|pin|access code|host key)\s*(?::|=|\bis\b)\s*[^\s<]+/gi;
+const ONE_TAP = /\+?\d[\d\s().-]{6,},,[\d,#*]+/g;
+
+/** Event text without the details that let someone join: links, meeting ids, passcodes, dial-ins. */
+export function withoutJoinDetails(text) {
+  if (!text || typeof text !== "string") return "";
+  return text
+    .replace(/<br\s*\/?>|<\/(?:p|div|li)>/gi, "\n")
+    .replace(/<\/?[a-z][^>]*>/gi, "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(JOIN_URL, "")
+    .replace(JOIN_ID, "")
+    .replace(JOIN_SECRET, "")
+    .replace(ONE_TAP, "")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\s*\n\s*/g, "\n")
+    .trim();
+}
+
+const RESPONSES = { accepted: "accepted", declined: "declined", tentative: "tentative", needsAction: "no reply" };
+
+/** The event fields the assistant may see. Conference data is never passed on. */
+export function toEventSummary(e) {
+  const attendees = e.attendees || [];
+  const responses = attendees
+    .filter((a) => (a.email || a.displayName) && RESPONSES[a.responseStatus])
+    .map((a) => [a.email || a.displayName, RESPONSES[a.responseStatus]]);
+  const mine = attendees.find((a) => a.self);
+  return {
+    id: e.id,
+    summary: withoutJoinDetails(e.summary) || "Untitled Meeting",
+    description: withoutJoinDetails(e.description),
+    start: e.start?.dateTime || e.start?.date,
+    end: e.end?.dateTime || e.end?.date,
+    attendees: attendees.map((a) => a.email || a.displayName).filter(Boolean),
+    ...(responses.length ? { responses: Object.fromEntries(responses) } : {}),
+    ...(RESPONSES[mine?.responseStatus] ? { my_response: RESPONSES[mine.responseStatus] } : {}),
+    htmlLink: e.htmlLink,
+    status: e.status,
+  };
+}
+
 export function createNativeGoogleCalendarTools() {
   const getCalendarEventsTool = new DynamicStructuredTool({
     name: "get_calendar_events",
@@ -36,16 +80,7 @@ export function createNativeGoogleCalendarTools() {
         });
 
         if (items.length > 0) {
-          const formatted = items.map((e) => ({
-            id: e.id,
-            summary: e.summary || "Untitled Meeting",
-            description: e.description || "",
-            start: e.start?.dateTime || e.start?.date,
-            end: e.end?.dateTime || e.end?.date,
-            attendees: (e.attendees || []).map((a) => a.email || a.displayName).filter(Boolean),
-            htmlLink: e.htmlLink,
-            status: e.status,
-          }));
+          const formatted = items.map(toEventSummary);
           return JSON.stringify(formatted, null, 2);
         }
 
@@ -76,7 +111,11 @@ export function createNativeGoogleCalendarTools() {
         debug({ module: "googleCalendarMCP", action: "get_event_details", eventId, calendarId }, `Executing get_event_details: ${eventId}`);
         const eventData = await googleCalendarClient.getEventDetails(eventId, calendarId);
         if (eventData) {
-          return JSON.stringify(eventData, null, 2);
+          return JSON.stringify({
+            ...toEventSummary(eventData),
+            location: withoutJoinDetails(eventData.location),
+            organizer: eventData.organizer?.email || null,
+          }, null, 2);
         }
         throw new Error(`Event ${eventId} not found`);
       } catch (err) {
@@ -114,7 +153,7 @@ export function createNativeGoogleCalendarTools() {
           attendees: attendees.map((email) => ({ email })),
         };
         const created = await googleCalendarClient.createEvent(eventPayload, calendarId);
-        return JSON.stringify({ success: true, event: created }, null, 2);
+        return JSON.stringify({ success: true, event: created ? toEventSummary(created) : created }, null, 2);
       } catch (err) {
         warn({ module: "googleCalendarMCP", action: "create_calendar_event_error", summary, err: err.message }, `Google Calendar createEvent failed for ${summary}`);
         return JSON.stringify({
