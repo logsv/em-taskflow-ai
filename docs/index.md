@@ -25,7 +25,7 @@ hero:
 features:
   - icon: 🔒
     title: 100% Data Sovereignty
-    details: Zero cloud keys required. Complete local inference using Ollama (hermes3:8b) ensures enterprise source code, 1-on-1s, and metrics never leave private network boundaries.
+    details: Zero cloud keys required. Complete local inference using Ollama (qwen3:8b) ensures enterprise source code, 1-on-1s, and metrics never leave private network boundaries.
   - icon: 👑
     title: LangGraph Multi-Agent Supervisor
     details: 10 bounded domain micro-agents orchestrating DORA, Delivery, SBI, People, Sprint, Retro, Roadmap, OKR, SOP, and Critic workflows with 1-tool SLM bounding (>95% accuracy).

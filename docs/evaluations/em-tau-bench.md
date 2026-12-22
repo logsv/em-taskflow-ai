@@ -10,7 +10,7 @@ Located in [`services/python-ai-service/evaluation/em_tau_bench/`](file:///Users
 flowchart LR
     Sim["👤 User Simulator<br/>(user_simulator.py)<br/>Simulates complex EM queries & persona follow-ups"] --> Env["🌐 EM Environment<br/>(environment.py)<br/>Multi-turn state machine & mock tool registry"]
     
-    Env --> Agent["🤖 LangGraph Multi-Agent Supervisor / SLM (hermes3:8b)"]
+    Env --> Agent["🤖 LangGraph Multi-Agent Supervisor / SLM (qwen3:8b)"]
     Agent --> Env
 
     Env --> Oracle["⚖️ Policy Oracle<br/>(policy_oracle.py)<br/>Validates 1-tool bounding & SOP rules"]
