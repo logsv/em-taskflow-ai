@@ -9,6 +9,11 @@ import './App.css';
 
 const AdminPage = lazy(() => import('./components/AdminPage'));
 const ActionHubPage = lazy(() => import('./components/ActionHubPage'));
+const TodayPage = lazy(() => import('./components/TodayPage'));
+
+/** Pages with their own path; every other path is the chat. */
+const PAGE_VIEWS = { '/admin': 'admin', '/actions': 'actions', '/today': 'today' };
+const viewFromPath = () => PAGE_VIEWS[window.location.pathname] || 'chat';
 
 function getUrlParams() {
   const params = new URLSearchParams(window.location.search);
@@ -19,7 +24,7 @@ function getUrlParams() {
 }
 
 function syncUrl(sessionId, threadId) {
-  if (window.location.pathname === '/admin' || window.location.pathname === '/actions') return;
+  if (viewFromPath() !== 'chat') return;
   const currentParams = new URLSearchParams(window.location.search);
   const currentSession = currentParams.get('session') || currentParams.get('sessionId');
   const currentThread = currentParams.get('thread') || currentParams.get('threadId');
@@ -45,13 +50,7 @@ function App() {
   const [traceMap, setTraceMap] = useState({});
   const [isDevSettingsOpen, setIsDevSettingsOpen] = useState(false);
   const [isQuickActionsOpen, setIsQuickActionsOpen] = useState(false);
-  const [currentView, setCurrentView] = useState(
-    window.location.pathname === '/admin'
-      ? 'admin'
-      : window.location.pathname === '/actions'
-      ? 'actions'
-      : 'chat'
-  );
+  const [currentView, setCurrentView] = useState(viewFromPath);
 
   // Paginated session history state
   const [sessionsList, setSessionsList] = useState([]);
@@ -105,6 +104,11 @@ function App() {
   const navigateToActionHub = () => {
     window.history.pushState({}, '', '/actions');
     setCurrentView('actions');
+  };
+
+  const navigateToToday = () => {
+    window.history.pushState({}, '', '/today');
+    setCurrentView('today');
   };
 
   const navigateToChat = () => {
@@ -342,12 +346,9 @@ function App() {
   // Popstate listener for browser Back / Forward buttons
   useEffect(() => {
     const handlePopState = () => {
-      if (window.location.pathname === '/admin') {
-        setCurrentView('admin');
-      } else if (window.location.pathname === '/actions') {
-        setCurrentView('actions');
-      } else {
-        setCurrentView('chat');
+      const view = viewFromPath();
+      setCurrentView(view);
+      if (view === 'chat') {
         const { sessionId, threadId } = getUrlParams();
         loadSession(sessionId, threadId, false);
       }
@@ -372,6 +373,14 @@ function App() {
     );
   }
 
+  if (currentView === 'today') {
+    return (
+      <Suspense fallback={<div className="loading-fallback">Loading My Day...</div>}>
+        <TodayPage onBackToChat={navigateToChat} onOpenAdmin={navigateToAdmin} onOpenActionHub={navigateToActionHub} />
+      </Suspense>
+    );
+  }
+
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <div className="app">
@@ -388,6 +397,7 @@ function App() {
           setIsOpen={setSidebarOpen} 
           onOpenAdmin={navigateToAdmin}
           onOpenActionHub={navigateToActionHub}
+          onOpenToday={navigateToToday}
           onOpenSettings={() => setIsDevSettingsOpen(true)}
           onOpenQuickActions={() => setIsQuickActionsOpen(true)}
           onNewChat={handleNewChat}
