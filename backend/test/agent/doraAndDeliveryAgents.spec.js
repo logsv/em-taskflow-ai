@@ -235,6 +235,54 @@ describe('Phase 3 Core Analytics Agents Specs: DORA & Delivery Harnesses', () =>
       expect(data.blocked_tickets.map((t) => t.key)).toEqual(['ENG-2']);
     });
 
+    describe('what is blocked', () => {
+      const issue = (key, fields = {}) => ({ key, fields: { summary: `Work ${key}`, created: new Date().toISOString(), status: { name: 'To Do', statusCategory: { key: 'new' } }, ...fields } });
+      const ask = () => deliveryBottlenecksTool.invoke({ sources: ['github', 'jira'], target: 'BLOCKERS' });
+      let search;
+
+      beforeEach(() => {
+        spyOn(jiraClient, 'isReadable').and.resolveTo(true);
+        search = spyOn(jiraClient, 'searchJql').and.callFake(async (jql) => (jql.includes('Flagged')
+          ? { issues: [issue('ENG-3')] }
+          : { total: 4, issues: [issue('ENG-1'), issue('ENG-2', { status: { name: 'Blocked', statusCategory: { key: 'indeterminate' } } }), issue('ENG-3'),
+            issue('ENG-4', { issuelinks: [{ type: { inward: 'is blocked by' }, inwardIssue: { key: 'OPS-9', fields: { status: { statusCategory: { key: 'new' } } } } }] })] }));
+        spyOn(githubClient, 'searchIssues').and.resolveTo({ total_count: 0, items: [] });
+        spyOn(githubClient, 'getPullRequests').and.resolveTo([7, 8].map((number) => ({ number, title: `Change ${number}`, state: 'open', html_url: `https://github.com/o/r/pull/${number}`, created_at: '2026-12-08T00:00:00Z', user: { login: 'ana' } })));
+        spyOn(githubClient, 'getOpenPrStates').and.resolveTo(new Map([
+          [7, { mergeable: 'CONFLICTING', baseRefName: 'main', reviewRequests: { totalCount: 0 } }],
+          [8, { mergeable: 'MERGEABLE', reviewRequests: { totalCount: 1 } }],
+        ]));
+      });
+
+      it('finds tickets blocked by status, flag or link, and pull requests that cannot merge', async () => {
+        const { data } = await ask();
+        expect(data.items.filter((i) => i.key).map((t) => t.key).sort()).toEqual(['ENG-2', 'ENG-3', 'ENG-4']);
+        expect(data.summary).toContain('it waits on OPS-9');
+        expect(data.summary).toContain('has merge conflicts. Resolve the conflicts with main.');
+        expect(data.summary).not.toContain('Change 8');
+        expect(data.summary).not.toContain('ENG-1');
+      });
+
+      it('says what it checked when nothing is blocked', async () => {
+        search.and.callFake(async (jql) => (jql.includes('Flagged') ? { issues: [] } : { total: 250, issues: [issue('ENG-1')] }));
+        githubClient.getOpenPrStates.and.resolveTo(new Map());
+        const { data } = await ask();
+        expect(data.totalItems).toBe(0);
+        expect(data.summary).toContain('I checked 1 open ticket(s), and Jira has more that were not checked.');
+        expect(data.summary).toContain('No open pull request has conflicts');
+      });
+
+      it('never reports an unread source as clear', async () => {
+        search.and.rejectWith(new Error('Jira is down'));
+        const partial = (await ask()).data.summary;
+        expect(partial).toMatch(/Jira did not answer|cached/i);
+        expect(partial).toContain('has merge conflicts');
+        githubClient.getOpenPrStates.and.rejectWith(new Error('403'));
+        const none = (await ask()).data.summary;
+        expect(none).not.toContain('No open pull request has conflicts');
+      });
+    });
+
     it('fetches open GitHub issues separately from pull requests', async () => {
       spyOn(githubClient, 'getPullRequests').and.resolveTo([{ number: 7, title: 'Add cache', state: 'open', html_url: 'https://github.com/o/r/pull/7', created_at: '2026-12-08T00:00:00Z', user: { login: 'ana' } }]);
       const search = spyOn(githubClient, 'searchIssues').and.resolveTo({ total_count: 33, items: [{ number: 12, title: 'Login fails', state: 'open', html_url: 'https://github.com/o/r/issues/12', user: { login: 'ben' } }] });
