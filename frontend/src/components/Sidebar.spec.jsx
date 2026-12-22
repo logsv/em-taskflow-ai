@@ -1,5 +1,9 @@
-import { describe, it, expect } from 'vitest';
-import { plainText, deriveShortHeader } from './Sidebar';
+import React from 'react';
+import { render, screen } from '@testing-library/react';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import Sidebar, { plainText, deriveShortHeader } from './Sidebar';
+
+afterEach(() => vi.restoreAllMocks());
 
 describe('sidebar thread text', () => {
   it('shows a markdown answer as plain words', () => {
@@ -15,5 +19,23 @@ describe('sidebar thread text', () => {
     expect(deriveShortHeader('\n\n### Why is the release late and who is blocked on review?')).toBe('Why is the release late and who is…');
     expect(deriveShortHeader('```js\nx\n```')).toBe('New chat');
     expect(deriveShortHeader(null)).toBe('New chat');
+  });
+});
+
+describe('sidebar owner', () => {
+  const renderWith = (owner) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => ({ ok: true, json: async () => (String(url).includes('/team/owner') ? { owner } : { summary: {} }) }));
+    render(<Sidebar isOpen setIsOpen={() => {}} />);
+  };
+
+  it('shows the signed-in owner by name', async () => {
+    renderWith({ id: 'mem_1', displayName: 'Priya Natarajan' });
+    expect(await screen.findByText('Priya Natarajan')).toBeInTheDocument();
+  });
+
+  it('does not invent a role when the owner is unknown', async () => {
+    renderWith(null);
+    expect(await screen.findByText('Signed in')).toBeInTheDocument();
+    expect(screen.queryByText('Engineering Manager')).toBeNull();
   });
 });
