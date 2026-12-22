@@ -314,6 +314,7 @@ function AdminPage({ onBackToChat }) {
   const [teamViewMode, setTeamViewMode] = useState('grid');
   const [editingMember, setEditingMember] = useState(null);
   const [isSavingMember, setIsSavingMember] = useState(false);
+  const [memberError, setMemberError] = useState('');
   const [showAddMemberModal, setShowAddMemberModal] = useState(false);
   const [aliasTagInput, setAliasTagInput] = useState('');
   const [memberForm, setMemberForm] = useState({
@@ -379,13 +380,14 @@ function AdminPage({ onBackToChat }) {
     fetchAuditStatus();
 
     const statusTimer = setInterval(() => {
+      if (document.hidden) return;
       fetchSystemStatus();
       fetchDocuments();
       fetchDoraMetrics();
       fetchAllOAuthStatuses();
       fetchTeamMembers();
       fetchAuditStatus();
-    }, 10000);
+    }, 30000);
 
     return () => clearInterval(statusTimer);
   }, []);
@@ -1077,6 +1079,7 @@ function AdminPage({ onBackToChat }) {
     });
     setAliasTagInput('');
     setEditingMember(null);
+    setMemberError('');
     setShowAddMemberModal(true);
   };
 
@@ -1096,6 +1099,7 @@ function AdminPage({ onBackToChat }) {
       tenureMonths: member.tenureMonths ?? null,
     });
     setAliasTagInput('');
+    setMemberError('');
     setShowAddMemberModal(true);
   };
 
@@ -1121,6 +1125,7 @@ function AdminPage({ onBackToChat }) {
   const handleSaveMember = async (e) => {
     e.preventDefault();
     setIsSavingMember(true);
+    setMemberError('');
     try {
       const payload = {
         ...memberForm,
@@ -1138,12 +1143,12 @@ function AdminPage({ onBackToChat }) {
         body: JSON.stringify(payload),
       });
 
-      if (res.ok) {
-        setShowAddMemberModal(false);
-        fetchTeamMembers();
-      }
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `the server answered ${res.status}`);
+      setShowAddMemberModal(false);
+      fetchTeamMembers();
     } catch (err) {
       logger.error('Failed to save team member', { err: err.message });
+      setMemberError(`Not saved: ${err.message}`);
     } finally {
       setIsSavingMember(false);
     }
@@ -2881,7 +2886,7 @@ function AdminPage({ onBackToChat }) {
 
       {/* Add / Edit Team Member Modal */}
       {showAddMemberModal && (
-        <div className="chunks-modal-overlay" onClick={() => setShowAddMemberModal(false)}>
+        <div className="modal-overlay" onClick={() => setShowAddMemberModal(false)}>
           <div className="chunks-modal-card team-edit-modal enterprise-modal" onClick={(e) => e.stopPropagation()}>
             <div className="chunks-modal-header">
               <div className="modal-title-group">
@@ -2966,7 +2971,7 @@ function AdminPage({ onBackToChat }) {
                     value={memberForm.currentLevel}
                     onChange={(e) => setMemberForm({ ...memberForm, currentLevel: e.target.value })}
                   >
-                    {!formLevel(editingMember?.currentLevel) && <option value="">Not set</option>}
+                    <option value="">Not set</option>
                     <option value="L3_JUNIOR">L3 Junior Engineer</option>
                     <option value="L4_MID">L4 Mid-Level Engineer</option>
                     <option value="L5_SENIOR">L5 Senior Engineer</option>
@@ -2984,7 +2989,7 @@ function AdminPage({ onBackToChat }) {
                     value={memberForm.targetLevel}
                     onChange={(e) => setMemberForm({ ...memberForm, targetLevel: e.target.value })}
                   >
-                    {!formLevel(editingMember?.targetLevel) && <option value="">Not set</option>}
+                    <option value="">Not set</option>
                     <option value="L4_MID">L4 Mid-Level Engineer</option>
                     <option value="L5_SENIOR">L5 Senior Engineer</option>
                     <option value="L6_STAFF">L6 Staff Engineer</option>
@@ -3084,6 +3089,7 @@ function AdminPage({ onBackToChat }) {
                 <small className="form-hint">The LangGraph multi-agent supervisor and DORA analyzer resolve any of these nicknames directly to this engineer.</small>
               </div>
 
+              {memberError && <div className="modal-error" role="alert">{memberError}</div>}
               <div className="modal-form-actions">
                 <button
                   type="button"

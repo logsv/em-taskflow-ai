@@ -2746,6 +2746,45 @@
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6) !important;
 }
 
+.team-edit-modal {
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+.team-member-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px 20px;
+}
+
+.team-member-form .modal-error {
+  color: var(--admin-danger);
+}
+
+.team-member-form .form-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.team-member-form .form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.team-member-form input,
+.team-member-form select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  color: var(--admin-text-primary);
+  background: var(--admin-surface);
+  border: 1px solid var(--admin-border);
+  border-radius: 6px;
+}
+
 .modal-title-group {
   display: flex;
   align-items: center;
