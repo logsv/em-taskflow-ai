@@ -1,22 +1,26 @@
 import React, { useState, useEffect } from 'react';
 import { Badge, Button, IconButton, Divider } from '../ui';
 import ActionLifecycleControls from './ActionLifecycleControls.jsx';
+import { ageNote, hasAssignee } from './primaryAction.js';
 import './ActionDetailsDrawer.css';
 
 /**
  * Standardized Action Details Drawer
+ * `onResolve(item, notes)` saves and resolves to an error message or null.
  * Deep diagnostic attribution, impact analysis, evidence signals, and resolution workflow
  */
 export function ActionDetailsDrawer({
   item,
   onClose,
   onUpdateStatus,
+  onResolve,
   onPatchItem,
   onNudge,
 }) {
   const [resolutionInput, setResolutionInput] = useState('');
   const [isResolving, setIsResolving] = useState(false);
   const [showNotesForm, setShowNotesForm] = useState(false);
+  const [resolveError, setResolveError] = useState('');
 
   // Close on ESC key
   useEffect(() => {
@@ -55,7 +59,7 @@ export function ActionDetailsDrawer({
   // Signal explainability mapping
   const getSignalName = () => {
     const cat = item.category?.toUpperCase() || '';
-    if (cat.includes('DELIVERY') || cat.includes('PR')) return 'PR Review Turnaround Latency';
+    if (cat.includes('DELIVERY') || cat.includes('PR')) return 'Pull request age';
     if (cat.includes('PEOPLE') || cat.includes('1ON1')) return '1-on-1 Cadence Sync Gap';
     if (cat.includes('OKR')) return 'Quarterly OKR Milestone Pacing';
     if (cat.includes('SPRINT')) return 'Sprint Velocity & Story Point Capacity';
@@ -64,21 +68,21 @@ export function ActionDetailsDrawer({
   };
 
   const getSourceTool = () => {
-    if (item.externalReference?.url?.includes('github.com')) return 'GitHub REST API (PRs / Releases)';
-    if (item.externalReference?.url?.includes('atlassian.net') || item.externalReference?.id?.includes('ENG-') || item.externalReference?.id?.includes('PROJ-')) return 'Jira REST API (OAuth 2.0 PKCE)';
-    if (item.category?.toUpperCase().includes('PEOPLE')) return 'Google Calendar & Notion Career Sync';
-    if (item.category?.toUpperCase().includes('SOP')) return 'PostgreSQL Architecture State & ADR Policies';
-    return 'Temporal Multi-Harvest Autonomous Audit';
+    if (item.externalReference?.url?.includes('github.com')) return 'GitHub';
+    if (item.externalReference?.url?.includes('atlassian.net') || item.externalReference?.id?.includes('ENG-') || item.externalReference?.id?.includes('PROJ-')) return 'Jira';
+    if (item.category?.toUpperCase().includes('PEOPLE')) return 'Google Calendar';
+    if (item.category?.toUpperCase().includes('SOP')) return 'Latest audit';
+    return 'Latest audit';
   };
 
   const getEvaluationRule = () => {
     const cat = item.category?.toUpperCase() || '';
-    if (cat.includes('DELIVERY') || cat.includes('PR')) return 'PR open > 24 hours with pending reviews (SLA breached)';
-    if (cat.includes('PEOPLE') || cat.includes('1ON1')) return 'Days since last 1-on-1 sync > 14 days or unscheduled';
-    if (cat.includes('OKR')) return 'Pacing score < 70% of quarterly timeline target';
+    if (cat.includes('DELIVERY') || cat.includes('PR')) return 'Pull request open for more than 24 hours';
+    if (cat.includes('PEOPLE') || cat.includes('1ON1')) return 'Last 1-on-1 more than 14 days ago';
+    if (cat.includes('OKR')) return 'Key result marked at risk';
     if (cat.includes('SPRINT')) return 'Sprint backlog points exceed remaining capacity';
-    if (cat.includes('SOP') || cat.includes('ADR')) return 'Non-compliance with Database-Per-Service Isolation (ADR-008)';
-    return 'Multi-agent harvest rule threshold triggered';
+    if (cat.includes('SOP') || cat.includes('ADR')) return 'SOP check did not pass';
+    return 'Flagged by the latest audit';
   };
 
   const getEvaluatedAgo = () => {
@@ -95,21 +99,16 @@ export function ActionDetailsDrawer({
     e?.preventDefault();
     setIsResolving(true);
     try {
-      await onUpdateStatus(item, 'COMPLETED', resolutionInput || 'Resolved in Action Hub', 'Engineering Manager');
-      onClose();
+      setResolveError('');
+      const err = await onResolve(item, resolutionInput.trim() || 'Resolved in Action Hub');
+      if (err) setResolveError(err);
+      else onClose();
     } finally {
       setIsResolving(false);
     }
   };
 
-  // Derive SLA / Wait info
-  let slaBadge = null;
-  if (item.description?.toLowerCase().includes('hour') || item.description?.toLowerCase().includes('day') || item.description?.toLowerCase().includes('waiting')) {
-    const waitMatch = item.description.match(/(?:waiting for (?:review for )?|since last sync )?(\d+(?:\.\d+)?\s*(?:hours?|days?|h|d))/i);
-    if (waitMatch) {
-      slaBadge = `⏱ ${waitMatch[1]} wait`;
-    }
-  }
+  const slaBadge = ageNote(item);
 
   return (
     <div className="ah-drawer-overlay" onClick={onClose} role="dialog" aria-modal="true" aria-labelledby="ah-drawer-title">
@@ -130,7 +129,7 @@ export function ActionDetailsDrawer({
               {item.status?.replace('_', ' ')}
             </Badge>
             {slaBadge && (
-              <span className="ah-drawer-sla-tag" title="SLA breach indicator">
+              <span className="ah-drawer-sla-tag" title="Time since this started">
                 {slaBadge}
               </span>
             )}
@@ -197,7 +196,7 @@ export function ActionDetailsDrawer({
                 <div className="ah-evidence-cell">
                   <span className="ah-evidence-label">Assignee / Owner</span>
                   <span className="ah-evidence-val">
-                    {item.assigneeName ? `👤 @${item.assigneeName}` : '— Unassigned'}
+                    {hasAssignee(item) ? `👤 @${item.assigneeName}` : '— Unassigned'}
                     {item.assigneeEmail && <span className="ah-evidence-sub">({item.assigneeEmail})</span>}
                   </span>
                 </div>
@@ -266,6 +265,7 @@ export function ActionDetailsDrawer({
                 onChange={(e) => setResolutionInput(e.target.value)}
                 autoFocus
               />
+              {resolveError && <div className="ah-lifecycle-error" role="alert">{resolveError}</div>}
               <div className="ah-form-actions">
                 <Button
                   type="button"
