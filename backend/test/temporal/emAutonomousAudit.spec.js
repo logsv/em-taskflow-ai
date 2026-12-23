@@ -232,6 +232,47 @@ describe('Autonomous EM Task & Health Audit Engine Specs', () => {
       });
       expect(res.auditRun.healthScore).toBe(100);
     });
+
+    describe('open pull requests', () => {
+      const harvest = (waitHours, extra = {}) => ({
+        delivery: { measured: true, stalledPrsCount: 1, openPrs: [{ id: '#7', title: 'Feature', author: 'sam', waitHours, isStalled: true, url: 'https://github.com/o/r/pull/7' }], ...extra },
+        people: { measured: false }, sprintOkr: { measured: false }, sop: { complianceScore: null },
+      });
+      let record;
+      beforeEach(() => {
+        record = spyOn(databaseService, 'recordAuditRun').and.callFake(async (run, items) => ({ auditRun: { id: 1, ...run }, actionItems: items }));
+      });
+      const run = async (h, existing = []) => {
+        spyOn(databaseService, 'getActionItemsByIds').and.resolveTo(existing);
+        await synthesizeAuditAndActionItemsActivity({ triggeredBy: 'TEST', harvestResults: h });
+        return record.calls.mostRecent().args;
+      };
+
+      it('gives back the full 10 points of a dismissed critical PR', async () => {
+        const [audit] = await run(harvest(50), [{ id: 'act_pr_7', status: 'DISMISSED' }]);
+        expect(audit.healthScore).toBe(100);
+      });
+
+      it('gives back 5 points, not 10, for a dismissed warning PR', async () => {
+        const h = harvest(30);
+        h.delivery.openPrs.push({ id: '#8', title: 'Other', author: 'sam', waitHours: 50, isStalled: true, url: null });
+        const [audit] = await run(h, [{ id: 'act_pr_7', status: 'DISMISSED' }]);
+        expect(audit.healthScore).toBe(90);
+      });
+
+      it('states the PR age and does not claim a review is pending', async () => {
+        const [, items] = await run(harvest(50));
+        expect(items[0].description).toBe('PR has been open for 50 hours (target is under 24 hours).');
+        expect(items[0].suggestedAction).not.toMatch(/ping|slack/i);
+      });
+
+      it('scores the review SLA from the delivery harvest, and leaves it unchecked without one', async () => {
+        const [audit] = await run(harvest(50));
+        expect(audit.sopSummary).toEqual({ complianceScore: 0, activeViolationsCount: 1 });
+        await synthesizeAuditAndActionItemsActivity({ triggeredBy: 'TEST', harvestResults: harvest(50, { measured: false, stalledPrsCount: null }) });
+        expect(record.calls.mostRecent().args[0].sopSummary.complianceScore).toBeNull();
+      });
+    });
   });
 
   describe('3. Slack Notification Architecture', () => {

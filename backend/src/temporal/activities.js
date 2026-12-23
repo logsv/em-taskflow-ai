@@ -669,25 +669,33 @@ export async function synthesizeAuditAndActionItemsActivity(params = {}) {
   const delivery = harvestResults.delivery || {};
   const people = harvestResults.people || {};
   const sprintOkr = harvestResults.sprintOkr || {};
-  const sop = harvestResults.sop || {};
+  let sop = harvestResults.sop || {};
+  // The SOP harvest runs in parallel with delivery, so it cannot see the PR figures. Check it here.
+  if ((sop.complianceScore ?? null) === null && delivery.measured === true && Number.isFinite(delivery.stalledPrsCount)) {
+    sop = await harvestSopAndGovernanceActivity({ stalledPrsCount: delivery.stalledPrsCount });
+  }
 
   const actionItems = [];
   let score = 100;
+  // Points each finding cost, so a dismissed or snoozed one gives back exactly that.
+  const penalties = new Map();
 
   // 1. Delivery & PR Bottlenecks -> Actions (Deduplicated with Deterministic ID)
   if (Array.isArray(delivery.openPrs)) {
     for (const pr of delivery.openPrs) {
       if (pr.isStalled || pr.waitHours > 24.0) {
-        score -= pr.waitHours > 36.0 ? 10 : 5;
+        const penalty = pr.waitHours > 36.0 ? 10 : 5;
+        score -= penalty;
         const rawPrId = String(pr.number || pr.id || 'unknown').replace(/^#/, '').trim();
         const prCleanId = rawPrId.replace(/[^a-zA-Z0-9_-]/g, '_');
+        penalties.set(`act_pr_${prCleanId}`, penalty);
         actionItems.push({
           id: `act_pr_${prCleanId}`,
           title: `Stalled PR #${prCleanId}: ${pr.title || 'Untitled PR'}`.trim(),
-          description: `PR has been waiting for review for ${pr.waitHours} hours (SLA is <24 hours).`,
+          description: `PR has been open for ${pr.waitHours} hours (target is under 24 hours).`,
           category: 'DELIVERY',
           severity: pr.waitHours > 36.0 ? 'CRITICAL' : 'WARNING',
-          suggestedAction: `Ping code reviewers on Slack or reassign review to unblock merge queue.`,
+          suggestedAction: `Open the PR and check what blocks it: conflicts, failing checks or a missing review.`,
           assigneeName: pr.author || 'unassigned',
           externalReference: { source: 'github', id: `#${prCleanId}`, url: pr.url || null },
         });
@@ -760,12 +768,12 @@ export async function synthesizeAuditAndActionItemsActivity(params = {}) {
   }
 
   // Items the owner dismissed (with a reason) or snoozed do not count against the score.
-  // Each finding above cost 5 points; give those back for suppressed items.
+  // Give back what each suppressed finding cost (5 points unless recorded otherwise).
   const existing = databaseService.getActionItemsByIds
     ? await databaseService.getActionItemsByIds(actionItems.map((i) => i.id)).catch(swallow('temporal.activities.suppressedActionItems', []))
     : [];
   const suppressedIds = new Set(existing.filter((i) => isSuppressed(i)).map((i) => i.id));
-  score += 5 * suppressedIds.size;
+  for (const id of suppressedIds) score += penalties.get(id) ?? 5;
 
   // A score needs at least one area that was actually measured. With none, there is no score:
   // starting at 100 and finding nothing to subtract would report a perfect team from no data.
