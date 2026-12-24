@@ -241,6 +241,16 @@ export function storageCheckText(value, label) {
   return `${label} (Not checked)`;
 }
 
+/** A stored level for the form. Two older codes for "M2 Senior EM / Director" map to the current one. */
+export function formLevel(level) {
+  return ['M2_DIR', 'M2_SR_EM'].includes(level) ? 'M2_SENIOR_EM' : level || '';
+}
+
+/** A level as shown on People, or "Not set" (never an assumed one). */
+export function levelText(level) {
+  return level ? formLevel(level).replaceAll('_', ' ') : 'Not set';
+}
+
 function AdminPage({ onBackToChat }) {
   const [systemStatus, setSystemStatus] = useState(null);
   const [documents, setDocuments] = useState([]);
@@ -313,10 +323,10 @@ function AdminPage({ onBackToChat }) {
     jiraEmail: '',
     gcalEmail: '',
     notionName: '',
-    currentLevel: 'L4_MID',
-    targetLevel: 'L5_SENIOR',
+    currentLevel: '',
+    targetLevel: '',
     track: 'INDIVIDUAL_CONTRIBUTOR',
-    tenureMonths: 12,
+    tenureMonths: null,
   });
 
   // Admin PDF Ingestion State
@@ -1141,10 +1151,10 @@ function AdminPage({ onBackToChat }) {
       jiraEmail: '',
       gcalEmail: '',
       notionName: '',
-      currentLevel: 'L4_MID',
-      targetLevel: 'L5_SENIOR',
+      currentLevel: '',
+      targetLevel: '',
       track: 'INDIVIDUAL_CONTRIBUTOR',
-      tenureMonths: 12,
+      tenureMonths: null,
     });
     setAliasTagInput('');
     setEditingMember(null);
@@ -1161,10 +1171,10 @@ function AdminPage({ onBackToChat }) {
       jiraEmail: member.jiraEmail || '',
       gcalEmail: member.gcalEmail || '',
       notionName: member.notionName || '',
-      currentLevel: member.currentLevel || 'L4_MID',
-      targetLevel: member.targetLevel || 'L5_SENIOR',
+      currentLevel: formLevel(member.currentLevel),
+      targetLevel: formLevel(member.targetLevel),
       track: member.track || 'INDIVIDUAL_CONTRIBUTOR',
-      tenureMonths: member.tenureMonths || 12,
+      tenureMonths: member.tenureMonths ?? null,
     });
     setAliasTagInput('');
     setShowAddMemberModal(true);
@@ -1196,7 +1206,8 @@ function AdminPage({ onBackToChat }) {
       const payload = {
         ...memberForm,
         aliases: Array.isArray(memberForm.aliases) ? memberForm.aliases : [],
-        tenureMonths: Number(memberForm.tenureMonths || 12),
+        currentLevel: memberForm.currentLevel || null,
+        targetLevel: memberForm.targetLevel || null,
       };
 
       const url = editingMember?.id ? apiUrl(`/admin/team/${editingMember.id}`) : apiUrl('/admin/team');
@@ -1624,10 +1635,10 @@ function AdminPage({ onBackToChat }) {
                           <td className="td-level">
                             <div className="level-cell">
                               <span className={`level-badge ${isManager ? 'badge-em' : 'badge-ic'}`}>
-                                {member.currentLevel?.replace('_', ' ') || 'L4 MID'}
+                                {levelText(member.currentLevel)}
                               </span>
                               <span className="target-text">
-                                Target: {member.targetLevel?.replace('_', ' ') || 'L5 SENIOR'}
+                                Target: {levelText(member.targetLevel)}
                               </span>
                             </div>
                           </td>
@@ -1708,7 +1719,7 @@ function AdminPage({ onBackToChat }) {
                         </div>
                         <div className="member-badges">
                           <span className={`level-badge ${isManager ? 'badge-em' : 'badge-ic'}`}>
-                            {member.currentLevel?.replace('_', ' ') || 'L4 MID'}
+                            {levelText(member.currentLevel)}
                           </span>
                         </div>
                       </div>
@@ -1774,7 +1785,7 @@ function AdminPage({ onBackToChat }) {
                           {isManager ? 'Management Track' : 'IC Track'}
                         </span>
                         <span className="target-level-tag">
-                          Target: {member.targetLevel?.replace('_', ' ') || 'L5 SENIOR'}
+                          Target: {levelText(member.targetLevel)}
                         </span>
                       </div>
 
@@ -3211,33 +3222,37 @@ function AdminPage({ onBackToChat }) {
               {/* Section 3: Career Ladder & Competency Level */}
               <div className="form-grid-2">
                 <div className="form-group">
-                  <label>Current Seniority Level</label>
+                  <label htmlFor="member-current-level">Current Seniority Level</label>
                   <select
+                    id="member-current-level"
                     value={memberForm.currentLevel}
                     onChange={(e) => setMemberForm({ ...memberForm, currentLevel: e.target.value })}
                   >
+                    {!formLevel(editingMember?.currentLevel) && <option value="">Not set</option>}
                     <option value="L3_JUNIOR">L3 Junior Engineer</option>
                     <option value="L4_MID">L4 Mid-Level Engineer</option>
                     <option value="L5_SENIOR">L5 Senior Engineer</option>
                     <option value="L6_STAFF">L6 Staff Engineer</option>
                     <option value="L7_PRINCIPAL">L7 Principal Engineer</option>
                     <option value="M1_EM">M1 Engineering Manager</option>
-                    <option value="M2_SR_EM">M2 Senior EM / Director</option>
+                    <option value="M2_SENIOR_EM">M2 Senior EM / Director</option>
                   </select>
                 </div>
 
                 <div className="form-group">
-                  <label>Target / Promotion Goal</label>
+                  <label htmlFor="member-target-level">Target / Promotion Goal</label>
                   <select
+                    id="member-target-level"
                     value={memberForm.targetLevel}
                     onChange={(e) => setMemberForm({ ...memberForm, targetLevel: e.target.value })}
                   >
+                    {!formLevel(editingMember?.targetLevel) && <option value="">Not set</option>}
                     <option value="L4_MID">L4 Mid-Level Engineer</option>
                     <option value="L5_SENIOR">L5 Senior Engineer</option>
                     <option value="L6_STAFF">L6 Staff Engineer</option>
                     <option value="L7_PRINCIPAL">L7 Principal Engineer</option>
                     <option value="M1_EM">M1 Engineering Manager</option>
-                    <option value="M2_SR_EM">M2 Senior EM / Director</option>
+                    <option value="M2_SENIOR_EM">M2 Senior EM / Director</option>
                   </select>
                 </div>
               </div>

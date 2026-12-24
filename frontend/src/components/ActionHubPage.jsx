@@ -47,6 +47,7 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin }) {
   const [sopData, setSopData] = useState(null);
   const [teamMembers, setTeamMembers] = useState([]);
   const [slackChannels, setSlackChannels] = useState([]);
+  const [ownerName, setOwnerName] = useState('');
   
   const [isLoading, setIsLoading] = useState(true);
   const [isAuditing, setIsAuditing] = useState(false);
@@ -128,6 +129,14 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin }) {
     fetchActionData();
   }, [fetchActionData]);
 
+  useEffect(() => {
+    fetch(apiUrl('/admin/team/owner'))
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => setOwnerName(data?.owner?.displayName || ''))
+      .catch((err) => logger.warn('Failed to load the owner profile', { error: err.message }));
+  }, []);
+  const completedBy = ownerName || 'Signed-in owner';
+
   // Trigger Autonomous Audit
   const handleTriggerAudit = async () => {
     try {
@@ -178,7 +187,7 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin }) {
 
   const completeItem = async (item, notes) => {
     const { error } = await sendUpdate(`/actions/${item.id}`, 'PATCH', {
-      status: 'COMPLETED', resolutionNotes: notes, completedBy: 'Engineering Manager',
+      status: 'COMPLETED', resolutionNotes: notes, completedBy,
     });
     return error || null;
   };
@@ -238,7 +247,8 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin }) {
       actionIds: selectedActionIds,
       operation: 'status_update',
       status,
-      resolutionNotes: `Batch marked as ${status} by EM`,
+      resolutionNotes: `Batch marked as ${status}`,
+      completedBy,
       ...extra,
     });
     if (error) return error;

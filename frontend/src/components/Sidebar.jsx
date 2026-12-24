@@ -149,6 +149,14 @@ function Sidebar({
   onNewChat 
 }) {
   const [pendingActionsCount, setPendingActionsCount] = useState(0);
+  const [ownerName, setOwnerName] = useState('');
+
+  useEffect(() => {
+    fetch(apiUrl('/admin/team/owner'))
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => setOwnerName(data?.owner?.displayName || ''))
+      .catch((err) => logger.warn('Failed to load the owner profile', { error: err.message }));
+  }, []);
 
   useEffect(() => {
     fetch(apiUrl('/actions/summary'))
@@ -306,7 +314,7 @@ function Sidebar({
           <div className="user-info">
             <div className="user-avatar">👔</div>
             <div className="user-details">
-              <div className="user-name">Engineering Manager</div>
+              <div className="user-name">{ownerName || 'Signed in'}</div>
               <div className="user-status">TaskFlow AI Copilot</div>
             </div>
           </div>
