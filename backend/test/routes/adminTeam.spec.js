@@ -111,6 +111,15 @@ describe('Admin team sync runs on Temporal only (ADR-014)', () => {
     expect(spy).not.toHaveBeenCalled();
   });
 
+  it('returns the owner profile, or null when the owner is not known', async () => {
+    const owner = spyOn(identityService, 'getOwnerMember').and.resolveTo({ id: 'mem_1', displayName: 'Priya', email: 'priya@corp.io' });
+    expect((await request.get('/api/admin/team/owner')).body.owner).toEqual({ id: 'mem_1', displayName: 'Priya' });
+    owner.and.resolveTo(null);
+    const res = await request.get('/api/admin/team/owner');
+    expect(res.status).toBe(200);
+    expect(res.body.owner).toBeNull();
+  });
+
   it('returns 503 for the sync status when Temporal is not running', async () => {
     const res = await request.get('/api/admin/team/sync/status');
     expect(res.status).toBe(503);

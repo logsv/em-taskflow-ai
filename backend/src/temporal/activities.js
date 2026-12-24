@@ -9,6 +9,7 @@ import { jiraClient } from '../integrations/clients/JiraClient.js';
 import { notionClient } from '../integrations/clients/NotionClient.js';
 import databaseService from '../db/postgres.js';
 import settingsService from '../services/settingsService.js';
+import { isBotAccount, mergeRosterEntries } from '../services/identityService.js';
 import { info, warn } from '../utils/logger.js';
 import { swallow, recordHandledError } from '../core/safe.js';
 import { buildDoraResponse } from '../domain/dora.js';
@@ -49,7 +50,7 @@ export async function fetchGitHubTeamActivity(params = {}) {
   try {
     const contributors = await githubClient.getContributors(overrides);
     for (const c of contributors) {
-      if (c.login && !c.login.includes('[bot]')) {
+      if (c.login && !isBotAccount(c)) {
         members.push({
           displayName: c.login,
           githubUsername: c.login,
@@ -66,12 +67,13 @@ export async function fetchGitHubTeamActivity(params = {}) {
     for (const item of commits) {
       const author = item.author?.login || item.commit?.author?.name;
       const email = item.commit?.author?.email;
-      if (author && !author.includes('[bot]')) {
+      if (author && !isBotAccount({ ...item.author, email })) {
+        const login = item.author?.login || null;
         members.push({
           displayName: author,
           email: email && !email.includes('users.noreply') ? email : null,
-          githubUsername: author,
-          aliases: [author, `@${author}`],
+          githubUsername: login,
+          aliases: [author, login && `@${login}`].filter(Boolean),
         });
       }
     }
@@ -213,6 +215,8 @@ export async function fetchGoogleCalendarTeamActivity(params = {}) {
             members.push({
               displayName: att.displayName || att.email.split('@')[0],
               email: att.email,
+              gcalEmail: att.email,
+              calendarOnly: true,
               aliases: [att.displayName, att.email].filter(Boolean),
             });
           }
@@ -233,48 +237,6 @@ export const fetchGCalTeamActivity = fetchGoogleCalendarTeamActivity;
  */
 export async function reconcileAndPersistTeamActivity(params = {}) {
   const harvestResults = params.harvestResults || [];
-  const mergedMap = new Map();
-
-  for (const harvest of harvestResults) {
-    for (const m of harvest.members || []) {
-      const email = (m.email || '').toLowerCase().trim();
-      const name = (m.displayName || '').trim();
-      const key = email || name.toLowerCase();
-      if (!key) continue;
-
-      if (mergedMap.has(key)) {
-        const existing = mergedMap.get(key);
-        mergedMap.set(key, {
-          ...existing,
-          displayName: existing.displayName || name,
-          email: existing.email || email,
-          githubUsername: existing.githubUsername || m.githubUsername,
-          jiraEmail: existing.jiraEmail || m.jiraEmail,
-          jiraAccountId: existing.jiraAccountId || m.jiraAccountId,
-          gcalEmail: existing.gcalEmail || m.gcalEmail,
-          notionName: existing.notionName || m.notionName,
-          aliases: Array.from(new Set([...(existing.aliases || []), ...(m.aliases || [])])),
-        });
-      } else {
-        mergedMap.set(key, {
-          id: `mem_${key.replace(/[@.]/g, '_')}`,
-          displayName: name || 'Team Member',
-          email: email || null,
-          githubUsername: m.githubUsername,
-          jiraEmail: m.jiraEmail || email,
-          jiraAccountId: m.jiraAccountId,
-          gcalEmail: m.gcalEmail || email,
-          notionName: m.notionName || name,
-          aliases: m.aliases || [name],
-          // Levels and tenure are unknown until the owner enters them (no assumed defaults).
-          currentLevel: null,
-          targetLevel: null,
-          track: 'INDIVIDUAL_CONTRIBUTOR',
-          tenureMonths: null,
-        });
-      }
-    }
-  }
 
   // Ensure Primary Administrator & Lead Profile is included if configured
   const isDummyEmail = (email) => {
@@ -320,29 +282,30 @@ export async function reconcileAndPersistTeamActivity(params = {}) {
   const primaryGh = (rawGh && !isDummyOwner(rawGh)) ? rawGh : null;
   const primaryName = process.env.PRIMARY_ADMIN_NAME || process.env.EM_LEAD_NAME || (primaryGcal ? primaryGcal.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : (primaryGh || ''));
 
+  const entries = harvestResults.flatMap((h) => h.members || []);
   if (primaryGcal || primaryGh) {
-    const primaryKey = (primaryGcal || primaryGh).toLowerCase().trim();
-    if (!mergedMap.has(primaryKey)) {
-      mergedMap.set(primaryKey, {
-        id: `mem_${primaryKey.replace(/[@.]/g, '_')}`,
-        displayName: primaryName,
-        email: primaryGcal || '',
-        githubUsername: primaryGh || '',
-        jiraEmail: (process.env.JIRA_USER_EMAIL && !isDummyEmail(process.env.JIRA_USER_EMAIL)) ? process.env.JIRA_USER_EMAIL : (primaryGcal || ''),
-        jiraAccountId: process.env.JIRA_ACCOUNT_ID || '',
-        gcalEmail: primaryGcal || '',
-        notionName: primaryName,
-        currentLevel: 'M1_EM',
-        targetLevel: 'M2_DIR',
-        track: 'ENGINEERING_MANAGEMENT',
-        tenureMonths: 24,
-        aliases: [primaryName, primaryName.split(' ')[0], primaryGh, primaryGh ? `@${primaryGh}` : null, primaryGcal].filter(Boolean),
-      });
-    }
+    // Levels and tenure stay unknown until the owner enters them (no assumed defaults).
+    entries.unshift({
+      displayName: primaryName,
+      email: primaryGcal || null,
+      githubUsername: primaryGh || null,
+      jiraEmail: (process.env.JIRA_USER_EMAIL && !isDummyEmail(process.env.JIRA_USER_EMAIL)) ? process.env.JIRA_USER_EMAIL : primaryGcal,
+      jiraAccountId: process.env.JIRA_ACCOUNT_ID || null,
+      gcalEmail: primaryGcal || null,
+      notionName: primaryName,
+      track: 'ENGINEERING_MANAGEMENT',
+      aliases: [primaryName, primaryName.split(' ')[0], primaryGh, primaryGh ? `@${primaryGh}` : null, primaryGcal].filter(Boolean),
+    });
   }
 
+  const roster = await databaseService.getTeamMembers();
+  const members = mergeRosterEntries(entries, roster).map((m) => ({
+    ...m,
+    id: m.id || `mem_${(m.email || (m.githubUsername && `gh_${m.githubUsername}`) || m.jiraAccountId || m.displayName).toLowerCase().replace(/[^a-z0-9_-]/g, '_')}`,
+  }));
+
   let persistedCount = 0;
-  for (const member of mergedMap.values()) {
+  for (const member of members) {
     try {
       await databaseService.upsertTeamMember(member);
       persistedCount++;
@@ -351,13 +314,13 @@ export async function reconcileAndPersistTeamActivity(params = {}) {
     }
   }
 
-  info({ module: 'temporalActivities', action: 'reconcileAndPersistTeamActivity', persistedCount, totalFound: mergedMap.size }, `Reconciled & persisted ${persistedCount} team members into PostgreSQL`);
+  info({ module: 'temporalActivities', action: 'reconcileAndPersistTeamActivity', persistedCount, totalFound: members.length }, `Reconciled & persisted ${persistedCount} team members into PostgreSQL`);
   return {
     status: 'SUCCESS',
     success: true,
-    totalDiscovered: mergedMap.size,
+    totalDiscovered: members.length,
     persistedCount,
-    members: Array.from(mergedMap.values()),
+    members,
   };
 }
 
