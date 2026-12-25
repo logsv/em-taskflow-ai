@@ -37,4 +37,13 @@ describe('GET /admin/system-status Axiom entry', () => {
     expect(res.body.services.axiom).toEqual(jasmine.objectContaining({ status: 'not_configured', dataset: null }));
     expect(res.body.services.promptfoo.status).toBe('not_checked');
   });
+
+  it('reports whether Langfuse is set up, and never the keys', async () => {
+    Object.assign(process.env, { LANGFUSE_PUBLIC_KEY: '', LANGFUSE_SECRET_KEY: '' });
+    expect((await getStatus()).body.services.langfuse.status).toBe('not_configured');
+    Object.assign(process.env, { LANGFUSE_PUBLIC_KEY: 'pk-value', LANGFUSE_SECRET_KEY: 'sk-value' });
+    const res = await getStatus();
+    expect(res.body.services.langfuse.status).toBe('configured');
+    expect(res.text).not.toMatch(/pk-value|sk-value/);
+  });
 });

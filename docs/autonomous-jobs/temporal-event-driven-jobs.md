@@ -38,7 +38,7 @@ Located in [`services/python-ai-service/evaluation/scheduled_deep_benchmark.py`]
   - **1-Tool Constraint Verification**: Ensures SLM sub-agents invoke max 1 tool per step.
   - **Ragas Faithfulness & Answer Relevancy**: Grounded synthesis verification.
   - **EM Tau-Bench Trajectory Reliability**: Multi-turn dialogue state evaluation.
-- Outputs structured JSON reports to `reports/evaluations/benchmark_YYYYMMDD_HHMMSS.json` and syncs trace scores to Langfuse (`langfuse_db` on port 5433).
+- Outputs structured JSON reports to `reports/evaluations/benchmark_YYYYMMDD_HHMMSS.json` and sends the scores to Langfuse when `LANGFUSE_EVALS=true`.
 
 ---
 

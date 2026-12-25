@@ -4,7 +4,6 @@ Executes repeated stochastic simulations across EM personas to compute the pass^
 evaluating state transitions, policy adherence, and tool consistency.
 """
 
-import os
 import copy
 import logging
 from typing import Dict, Any, List, Optional
@@ -12,6 +11,7 @@ from evaluation.em_tau_bench.environment import EMTauEnvironment
 from evaluation.em_tau_bench.user_simulator import EMUserSimulator, PersonaType
 from evaluation.em_tau_bench.policy_oracle import PolicyOracle
 from evaluation.em_tau_bench.state_evaluator import StateEvaluator
+from evaluation.langfuse_scores import send_evaluation_scores
 
 logger = logging.getLogger("em_tau_bench.runner")
 
@@ -183,28 +183,11 @@ class EMTauBenchmarkRunner:
         }
 
         if sync_to_langfuse:
-            try:
-                from langfuse import Langfuse
-                host = os.getenv("LANGFUSE_HOST", "http://localhost:3001")
-                langfuse = Langfuse(
-                    public_key=os.getenv("LANGFUSE_PUBLIC_KEY"),
-                    secret_key=os.getenv("LANGFUSE_SECRET_KEY"),
-                    host=host,
-                )
-                langfuse.score(
-                    name=f"em_tau_bench_pass_{self.k_repeats}",
-                    value=float(pass_k_rate),
-                    comment=f"EM-τ-Bench Multi-Turn State Reliability (k={self.k_repeats})",
-                )
-                langfuse.score(
-                    name="em_tau_bench_policy_compliance",
-                    value=float(overall_avg_policy),
-                    comment="EM-τ-Bench Policy Compliance Score",
-                )
-                langfuse.flush()
-                logger.info("📊 Synced EM-τ-Bench scores to Langfuse!")
-            except Exception as e:
-                logger.warning(f"⚠️ Langfuse sync skipped for EM-τ-Bench: {e}")
+            send_evaluation_scores(
+                "em_tau_bench",
+                {f"em_tau_bench_pass_{self.k_repeats}": pass_k_rate, "em_tau_bench_policy_compliance": overall_avg_policy},
+                comment="EM-τ-Bench multi-turn reliability",
+            )
 
         return benchmark_summary
 

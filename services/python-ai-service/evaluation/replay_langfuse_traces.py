@@ -1,6 +1,6 @@
 """
 Offline Model Upgrade & Trace Replay Engine for EM TaskFlow AI
-Fetches historical traces from Langfuse DB, replays them against candidate and baseline models,
+Replays regression cases against candidate and baseline models,
 and executes side-by-side Pairwise Arena & DeepEval G-Eval comparisons.
 """
 
@@ -20,6 +20,7 @@ service_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if service_dir not in sys.path:
     sys.path.insert(0, service_dir)
 
+from evaluation.langfuse_scores import send_evaluation_scores
 from evaluation.llm_judge import LLMJudgeFactory
 from app.model_config import DEFAULT_LLM_MODEL
 
@@ -62,21 +63,7 @@ REPLAY_BENCHMARK_CASES = [
 
 
 def fetch_historical_traces_from_langfuse(limit: int = 50) -> List[Dict[str, Any]]:
-    """Fetches historical traces from Langfuse DB or falls back to golden regression set."""
-    traces = []
-    try:
-        from langfuse import Langfuse
-        host = os.getenv("LANGFUSE_HOST", "http://localhost:3001")
-        langfuse = Langfuse(
-            public_key=os.getenv("LANGFUSE_PUBLIC_KEY"),
-            secret_key=os.getenv("LANGFUSE_SECRET_KEY"),
-            host=host,
-        )
-        logger.info(f"🔍 Connected to Langfuse host: {host}")
-        # In a full deployment, fetch traces via Langfuse API: langfuse.get_traces(limit=limit)
-    except Exception as e:
-        logger.warning(f"⚠️ Could not fetch live traces directly from Langfuse: {e}")
-
+    """The regression cases to replay. Reading past traces from Langfuse is not implemented."""
     # Use robust benchmark regression cases
     return REPLAY_BENCHMARK_CASES
 
@@ -207,35 +194,12 @@ def replay_and_evaluate_traces(
     with open(latest_md_path, "w", encoding="utf-8") as f:
         f.write(md_content)
 
-    # Sync to Langfuse DB
-    try:
-        from langfuse import Langfuse
-        host = os.getenv("LANGFUSE_HOST", "http://localhost:3001")
-        langfuse = Langfuse(
-            public_key=os.getenv("LANGFUSE_PUBLIC_KEY"),
-            secret_key=os.getenv("LANGFUSE_SECRET_KEY"),
-            host=host,
-        )
-        trace = langfuse.trace(
-            name="offline_model_trace_replay",
-            user_id="model_upgrade_evaluator",
-            metadata={
-                "baseline_model": baseline_model,
-                "candidate_model": candidate_model,
-                "duration_seconds": duration_seconds,
-                "candidate_win_rate_pct": win_rate_candidate_pct,
-            },
-        )
-        langfuse.score(
-            trace_id=trace.id,
-            name="replay_candidate_win_rate",
-            value=float(win_rate_candidate_pct / 100.0),
-            comment="Pairwise Arena Candidate Win Rate",
-        )
-        langfuse.flush()
-        logger.info("🚀 Flushed Trace Replay report to Langfuse DB!")
-    except Exception as e:
-        logger.warning(f"⚠️ Langfuse sync skipped: {e}")
+    send_evaluation_scores(
+        "offline_model_trace_replay",
+        {"replay_candidate_win_rate": win_rate_candidate_pct / 100.0},
+        metadata={"baseline_model": baseline_model, "candidate_model": candidate_model, "duration_seconds": duration_seconds},
+        comment="Pairwise Arena Candidate Win Rate",
+    )
 
     logger.info("================================================================================")
     logger.info(f"🎉 Trace Replay Completed! Candidate Win Rate: {win_rate_candidate_pct}%")

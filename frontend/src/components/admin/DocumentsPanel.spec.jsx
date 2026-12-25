@@ -66,9 +66,10 @@ describe('Admin navigation', () => {
     expect(tabFromUrl('?tab=storage')).toBe('storage');
   });
 
-  it('links only to local services, except the Axiom log collector', () => {
+  it('links only to local services, except the Axiom log collector and Langfuse Cloud', () => {
+    const cloud = { axiom: 'app.axiom.co', langfuse: 'us.cloud.langfuse.com' };
     for (const { key, url } of SERVICE_CATALOG) {
-      expect(new URL(url).hostname).toBe(key === 'axiom' ? 'app.axiom.co' : '127.0.0.1');
+      expect(new URL(url).hostname).toBe(cloud[key] ?? '127.0.0.1');
     }
   });
 });

@@ -33,8 +33,6 @@
     <dict>
         <key>PATH</key>
         <string>/Users/logsv/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin</string>
-        <key>LANGFUSE_HOST</key>
-        <string>http://localhost:3001</string>
     </dict>
 
     <key>RunAtLoad</key>

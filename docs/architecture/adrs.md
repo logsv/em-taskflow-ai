@@ -8,7 +8,8 @@ This document records the foundational architectural decisions, rationale, and t
 - **Status**: Accepted
 - **Context**: Engineering managers process confidential engineering discussions, unreleased code, and personnel performance evaluations.
 - **Decision**: All inferences must execute locally against Ollama (`hermes3:8b`, `nomic-embed-text`). All external cloud API keys (OpenAI, Anthropic, Gemini) are disabled (`LLM_GOOGLE_ENABLED: false`, `LLM_OPENAI_ENABLED: false`).
-- **Consequences**: Zero corporate data leaves private network boundaries. Hardware requires minimum 8GB RAM.
+- **Consequences**: No model provider receives any data. Hardware requires minimum 8GB RAM.
+- **Exception (December 2026)**: tracing is optional. With Langfuse keys set, full prompts and answers go to Langfuse Cloud (US region, free plan) with credentials and email addresses masked; names and message text are not masked. It replaces the self-hosted Langfuse, whose current version needs ClickHouse, Redis and S3 storage. Without keys nothing is sent.
 
 ---
 
@@ -23,7 +24,7 @@ This document records the foundational architectural decisions, rationale, and t
 ## 📜 ADR-003: Database Per-Service Isolation
 - **Status**: Accepted
 - **Context**: Mixing RAG document embeddings, application sessions, workflow queue states, and analytical telemetry in a single database creates indexing contention and cross-domain pollution.
-- **Decision**: Separate databases into `taskflow_backend` (Express state), `taskflow_ai` (vector embeddings), `temporal` (workflow state), and `langfuse_db` (port 5433 on container `analytics-db`).
+- **Decision**: Separate databases into `taskflow_backend` (Express state), `taskflow_ai` (vector embeddings), and `temporal` (workflow state). Traces are kept outside, in Langfuse Cloud (see ADR-001).
 - **Consequences**: Strict domain boundaries. Telemetry failures can never crash or lock application tables.
 
 ---
@@ -138,7 +139,7 @@ This document records the foundational architectural decisions, rationale, and t
 - **Status**: Accepted
 - **Context**: Recurring jobs ran three different ways: the audit as a Temporal schedule, team sync and session cleanup as `setInterval` loops in the worker process, and the nightly eval as a macOS launchd job. Several actions also fell back to running their job inside the API or in a spawned process when Temporal was down, so a job could run twice, with different code, or without anyone seeing it.
 - **Decision**:
-  1. Every recurring job is a Temporal schedule listed in `backend/src/temporal/schedules.js`: `em-autonomous-audit-schedule` (`0 */4 * * *`), `team-sync-schedule` (`0 */6 * * *`, `teamAutoDiscoveryWorkflow`), `session-cleanup-schedule` (`0 3 * * *`, `sessionCleanupWorkflow`) and `trace-retention-schedule` (`30 3 * * *`, `traceRetentionWorkflow`). The Python service keeps `nightly-deep-benchmark-schedule`.
+  1. Every recurring job is a Temporal schedule listed in `backend/src/temporal/schedules.js`: `em-autonomous-audit-schedule` (`0 */4 * * *`), `team-sync-schedule` (`0 */6 * * *`, `teamAutoDiscoveryWorkflow`) and `session-cleanup-schedule` (`0 3 * * *`, `sessionCleanupWorkflow`). The Python service keeps `nightly-deep-benchmark-schedule`.
   2. The Node Temporal worker registers them at startup, updates a schedule whose cron changed (the cron is kept in the schedule's note, since Temporal stores cron expressions as calendars), and starts each job once so a restart does not wait a full interval.
   3. There are no `setInterval` jobs and no host crons. `runWorkers.js` starts only the Temporal worker.
   4. When Temporal is not running, actions that start background work return `DEPENDENCY_UNAVAILABLE` (HTTP 503) with a message saying so. They never run the job another way.

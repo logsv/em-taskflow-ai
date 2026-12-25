@@ -38,10 +38,10 @@ Background Temporal jobs run an autonomous "EM health audit" that produces actio
 | DB driver | `pg` ^8.13.1 | `backend/src/db/postgres.js:1` |
 | Cache | `ioredis` ^5.11.1; in-process `@huggingface/transformers` embeddings (`Xenova/multilingual-e5-large`) | `backend/src/cache/semanticCache.js`, `backend/src/llm/bgeEmbeddingsClient.js:4` |
 | Orchestration | Temporal (`@temporalio/*` ^1.11–1.22 Node; `temporalio==1.6.0` Python; server `temporalio/auto-setup:1.24.2`) | `docker-compose.yml:191` |
-| Telemetry | Langfuse (`langfuse`/`langfuse-langchain` ^3.35; server `langfuse/langfuse:2`), pino ^10 + `@axiomhq/pino`, Sentry, New Relic, optional OpenTelemetry | `backend/src/utils/tracer.js`, `backend/src/utils/logger.js` |
+| Telemetry | Langfuse Cloud (`@langfuse/*` 6, Python `langfuse` 5), pino ^10 + `@axiomhq/pino`, Sentry, New Relic, optional OpenTelemetry | `backend/src/utils/tracer.js`, `backend/src/utils/logger.js` |
 | Python AI service | Python ≥3.12, FastAPI 0.110, uvicorn 0.28, psycopg 3.1, PyMuPDF 1.23, flashrank 0.2.2, grpcio, deepeval, ragas, langchain-ollama | `services/python-ai-service/pyproject.toml` |
 | Frontend | **React ^19.1.0** (CLAUDE.md says 18), Vite ^8.1.5, `@assistant-ui/react` ^0.14.27 | `frontend/package.json` |
-| Storage | PostgreSQL 16 + pgvector (`pgvector/pgvector:pg16`), Redis 7-alpine, separate Postgres 16 for Langfuse | `docker-compose.yml:109,131,145` |
+| Storage | PostgreSQL 16 + pgvector (`pgvector/pgvector:pg16`), Redis 7-alpine | `docker-compose.yml:109,131,145` |
 | LLM | Ollama `hermes3:8b` (default). OpenAI/Anthropic/Google providers exist but are disabled by default | `backend/src/config.js:52-70` |
 | Docs | VitePress site in `docs/` | `docs/.vitepress/config.js`, `.github/workflows/deploy-docs.yml` |
 
@@ -189,7 +189,7 @@ flowchart LR
   BE -->|OpenAI-compatible /v1| OL[Ollama hermes3:8b]
   FA -->|/api/embeddings| OL
   H -->|axios| EXT[GitHub / Jira / Notion / Slack / GCal]
-  BE -. traces .-> LF[Langfuse :3001<br/>analytics-db :5433]
+  BE -. traces .-> LF[Langfuse Cloud]
   FA -. traces .-> LF
   BE -. errors/APM .-> OBS[Sentry / New Relic / Axiom]
 ```
@@ -481,7 +481,6 @@ Failure: if the timeout elapses the workflow returns `TIMED_OUT`. The Slack acti
 | Postgres `taskflow_backend` | Node `DatabaseService` | Sessions, threads, messages, feedback, settings, team, EM snapshots, audit/action items, plus a **legacy unused `pdf_chunks`** table |
 | Postgres `taskflow_ai` | Python `RAGDatabaseService` | `pdf_chunks` with `embedding vector(768)`, an HNSW cosine index and a GIN FTS index (`database.py:37-84`) |
 | Postgres `temporal` | Temporal auto-setup | Workflow state **(inferred: created by the auto-setup image, not by `init-databases.sql`)** |
-| Postgres `langfuse_db` (analytics-db :5433) | Langfuse | Traces/scores |
 | Redis | Node | `semcache:<domain>:<hash>` (semantic cache with TTL per domain, `semanticCache.js:14-26`), `thread:fact_matrix:<threadId>` (`sessionFactMatrix.js:8`) |
 | Process memory | Node | L1 exact cache, rate-limit buckets, admin job state, and in-memory fallbacks for every table (`db/postgres.js:10-18`) |
 | Disk | Node | `settings-backup.json` (contains plaintext secrets), multer upload dirs, `reports/evaluations/*.json` |

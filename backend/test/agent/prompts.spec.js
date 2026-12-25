@@ -54,8 +54,8 @@ describe('Agent Prompts', () => {
   it('publishes a prompt to Langfuse only when its text changed', async () => {
     const stored = new Map();
     const langfuse = {
-      getPromptStateless: async (name) => (stored.has(name) ? { fetchResult: 'success', data: stored.get(name) } : { fetchResult: 'failure', data: {} }),
-      createPrompt: async (body) => { stored.set(body.name, body); },
+      api: { prompts: { get: async (name) => { if (stored.has(name)) return stored.get(name); throw Object.assign(new Error('not found'), { statusCode: 404 }); } } },
+      prompt: { create: async (body) => { stored.set(body.name, body); } },
     };
     expect((await syncPromptsToLangfuse({ langfuse })).published).to.have.length(PROMPTS.length);
     expect((await syncPromptsToLangfuse({ langfuse })).published).to.deep.equal([]);

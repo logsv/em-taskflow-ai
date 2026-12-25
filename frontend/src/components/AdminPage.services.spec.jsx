@@ -15,7 +15,7 @@ describe('ServiceCatalog', () => {
   });
 
   it('puts a status dot only on services the backend probes', () => {
-    render(<ServiceCatalog services={{ langfuse: { status: 'online' }, adminer: { status: 'offline' }, temporal: { status: 'online' }, promptfoo: { status: 'not_checked' } }} />);
+    render(<ServiceCatalog services={{ langfuse: { status: 'configured' }, adminer: { status: 'offline' }, temporal: { status: 'online' }, promptfoo: { status: 'not_checked' } }} />);
     for (const key of PROBED) {
       expect(within(screen.getByTestId(`service-${key}`)).getByRole('img')).toBeInTheDocument();
     }
@@ -32,12 +32,12 @@ describe('ServiceCatalog', () => {
   });
 
   it('counts online services from the probe results', () => {
-    render(<ServiceCatalog services={{ langfuse: { status: 'online' }, adminer: { status: 'offline' }, temporal: { status: 'online' } }} />);
-    expect(screen.getByText('2 of 3 online')).toBeInTheDocument();
+    render(<ServiceCatalog services={{ langfuse: { status: 'configured' }, adminer: { status: 'offline' }, temporal: { status: 'online' } }} />);
+    expect(screen.getByText('1 of 2 online')).toBeInTheDocument();
   });
 
   it('says whether Axiom log shipping is set up, without claiming it is online', () => {
-    const { rerender } = render(<ServiceCatalog services={{ langfuse: { status: 'online' }, axiom: { status: 'configured', dataset: 'my-logs' } }} />);
+    const { rerender } = render(<ServiceCatalog services={{ temporal: { status: 'online' }, axiom: { status: 'configured', dataset: 'my-logs' } }} />);
     const card = within(screen.getByTestId('service-axiom'));
     expect(card.getByText('Log shipping set up · dataset my-logs')).toBeInTheDocument();
     expect(card.queryByRole('img')).toBeNull();
@@ -47,6 +47,15 @@ describe('ServiceCatalog', () => {
     expect(card.getByText(/^Not set up/)).toBeInTheDocument();
     rerender(<ServiceCatalog services={undefined} />);
     expect(card.queryByText(/set up/)).toBeNull();
+  });
+
+  it('says whether Langfuse tracing is set up and links to the cloud', () => {
+    const { rerender } = render(<ServiceCatalog services={{ langfuse: { status: 'configured' } }} />);
+    const card = within(screen.getByTestId('service-langfuse'));
+    expect(card.getByText('Tracing set up')).toBeInTheDocument();
+    expect(card.getByRole('link')).toHaveAttribute('href', 'https://us.cloud.langfuse.com');
+    rerender(<ServiceCatalog services={{ langfuse: { status: 'not_configured' } }} />);
+    expect(card.getByText(/^Not set up/)).toBeInTheDocument();
   });
 
   it('claims nothing before the probes answer', () => {
@@ -59,8 +68,8 @@ describe('ServiceCatalog', () => {
 describe('storageCheckText', () => {
   it('reports a real check, and "Not checked" when there is none', () => {
     expect(storageCheckText('up', 'PostgreSQL 16')).toBe('PostgreSQL 16 (Connected)');
-    expect(storageCheckText('down', 'Langfuse DB')).toBe('Langfuse DB (Unavailable)');
-    expect(storageCheckText(undefined, 'Langfuse DB')).toBe('Langfuse DB (Not checked)');
+    expect(storageCheckText('down', 'Vector store')).toBe('Vector store (Unavailable)');
+    expect(storageCheckText(undefined, 'Vector store')).toBe('Vector store (Not checked)');
   });
 });
 
@@ -70,16 +79,19 @@ describe('SystemStatusDrawer', () => {
   it('does not call the databases up just because the API answered', () => {
     open({ status: 'online' });
     expect(screen.getByText('taskflow_backend (Not checked)')).toBeInTheDocument();
-    expect(screen.getByText('langfuse_db (Not checked)')).toBeInTheDocument();
     expect(screen.getByText('taskflow_ai (Not checked)')).toBeInTheDocument();
     expect(screen.queryByText(/\(Up\)/)).toBeNull();
   });
 
   it('shows real check results when the backend sends them', () => {
-    open({ status: 'online', health: { details: { database: 'up', analyticsDb: 'down' } }, rag: { ready: true } });
+    open({ status: 'online', health: { details: { database: 'up' } }, rag: { ready: true } });
     expect(screen.getByText('taskflow_backend (Up)')).toBeInTheDocument();
-    expect(screen.getByText('langfuse_db (Unavailable)')).toBeInTheDocument();
     expect(screen.getByText('taskflow_ai (3 docs)')).toBeInTheDocument();
+  });
+
+  it('shows a database that is down as unavailable', () => {
+    open({ status: 'online', health: { details: { database: 'down' } } });
+    expect(screen.getByText('taskflow_backend (Unavailable)')).toBeInTheDocument();
   });
 
   it('claims no agent activity and links Adminer without a username', () => {

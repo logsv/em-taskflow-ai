@@ -2,6 +2,9 @@ import sinon from 'sinon';
 import { seedAllTestData } from './fixtures/seedTestData.js';
 
 process.env.NODE_ENV = 'test';
+// Empty, not deleted: dotenv would fill a missing key from .env. Tests never send to the real Langfuse.
+process.env.LANGFUSE_PUBLIC_KEY = '';
+process.env.LANGFUSE_SECRET_KEY = '';
 process.env.DATABASE_URL = 'postgresql://taskflow:taskflow@localhost:5432/taskflow_test';
 
 jasmine.DEFAULT_TIMEOUT_INTERVAL = 30000;

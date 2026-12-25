@@ -135,7 +135,7 @@ describe('FeedbackApplicationService', () => {
     });
 
     const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
-    const ingestionCalls = (fetchStub) => fetchStub.getCalls().filter((c) => String(c.args[0]).includes('/api/public/ingestion'));
+    const scoreCalls = (fetchStub) => fetchStub.getCalls().filter((c) => String(c.args[0]).includes('/api/public/scores'));
 
     it('skips the Langfuse export and still succeeds when Langfuse is unreachable', async () => {
       const fetchStub = sandbox.stub(globalThis, 'fetch').rejects(
@@ -148,7 +148,7 @@ describe('FeedbackApplicationService', () => {
 
       expect(res.status).toBe('success');
       expect(fetchStub.calledWith('http://langfuse:3000/api/public/health')).toBeTrue();
-      expect(ingestionCalls(fetchStub).length).toBe(0);
+      expect(scoreCalls(fetchStub).length).toBe(0);
     });
 
     it('exports the score to Langfuse when it is reachable', async () => {
@@ -158,7 +158,7 @@ describe('FeedbackApplicationService', () => {
       await service.submitFeedback({ payload: { traceId: 'trace_y', score: 'thumbs_down' } });
       await settle();
 
-      expect(ingestionCalls(fetchStub).length).toBeGreaterThan(0);
+      expect(scoreCalls(fetchStub).length).toBeGreaterThan(0);
     });
 
     it('does not create a trace for feedback on an answer that has none', async () => {
@@ -169,7 +169,7 @@ describe('FeedbackApplicationService', () => {
       await settle();
 
       expect(res.feedbackId).toBe('fb_3');
-      expect(ingestionCalls(fetchStub).length).toBe(0);
+      expect(scoreCalls(fetchStub).length).toBe(0);
     });
   });
 });

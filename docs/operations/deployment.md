@@ -13,8 +13,6 @@ services:
   em-taskflow-frontend:      # React SPA / Nginx (Port 3000)
   em-taskflow-postgres:      # PostgreSQL 16 pgvector (Port 5432)
   em-taskflow-redis:         # Redis 7 Alpine (Port 6379)
-  em-taskflow-analytics-db:  # Langfuse Postgres (Port 5433)
-  em-taskflow-langfuse:      # Langfuse Web UI (Port 3001)
   em-taskflow-adminer:       # Adminer DB Explorer (Port 8080)
   em-taskflow-temporal:      # Temporal Server (Port 7233)
   em-taskflow-temporal-ui:   # Temporal Web UI (Port 8233)

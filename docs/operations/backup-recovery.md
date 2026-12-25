@@ -18,12 +18,6 @@ docker exec em-taskflow-postgres pg_dump -U taskflow -d taskflow_ai -F c -b -v -
 docker cp em-taskflow-postgres:/tmp/taskflow_ai.dump ./backups/
 ```
 
-### 3. Backup Analytics Database (`langfuse_db`)
-```bash
-docker exec em-taskflow-analytics-db pg_dump -U langfuse -d langfuse_db -F c -b -v -f /tmp/langfuse_db.dump
-docker cp em-taskflow-analytics-db:/tmp/langfuse_db.dump ./backups/
-```
-
 ---
 
 ## 🔄 Restore Procedures

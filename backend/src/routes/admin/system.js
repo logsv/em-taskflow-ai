@@ -13,6 +13,7 @@ import { getSemanticCacheStats } from '../../cache/semanticCache.js';
 import { cacheInvalidator } from '../../cache/cacheInvalidator.js';
 import { DEFAULT_CHAT_MODEL } from '../../llm/models.js';
 import { sendError } from '../../middleware/errorHandler.js';
+import { resolveLangfuseBaseUrl } from '../../utils/tracer.js';
 
 const router = express.Router();
 
@@ -62,6 +63,17 @@ function axiomService({ AXIOM_TOKEN, AXIOM_DATASET } = process.env) {
   };
 }
 
+/** Whether this process sends traces to Langfuse. Never includes the keys; delivery is not checked. */
+function langfuseService({ LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY } = process.env) {
+  return {
+    url: resolveLangfuseBaseUrl(),
+    name: 'Langfuse Traces',
+    description: 'Chat traces, prompts and feedback scores',
+    isCloud: true,
+    status: LANGFUSE_PUBLIC_KEY && LANGFUSE_SECRET_KEY ? 'configured' : 'not_configured',
+  };
+}
+
 // System Status Overview with live service probing
 router.get('/system-status', async (req, res) => {
   try {
@@ -70,7 +82,7 @@ router.get('/system-status', async (req, res) => {
     const ragStatus = await ragService.getStatus();
 
     const services = {
-      langfuse: { url: 'http://localhost:3001', probeUrl: 'http://langfuse:3000', name: 'Langfuse Traces & Evals', description: 'Central Observability, Traces & LLM Evaluation Dashboard' },
+      langfuse: langfuseService(),
       promptfoo: { url: 'https://www.promptfoo.app', probeUrl: 'https://www.promptfoo.app', name: 'Promptfoo Managed Cloud', description: 'Promptfoo Managed Cloud & Evaluation Hub (emtaskflow-ai)', isCloud: true, status: 'not_checked' },
       temporal: { url: 'http://localhost:8233', probeUrl: 'http://temporal-ui:8080', name: 'Temporal Web UI', description: 'Durable Workflow Execution Dashboard' },
       adminer: { url: 'http://localhost:8080', probeUrl: 'http://adminer:8080', name: 'Adminer DB Manager', description: 'PostgreSQL Database Explorer' },

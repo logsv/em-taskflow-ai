@@ -39,7 +39,6 @@ flowchart TD
         DB_Backend[("🐘 taskflow_backend<br/>app state")]:::storage
         DB_AI[("🤖 taskflow_ai<br/>RAG vectors")]:::storage
         DB_Temporal[("⏳ temporal")]:::storage
-        DB_Langfuse[("📊 langfuse_db<br/>port 5433")]:::storage
     end
 ```
 
@@ -58,7 +57,7 @@ flowchart TD
    - **Integration-only domains** (`jira`, `github`, `notion`, `calendar`, `slack`): the [LangGraph supervisor](./langgraph-supervisor.md) hands off to read-only integration workers.
    - Otherwise a RAG probe, or a neutral "could not gather tool-backed evidence" answer when tools were required.
 7. **Summary agent** (`agent/summaryAgent.js`, ADR-011): for the capability pipeline and the supervisor, one local LLM call writes a single answer from the deterministic draft and the tools' data. Every figure must appear in that evidence or the question; otherwise, or if the model is slow or down, the draft is shown unchanged. Cached-data notices, unverified-figure warnings and the "Not included" list are kept word for word.
-8. **Telemetry**: Langfuse traces and structured logs are written without blocking or failing the request.
+8. **Telemetry**: Langfuse Cloud traces and structured logs are written without blocking or failing the request.
 
 ---
 

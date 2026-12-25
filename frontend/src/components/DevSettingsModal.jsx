@@ -182,7 +182,7 @@ export default function DevSettingsModal({
               </button>
 
               <a
-                href="http://localhost:3000"
+                href="https://us.cloud.langfuse.com"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="dev-portal-card"
@@ -190,7 +190,7 @@ export default function DevSettingsModal({
                 <span className="dev-portal-icon">📊</span>
                 <div className="dev-portal-text">
                   <strong>Langfuse Observability</strong>
-                  <span>Trace graphs, LLM latency & token telemetry (Port 3000)</span>
+                  <span>Trace graphs, LLM latency & token telemetry</span>
                 </div>
                 <span className="dev-portal-arrow">↗</span>
               </a>

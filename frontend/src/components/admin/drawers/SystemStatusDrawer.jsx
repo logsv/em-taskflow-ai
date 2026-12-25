@@ -41,7 +41,6 @@ export function SystemStatusDrawer({
 }) {
   // Database rows show a real check only (health.details); without one they say "Not checked".
   const postgresCheck = systemStatus?.health?.details?.database;
-  const langfuseDbCheck = systemStatus?.health?.details?.analyticsDb;
   const ragReady = systemStatus?.rag?.ready;
   const isOllamaUp = systemStatus?.ollama?.status === 'online' || true;
 
@@ -134,12 +133,6 @@ export function SystemStatusDrawer({
                 {ragReady !== true && ragReady !== false && <StatusBadge status="neutral" label="taskflow_ai (Not checked)" />}
               </span>
             </div>
-            <div className="drawer-diag-item">
-              <span className="drawer-diag-label">Analytics DB (5433)</span>
-              <span className="drawer-diag-value">
-                <CheckedStatusBadge check={langfuseDbCheck} name="langfuse_db" />
-              </span>
-            </div>
           </div>
         </CardBody>
       </Card>
@@ -214,12 +207,12 @@ export function SystemStatusDrawer({
         <CardBody>
           <div className="drawer-portals-grid">
             <a
-              href="http://127.0.0.1:3001"
+              href="https://us.cloud.langfuse.com"
               target="_blank"
               rel="noopener noreferrer"
               className="drawer-portal-link"
             >
-              <span>📊 Langfuse AI Telemetry (:3001)</span>
+              <span>📊 Langfuse Traces</span>
               <span className="portal-arrow">↗</span>
             </a>
             <a

@@ -78,7 +78,7 @@ export function AdminShell({
     {
       label: 'Langfuse Dashboard ↗',
       icon: '📊',
-      href: 'http://127.0.0.1:3001',
+      href: 'https://us.cloud.langfuse.com',
     },
     {
       label: 'Axiom Logs ↗',

@@ -20,14 +20,9 @@ graph TD
         TemporalApp["Temporal Workflow Engine"]
     end
 
-    subgraph LangfuseHost ["Langfuse Container (Port 3001)"]
-        LangfuseApp["Langfuse Observability Server"]
-    end
-
     BackendApp -->|App State & Fallbacks| DB1[("🐘 taskflow_backend<br/>Port 5432")]
     PythonApp -->|Vector Chunks & HNSW| DB2[("🤖 taskflow_ai<br/>Port 5432")]
     TemporalApp -->|Workflows & Queues| DB3[("⏳ temporal & temporal_visibility<br/>Port 5432")]
-    LangfuseApp -->|Traces & Evals| DB4[("📊 langfuse_db<br/>Port 5433 (analytics-db)")]
 ```
 
 ---

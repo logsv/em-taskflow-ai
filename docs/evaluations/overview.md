@@ -30,7 +30,7 @@ EM TaskFlow AI implements an enterprise evaluation framework to continuously ben
              ┌──────────────────────────┴──────────────────────────┐
              ▼                                                     ▼
   [ Local Git Pre-Push Hook ]                              [ Shadow Telemetry Worker ]
-  (.git/hooks/pre-push)                                    (5% trace sampling to langfuse_db)
+  (.git/hooks/pre-push)                                    (5% trace sampling to Langfuse)
 ```
 
 ---

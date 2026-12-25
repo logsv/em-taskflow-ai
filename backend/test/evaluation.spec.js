@@ -23,14 +23,16 @@ describe('Enterprise Evaluation Framework Strategies', () => {
   });
 
   describe('Langfuse dataset sync', () => {
-    /** Keeps items like Langfuse does: createDatasetItem upserts by id. */
+    /** Keeps items like Langfuse does: createItem upserts by id. */
     const fakeLangfuse = () => {
       const items = new Map();
       return {
         items,
-        createDataset: async () => {},
-        getDataset: async (datasetName) => ({ items: [...items.values()].filter((i) => i.datasetName === datasetName) }),
-        createDatasetItem: async (item) => { items.set(item.id, { ...items.get(item.id), ...item }); },
+        api: { datasets: { create: async () => {} } },
+        dataset: {
+          get: async (datasetName) => ({ items: [...items.values()].filter((i) => i.datasetName === datasetName) }),
+          createItem: async (item) => { items.set(item.id, { ...items.get(item.id), ...item }); },
+        },
       };
     };
     const golden = (id, query) => ({ eval_id: id, user_query: query, domain_category: 'multi_agent', expected_domains: ['dora'], is_rag_appropriate: false });
@@ -57,7 +59,7 @@ describe('Enterprise Evaluation Framework Strategies', () => {
     });
 
     it('reports a failure instead of claiming success', async () => {
-      const langfuse = { ...fakeLangfuse(), getDataset: async () => { throw new Error('Langfuse is down'); } };
+      const langfuse = { ...fakeLangfuse(), dataset: { get: async () => { throw new Error('Langfuse is down'); } } };
       const result = await sync(langfuse, []);
       expect(result.success).toBeFalse();
       expect(result.message).toContain('Langfuse is down');
