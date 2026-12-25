@@ -11,6 +11,9 @@ import os
 os.environ.setdefault("DEEPEVAL_TELEMETRY_OPT_OUT", "YES")
 os.environ.setdefault("OTEL_ENABLED", "false")
 
+# Set before any app import: the service reads it when the module loads, so a fixture is too late.
+os.environ["POSTGRES_DB"] = "taskflow_ai_test"
+
 # Add service root directory to sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 

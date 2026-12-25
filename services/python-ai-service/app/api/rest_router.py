@@ -90,6 +90,8 @@ def search_rag(req: SearchApiRequest):
 
     candidates = db_service.hybrid_search(req.query, top_k=req.top_k * 3, filter_filename=req.filter_filename or "")
     results = reranker.rerank(req.query, candidates, top_n=req.top_k * 2)
+    similarity = {c["id"]: c.get("similarity") for c in candidates}
+    results = [{**r, "similarity": similarity.get(r["id"])} for r in results]
 
     # Maximal Marginal Relevance (MMR) deduplication to prune redundant chunks
     deduped = []
