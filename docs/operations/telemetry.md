@@ -23,6 +23,7 @@ Each chat request is one trace. Model calls, domain tools (with the Jira, GitHub
 - **Add a step**: wrap the function with `traced(describe, fn)` from `backend/src/utils/tracer.js`, or `@trace_observation("name")` in Python. No other code is needed: the current trace comes from the request context.
 - **Follow a request**: logs carry `requestId` and `traceId`; the trace has the same `requestId` in its metadata.
 - **Contents**: full prompts and answers, with credentials masked.
+- **Prompts**: each model call records `promptName` and `promptFingerprint`. `npm run eval:sync-prompts` publishes the prompts in `backend/src/agent/prompts.js` to Langfuse with the same name, and the fingerprint in the version's config. Edits made in Langfuse do not change the app and are replaced by the next sync.
 - **Keys**: set `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` in the root `.env` as well as `backend/.env`; the Python container reads only the root file.
 - **Retention**: the worker deletes traces, with their steps and scores, after `LANGFUSE_RETENTION_DAYS` (default 5). This includes traces of evaluation runs. Outside Docker, set `LANGFUSE_DATABASE_URL` to turn it on.
 

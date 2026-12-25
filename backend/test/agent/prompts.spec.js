@@ -5,9 +5,11 @@ import {
   peopleAgentPromptTemplate,
   deliveryAgentPromptTemplate,
   supervisorAgentPromptTemplate,
-  ragEnhancementTemplate,
-  ragStreamEnhancementTemplate
+  DIRECT_ANSWER_PROMPT,
+  PROMPTS,
+  usedPrompt,
 } from '../../src/agent/prompts.js';
+import { syncPromptsToLangfuse } from '../../evaluation/sync-prompts-to-langfuse.js';
 
 describe('Agent Prompts', () => {
   it('should render DORA agent prompt correctly', async () => {
@@ -40,16 +42,38 @@ describe('Agent Prompts', () => {
     expect(systemMessage.content).to.include('You are a supervisor agent');
   });
 
-  it('should render RAG enhancement template correctly', async () => {
-    const result = await ragEnhancementTemplate.format({ context: 'test context', question: 'test question' });
-    expect(result).to.include('Context from documents:');
-    expect(result).to.include('test context');
-    expect(result).to.include('test question');
+  it('names every known prompt from the messages a model call sends', () => {
+    for (const { name, text, fingerprint } of PROMPTS) {
+      const sent = `${text.replace(/\{\w+\}/g, 'filled in')}\n\nMore context`;
+      expect(usedPrompt([{ content: sent }]), name).to.deep.equal({ promptName: name, promptFingerprint: fingerprint });
+    }
+    expect(usedPrompt([{ content: 'Some other prompt' }])).to.deep.equal({});
+    expect(usedPrompt(undefined)).to.deep.equal({});
   });
 
-  it('should render RAG stream enhancement template correctly', async () => {
-    const result = await ragStreamEnhancementTemplate.format({ context: 'test context', question: 'test question' });
-    expect(result).to.include('Context: test context');
-    expect(result).to.include('User question: test question');
+  it('publishes a prompt to Langfuse only when its text changed', async () => {
+    const stored = new Map();
+    const langfuse = {
+      getPromptStateless: async (name) => (stored.has(name) ? { fetchResult: 'success', data: stored.get(name) } : { fetchResult: 'failure', data: {} }),
+      createPrompt: async (body) => { stored.set(body.name, body); },
+    };
+    expect((await syncPromptsToLangfuse({ langfuse })).published).to.have.length(PROMPTS.length);
+    expect((await syncPromptsToLangfuse({ langfuse })).published).to.deep.equal([]);
+
+    stored.get('direct-answer').prompt = 'edited in Langfuse';
+    expect((await syncPromptsToLangfuse({ langfuse })).published).to.deep.equal(['direct-answer']);
+    expect(stored.get('direct-answer').prompt).to.equal(DIRECT_ANSWER_PROMPT);
+  });
+
+  it('returns an error when the Langfuse keys are missing instead of stopping the process', async () => {
+    const saved = process.env.LANGFUSE_PUBLIC_KEY;
+    delete process.env.LANGFUSE_PUBLIC_KEY;
+    try {
+      const result = await syncPromptsToLangfuse();
+      expect(result.success).to.equal(false);
+      expect(result.error).to.include('credentials missing');
+    } finally {
+      if (saved !== undefined) process.env.LANGFUSE_PUBLIC_KEY = saved;
+    }
   });
 });

@@ -20,6 +20,7 @@ import { buildAttachmentContext } from './attachmentContext.js';
 import { threadContextFor, standaloneSearchQuery } from './threadContext.js';
 import { findEngineerName } from './preRouterRewriter.js';
 import { whichEngineerQuestion } from '../agent/baseAgent.js';
+import { DIRECT_ANSWER_PROMPT } from "../agent/prompts.js";
 
 const VALID_DOMAINS = new Set([
   "dora", "delivery", "sbi", "people", "sprint", "retro", "roadmap", "okr", "sop", "critic",
@@ -926,7 +927,7 @@ export class LangGraphAgentService {
     const callbacks = getTracerCallbacks(options);
     
     const systemInstructions = [
-      "You are an expert Engineering Management AI assistant. Answer the user's question clearly, thoroughly, and concisely using the conversation history context where relevant.",
+      DIRECT_ANSWER_PROMPT,
     ];
 
     const inputMessages = [];

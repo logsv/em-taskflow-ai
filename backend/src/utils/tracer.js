@@ -4,6 +4,7 @@ import { CallbackHandler as LangfuseCallbackHandler } from 'langfuse-langchain';
 import { trace as otelTrace, context as otelContext } from '@opentelemetry/api';
 import { info, warn, maskSecrets, requestContext, runWithRequestContext } from './logger.js';
 import { swallow, recordHandledError } from '../core/safe.js';
+import { usedPrompt } from '../agent/prompts.js';
 
 let langfuseClientInstance = null;
 
@@ -154,6 +155,13 @@ export function getLangfuseClient() {
   return langfuseClientInstance;
 }
 
+/** Adds the prompt's name and fingerprint to every LangChain model call it records. */
+class PromptAwareCallbackHandler extends LangfuseCallbackHandler {
+  handleChatModelStart(llm, messages, runId, parentRunId, extraParams, tags, metadata, name) {
+    return super.handleChatModelStart(llm, messages, runId, parentRunId, extraParams, tags, { ...metadata, ...usedPrompt(messages?.[0]) }, name);
+  }
+}
+
 /**
  * Creates an End-to-End Root Request Trace across Langfuse
  * and returns the root trace alongside bound LangChain CallbackHandlers.
@@ -182,7 +190,7 @@ export function createEndToEndTrace(options = {}) {
         metadata: { requestId: requestContext.getStore()?.requestId, ...options.metadata },
       });
 
-      const handler = new LangfuseCallbackHandler({ root: trace });
+      const handler = new PromptAwareCallbackHandler({ root: trace });
       callbacks = [handler];
       options.trace = trace;
       options.tracerCallbacks = callbacks;
@@ -316,7 +324,7 @@ export function getTracerCallbacks(options = {}) {
   }
   if (options.trace) {
     try {
-      const handler = new LangfuseCallbackHandler({ root: options.trace });
+      const handler = new PromptAwareCallbackHandler({ root: options.trace });
       const res = [handler];
       options.tracerCallbacks = res;
       return res;
@@ -329,7 +337,7 @@ export function getTracerCallbacks(options = {}) {
     if (langfuseKey && !isLangfuseUnavailable()) {
       const baseUrl = resolveLangfuseBaseUrl();
       const sessionId = options.sessionId || options.threadId || (options.options && options.options.threadId) || undefined;
-      callbacks.push(new LangfuseCallbackHandler({
+      callbacks.push(new PromptAwareCallbackHandler({
         publicKey: process.env.LANGFUSE_PUBLIC_KEY,
         secretKey: process.env.LANGFUSE_SECRET_KEY,
         baseUrl,

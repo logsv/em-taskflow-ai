@@ -23,6 +23,7 @@ import { AppError, classifyError } from '../core/errors.js';
 import { incCounter } from '../core/metrics.js';
 import { info, warn } from '../utils/logger.js';
 import { traced } from '../utils/tracer.js';
+import { usedPrompt } from '../agent/prompts.js';
 
 /** Lower number = higher priority in the limiter. */
 const TASK_PRIORITY = { plan: 1, verify: 2, compose: 3, rag_answer: 3, summarize: 6 };
@@ -150,6 +151,7 @@ export async function llmCall({ task, messages, schema = null, temperature, maxT
       name: `llm_${task}`,
       model: r.model,
       input: payload.messages,
+      metadata: usedPrompt(payload.messages),
       modelParameters: { temperature: payload.temperature, think: String(payload.think) },
       outcome: ({ content, usage = {} }) => ({
         output: content,

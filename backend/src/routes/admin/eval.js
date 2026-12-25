@@ -261,18 +261,13 @@ router.post('/eval/sync-datasets', async (req, res) => {
   }
 });
 
-// POST /eval/sync-prompts - Sync System Prompts into Langfuse Prompt Management
+// POST /eval/sync-prompts - Publish the prompts in src/agent/prompts.js to Langfuse
 router.post('/eval/sync-prompts', async (req, res) => {
   try {
-    const { syncPromptsToLangfuse, PROMPTS_REGISTRY } = await import('../../../evaluation/sync-prompts-to-langfuse.js');
-    const syncedCount = await syncPromptsToLangfuse();
-    res.json({
-      success: true,
-      message: `Successfully synchronized ${syncedCount}/${PROMPTS_REGISTRY.length} prompts to Langfuse Prompt Management!`,
-      syncedCount,
-      totalPrompts: PROMPTS_REGISTRY.length,
-      requestId: req.requestId,
-    });
+    const { syncPromptsToLangfuse } = await import('../../../evaluation/sync-prompts-to-langfuse.js');
+    const result = await syncPromptsToLangfuse();
+    if (result.error) return res.status(400).json({ error: result.error, requestId: req.requestId });
+    res.json({ ...result, ...(result.success ? {} : { error: result.message }), requestId: req.requestId });
   } catch (error) {
     return sendError(req, res, error, 'Failed to sync prompts to Langfuse');
   }
