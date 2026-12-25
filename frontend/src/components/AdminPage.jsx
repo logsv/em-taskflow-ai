@@ -165,6 +165,13 @@ export function OAuthConnectPanel({
   );
 }
 
+/** Whether log shipping is set up on the backend. Nothing checks that logs arrive, so it is not "online". */
+export function axiomSetupText(service) {
+  if (service?.status === 'configured') return `Log shipping set up · dataset ${service.dataset}`;
+  if (service?.status === 'not_configured') return 'Not set up: add AXIOM_TOKEN and AXIOM_DATASET';
+  return null;
+}
+
 /**
  * External tools linked from Admin → Operations. `checked` marks the ones the backend probes
  * (GET /admin/system-status → services); only those get a status dot. The rest are plain links:
@@ -172,6 +179,7 @@ export function OAuthConnectPanel({
  */
 export const SERVICE_CATALOG = [
   { key: 'langfuse', checked: true, cardClass: 'card-langfuse', icon: '📊', title: 'Langfuse AI Telemetry', url: 'http://127.0.0.1:3001', href: 'http://127.0.0.1:3001', cta: 'Launch Langfuse Dashboard ↗', desc: 'Multi-agent LangGraph traces, prompt execution latency, token cost metrics, and user feedback logs.' },
+  { key: 'axiom', checked: false, cardClass: 'card-axiom', icon: '📜', title: 'Axiom Logs', url: 'https://app.axiom.co', href: 'https://app.axiom.co', cta: 'Open Axiom ↗', desc: 'Search backend, worker and Python AI service logs. Filter by `requestId` or `traceId` to follow one chat.', setupText: axiomSetupText },
   { key: 'adminer', checked: true, cardClass: 'card-db', icon: '🗄️', title: 'Adminer (Postgres Explorer)', url: 'http://127.0.0.1:8080', href: 'http://127.0.0.1:8080/', cta: 'Launch Postgres Explorer ↗', desc: 'Browse PostgreSQL tables (`pdf_chunks`, `github_issues`). Sign in with the database credentials from your environment.' },
   { key: 'temporal', checked: true, cardClass: 'card-temporal', icon: '⏳', title: 'Temporal Web UI', url: 'http://127.0.0.1:8233', href: 'http://127.0.0.1:8233', cta: 'Launch Temporal UI ↗', desc: 'Durable workflow execution dashboard for tracking RAG document ingestion activities, retries, and execution DAGs.' },
   { key: 'swagger', checked: false, cardClass: 'card-docs', icon: '⚡', title: 'Swagger API Explorer', url: 'http://127.0.0.1:4000/api/docs', href: '/api/docs', cta: 'Launch Swagger Explorer ↗', desc: 'Interactive OpenAPI 3.1 REST API test explorer for testing chat, sessions, DORA, and MCP integration endpoints.' },
@@ -195,7 +203,7 @@ export function ServiceCatalog({ services }) {
       <div className="section-header">
         <div>
           <h2>Services</h2>
-          <p className="section-subdesc">Local tools for logs, traces and the database.</p>
+          <p className="section-subdesc">Tools for logs, traces and the database.</p>
         </div>
         {probed.length > 0 && (
           <span className="section-badge">{onlineCount} of {probed.length} online</span>
@@ -204,6 +212,7 @@ export function ServiceCatalog({ services }) {
       <div className="service-grid">
         {SERVICE_CATALOG.map((svc) => {
           const status = svc.checked ? probedStatus(services, svc.key) : null;
+          const setupText = svc.setupText?.(services?.[svc.key]);
           return (
             <div key={svc.key} className={`service-card ${svc.cardClass}`} data-testid={`service-${svc.key}`}>
               <div className="card-top">
@@ -219,6 +228,7 @@ export function ServiceCatalog({ services }) {
               </div>
               <h3>{svc.title}</h3>
               <p className="service-url">{svc.url}</p>
+              {setupText && <p className="service-desc">{setupText}</p>}
               <p className="service-desc">{svc.desc}</p>
               <a href={svc.href} target="_blank" rel="noopener noreferrer" className="launch-btn">
                 {svc.cta}
