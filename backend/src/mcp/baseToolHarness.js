@@ -2,7 +2,7 @@ import { tool } from '@langchain/core/tools';
 import { z } from 'zod';
 import config, { getAgentConfig, getMcpConfig } from '../config.js';
 import { info, warn, error } from '../utils/logger.js';
-import { createSpan } from '../utils/tracer.js';
+import { traced } from '../utils/tracer.js';
 import { provenanceFor, outcomeFrom, REDIS_CACHE_TIER } from '../core/types.js';
 import { incCounter } from '../core/metrics.js';
 import { saveToolResult, readToolResult } from '../cache/toolResultCache.js';
@@ -109,6 +109,11 @@ export function labelSnapshots(provenance, summary) {
   return `${summary}\n\n${notes.map((n) => `> 🕒 ${n}`).join('\n')}`;
 }
 
+const toolOutcome = (result) => ({
+  output: result,
+  error: result.status === 'FAILED' ? new Error(result.data?.error || 'Tool failed') : undefined,
+});
+
 /**
  * Creates a 3-tier deterministic tool harness with feature flag checks and multi-source parallel execution.
  */
@@ -123,8 +128,7 @@ export function createDeterministicToolHarness({
   computeMath = async (sourceResults) => sourceResults,
 }) {
   const createdTool = tool(
-    async (inputArgs) => {
-      const toolSpan = createSpan(null, `tool_${name}`, inputArgs);
+    traced((input) => ({ name: `tool_${name}`, input, outcome: toolOutcome }), async (inputArgs) => {
       const startTime = Date.now();
       const agentConfig = getAgentConfig() || {};
       const mcpConfig = getMcpConfig() || {};
@@ -142,7 +146,6 @@ export function createDeterministicToolHarness({
           message: `The '${name}' domain harness is currently disabled by system feature flags.`,
           data: null,
         };
-        toolSpan.end({ output: disabledResult });
         return disabledResult;
       }
 
@@ -157,7 +160,6 @@ export function createDeterministicToolHarness({
           message: 'Conceptual mode requested. Tool execution skipped.',
           data: null,
         };
-        toolSpan.end({ output: skippedResult });
         return skippedResult;
       }
 
@@ -276,10 +278,8 @@ export function createDeterministicToolHarness({
         data: finalPayload,
       };
 
-      toolSpan.end({ output: resultPayload, metadata: { executionTimeMs } });
-
       return resultPayload;
-    },
+    }),
     {
       name,
       description,

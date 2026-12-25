@@ -1,5 +1,5 @@
 import feedbackRepository from '../../persistence/feedback/FeedbackRepository.js';
-import { resolveLangfuseBaseUrl, checkLangfuseReachable } from '../../utils/tracer.js';
+import { checkLangfuseReachable, getLangfuseClient } from '../../utils/tracer.js';
 import { info, warn } from '../../utils/logger.js';
 
 export class FeedbackApplicationService {
@@ -9,7 +9,6 @@ export class FeedbackApplicationService {
 
   async submitFeedback({ payload, sessionContext = null, requestId = null }) {
     const { messageId, threadId, traceId, score, comment } = payload;
-    const targetTraceId = traceId || threadId || sessionContext?.threadId || null;
 
     const feedback = await this.feedbackRepo.createFeedback({
       sessionId: sessionContext?.sessionId || null,
@@ -23,49 +22,30 @@ export class FeedbackApplicationService {
       },
     });
 
-    if (targetTraceId && process.env.LANGFUSE_PUBLIC_KEY) {
+    // Only the trace the answer came from: a score on any other ID would be a trace of its own.
+    if (traceId && process.env.LANGFUSE_PUBLIC_KEY) {
       // Non-blocking telemetry as mandated by AGENTS.md Rule of Zero-Downtime Telemetry.
       // Skipped while Langfuse is unreachable, so the SDK never prints network stack traces.
       checkLangfuseReachable().then(async (reachable) => {
         if (!reachable) return;
-        const { Langfuse } = await import('langfuse');
-        const baseUrl = resolveLangfuseBaseUrl();
-        const langfuse = new Langfuse({
-          publicKey: process.env.LANGFUSE_PUBLIC_KEY,
-          secretKey: process.env.LANGFUSE_SECRET_KEY,
-          baseUrl,
-          flushAt: 1,
-          flushInterval: 1000,
-        });
+        const langfuse = getLangfuseClient();
+        if (!langfuse) return;
 
         const numericScore = typeof score === 'number' 
           ? score 
           : (score === 'thumbs_up' || score === 'like' || score === 1 || score === '1' ? 1.0 : 0.0);
 
-        // Ensure parent trace is registered in Langfuse so trace/score navigation in UI never errors with Not Found
-        langfuse.trace({
-          id: targetTraceId,
-          name: 'user_conversation_feedback',
-          sessionId: sessionContext?.sessionId || threadId || undefined,
-          userId: sessionContext?.userId || undefined,
-          metadata: {
-            messageId,
-            threadId,
-            requestId,
-          },
-        });
-
         langfuse.score({
-          traceId: targetTraceId,
+          traceId,
           name: 'user_feedback',
           value: numericScore,
           comment: comment || (numericScore === 1.0 ? 'Thumbs Up' : 'Thumbs Down'),
         });
         return langfuse.flushAsync().then(() => {
-          info({ module: 'feedback', action: 'submitFeedback', targetTraceId, numericScore }, `Langfuse feedback score (${numericScore}) logged successfully for trace`);
+          info({ module: 'feedback', action: 'submitFeedback', traceId, numericScore }, `Langfuse feedback score (${numericScore}) logged successfully for trace`);
         });
       }).catch((err) => {
-        warn({ module: 'feedback', action: 'submitFeedbackFallback', targetTraceId, err }, 'Failed to submit feedback to Langfuse');
+        warn({ module: 'feedback', action: 'submitFeedbackFallback', traceId, err }, 'Failed to submit feedback to Langfuse');
       });
     }
 

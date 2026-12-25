@@ -1,5 +1,6 @@
 import { createDeterministicToolHarness, commonHarnessSchema } from '../../src/mcp/baseToolHarness.js';
 import config from '../../src/config.js';
+import { runWithRequestContext } from '../../src/utils/logger.js';
 
 describe('Phase 2 Infrastructure Specs: Deterministic Tool Harness & 3-Tier Fallback', () => {
   it('should export commonHarnessSchema with default values', () => {
@@ -185,5 +186,18 @@ describe('Phase 2 Infrastructure Specs: Deterministic Tool Harness & 3-Tier Fall
       expect(res.data.error).toBe('Math computation failed');
     });
   });
-});
 
+  it('records the tool run on the trace of the current request', async () => {
+    const ended = [];
+    const trace = { span: jasmine.createSpy('span').and.returnValue({ end: (data) => ended.push(data) }) };
+    const harness = createDeterministicToolHarness({
+      name: 'traced_tool',
+      description: 'Traced tool',
+      directApiExecutors: { default: async () => ({ n: 1 }) },
+      computeMath: async () => { throw new Error('bad figures'); },
+    });
+    await runWithRequestContext({ trace }, () => harness.invoke({}));
+    expect(trace.span.calls.mostRecent().args[0].name).toBe('tool_traced_tool');
+    expect(ended[0]).toEqual(jasmine.objectContaining({ level: 'ERROR', statusMessage: 'bad figures' }));
+  });
+});

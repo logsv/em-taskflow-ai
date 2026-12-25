@@ -11,7 +11,7 @@ import { runCapabilityPipeline } from "../pipeline/capabilityPipeline.js";
 import { listCapabilities, requiredIntegrations } from "../capabilities/registry.js";
 import { checkIntegrationAccess, describeBlockedIntegrations } from "../mcp/integrationAuth.js";
 import { applyFigureCheck, evidenceTextsFromDocs } from "../pipeline/verifier.js";
-import { getTracerCallbacks, createEndToEndTrace, createSpan, flushTracerCallbacks } from "../utils/tracer.js";
+import { getTracerCallbacks, tracedRequest } from "../utils/tracer.js";
 import { info, warn, error } from "../utils/logger.js";
 import { hasKeyword } from "../utils/keywords.js";
 import { swallow, recordHandledError } from '../core/safe.js';
@@ -133,6 +133,10 @@ export class LangGraphAgentService {
   }
 
   async processQuery(userQuery, options = {}) {
+    return tracedRequest(userQuery, options, () => this.answerQuery(userQuery, options));
+  }
+
+  async answerQuery(userQuery, options) {
     if (!this.initialized) {
       await this.initialize();
     }
@@ -141,18 +145,7 @@ export class LangGraphAgentService {
     this.runtimeMetrics.totalQueries += 1;
     const startTime = Date.now();
 
-    // Create Root Request Trace for End-to-End Langfuse Observability
-    const { trace, callbacks } = createEndToEndTrace({
-      name: `Chat Request: "${(userQuery || '').slice(0, 40)}"`,
-      query: userQuery,
-      sessionId: options.sessionId || options.threadId || "default_session",
-      userId: options.userId || undefined,
-      tags: options.tags || ["em-taskflow", "chat-api"],
-    });
-    if (trace) {
-      options.trace = trace;
-      options.tracerCallbacks = callbacks;
-    }
+    const trace = options.trace || null;
     options.messages = Array.isArray(options.messages) ? options.messages : (Array.isArray(options.history) ? options.history : []);
 
     const runtime = getRuntimeConfig();
@@ -290,7 +283,7 @@ export class LangGraphAgentService {
     const executionTime = Date.now() - startTime;
     const successGates = this.computeSuccessGates(routerRuntime.successGates || {});
 
-    // Finalize Langfuse root trace output and flush asynchronously (non-blocking)
+    // Finalize Langfuse root trace output (tracedRequest flushes it)
     if (trace && typeof trace.update === "function") {
       try {
         trace.update({
@@ -316,8 +309,6 @@ export class LangGraphAgentService {
         options.otelSpan.end();
       } catch (_err) { recordHandledError('services.agentService.processQuery', _err); }
     }
-
-    flushTracerCallbacks(getTracerCallbacks(options)).catch(swallow('services.agentService.processQuery'));
 
     info("Agent query execution completed", {
       threadId: options.threadId || null,

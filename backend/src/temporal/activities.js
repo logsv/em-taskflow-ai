@@ -4,6 +4,7 @@
  */
 
 import axios from 'axios';
+import pg from 'pg';
 import { githubClient } from '../integrations/clients/GitHubClient.js';
 import { jiraClient } from '../integrations/clients/JiraClient.js';
 import { notionClient } from '../integrations/clients/NotionClient.js';
@@ -999,5 +1000,44 @@ export async function purgeInactiveSessionsActivity({ db = databaseService, cfg 
   } catch (err) {
     recordHandledError('temporal.activities.purgeInactiveSessions', err);
     return { purgedSessions: 0, error: err.message };
+  }
+}
+
+/** Children first, so an interrupted run never leaves rows without their trace. */
+const EXPIRED_TRACES = "SELECT id FROM traces WHERE timestamp < (now() AT TIME ZONE 'utc') - make_interval(days => $1)";
+const TRACE_CHILD_TABLES = ['observation_media', 'trace_media', 'scores', 'observations'];
+
+/**
+ * Delete Langfuse traces, with their observations and scores, older than LANGFUSE_RETENTION_DAYS
+ * (default 5). Runs from the daily `trace-retention-schedule`. Langfuse v2 has no API for deleting
+ * traces, so this uses its database. A failure is recorded and reported, not thrown.
+ * @param {{ env?: object, createClient?: Function }} [params] test seams
+ */
+export async function purgeExpiredTracesActivity({ env = process.env, createClient = (connectionString) => new pg.Client({ connectionString, connectionTimeoutMillis: 5000 }) } = {}) {
+  if (!env.LANGFUSE_DATABASE_URL) return { purgedTraces: 0, disabled: true };
+  const days = Number(env.LANGFUSE_RETENTION_DAYS || 5);
+  if (!Number.isInteger(days) || days < 1) {
+    const err = new Error('LANGFUSE_RETENTION_DAYS must be a whole number of at least 1');
+    recordHandledError('temporal.activities.purgeExpiredTraces', err);
+    return { purgedTraces: 0, error: err.message };
+  }
+
+  const client = createClient(env.LANGFUSE_DATABASE_URL);
+  try {
+    await client.connect();
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
+    for (const table of TRACE_CHILD_TABLES) {
+      await client.query(`DELETE FROM ${table} WHERE trace_id IN (${EXPIRED_TRACES})`, [days]);
+    }
+    const { rowCount } = await client.query(`DELETE FROM traces WHERE id IN (${EXPIRED_TRACES})`, [days]);
+    await client.query('COMMIT');
+    info({ module: 'temporalActivities', action: 'purgeExpiredTraces', days, purgedTraces: rowCount }, 'Trace retention completed');
+    return { purgedTraces: rowCount };
+  } catch (err) {
+    // Closing the connection below rolls an open transaction back.
+    recordHandledError('temporal.activities.purgeExpiredTraces', err);
+    return { purgedTraces: 0, error: err.message };
+  } finally {
+    await client.end().catch(swallow('temporal.activities.purgeExpiredTraces.close'));
   }
 }

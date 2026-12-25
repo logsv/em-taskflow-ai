@@ -9,7 +9,10 @@ import {
   flushTracerCallbacks,
   getLangfuseClient,
   resetLangfuseHealth,
+  traced,
+  tracedRequest,
 } from '../../src/utils/tracer.js';
+import { runWithRequestContext } from '../../src/utils/logger.js';
 import { getCounter, resetMetrics } from '../../src/core/metrics.js';
 
 describe('Tracer Utility', () => {
@@ -129,10 +132,60 @@ describe('Tracer Utility', () => {
       expect(callbacks.length).toBe(1);
     });
 
+    it('returns the trace ID with the answer and marks a failed request on its trace', async () => {
+      sandbox.stub(globalThis, 'fetch').callsFake(async () => new Response('{}', { status: 200 }));
+      const options = {};
+      const res = await tracedRequest('q', options, async () => ({ answer: 'a', meta: { executionTime: 1 } }));
+      expect(res.meta).toEqual({ executionTime: 1, traceId: options.trace.id });
+
+      const failed = {};
+      let event;
+      await expectAsync(tracedRequest('q', failed, async () => {
+        event = sandbox.spy(failed.trace, 'event');
+        throw new Error('model down');
+      })).toBeRejectedWithError('model down');
+      expect(event.firstCall.args[0]).toEqual({ name: 'request_failed', level: 'ERROR', statusMessage: 'model down' });
+    });
+
     it('returns no flush for empty callbacks without probing', async () => {
       const fetchStub = sandbox.stub(globalThis, 'fetch');
       expect(await flushTracerCallbacks(undefined)).toBe(false);
       expect(fetchStub.called).toBeFalse();
     });
+  });
+
+  describe('traced', () => {
+    const fakeTrace = () => {
+      const ended = [];
+      const start = () => ({ end: (data) => ended.push(data) });
+      return { ended, span: sinon.spy(start), generation: sinon.spy(start) };
+    };
+
+    it('records input and output on the trace of the current request', async () => {
+      const trace = fakeTrace();
+      const add = traced((a) => ({ name: 'add', input: { a } }), async (a) => a + 1);
+      expect(await runWithRequestContext({ trace }, () => add(1))).toBe(2);
+      expect(trace.span.firstCall.args[0]).toEqual({ name: 'add', input: { a: 1 } });
+      expect(trace.ended).toEqual([{ output: 2 }]);
+    });
+
+    it('records the error and rethrows it', async () => {
+      const trace = fakeTrace();
+      const fail = traced(() => ({ name: 'fail' }), async () => { throw new Error('no data'); });
+      await expectAsync(runWithRequestContext({ trace }, fail)).toBeRejectedWithError('no data');
+      expect(trace.ended).toEqual([{ level: 'ERROR', statusMessage: 'no data' }]);
+    });
+
+    it('runs the function normally without a trace, or when Langfuse throws', async () => {
+      const fn = traced(() => ({ name: 'x' }), async () => 'ok');
+      expect(await fn()).toBe('ok');
+      expect(await runWithRequestContext({ trace: { span: () => { throw new Error('sdk'); } } }, fn)).toBe('ok');
+    });
+  });
+
+  it('runs a request unchanged when tracing is off', async () => {
+    delete process.env.LANGFUSE_PUBLIC_KEY;
+    const response = { answer: 'a', meta: { executionTime: 1 } };
+    expect(await tracedRequest('q', {}, async () => response)).toBe(response);
   });
 });

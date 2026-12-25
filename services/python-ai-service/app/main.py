@@ -17,7 +17,7 @@ import psycopg
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from app.telemetry.json_logger import setup_json_logging
+from app.telemetry.json_logger import request_context, setup_json_logging
 
 setup_json_logging(logging.INFO)
 logger = logging.getLogger("app.main")
@@ -58,6 +58,17 @@ if os.environ.get("OTEL_ENABLED") != "false":
         logger.warning(f"OpenTelemetry FastAPI attachment warning: {e}")
 
 app.include_router(api_router)
+
+
+@app.middleware("http")
+async def attach_request_context(request: Request, call_next):
+    """Logs and spans of this request carry the backend's request and trace ID."""
+    ids = {"requestId": request.headers.get("x-request-id"), "traceId": request.headers.get("x-trace-id")}
+    token = request_context.set({k: v[:100] for k, v in ids.items() if v})
+    try:
+        return await call_next(request)
+    finally:
+        request_context.reset(token)
 
 
 @app.exception_handler(psycopg.Error)

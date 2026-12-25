@@ -1,5 +1,6 @@
-import { createRateLimiter } from '../../src/middleware/hardening.js';
+import { attachRequestContext, createRateLimiter } from '../../src/middleware/hardening.js';
 import config from '../../src/config.js';
+import { requestContext } from '../../src/utils/logger.js';
 
 describe('Request limit', () => {
   const TOKEN = 'rate-limit-test-token-000000000000';
@@ -24,5 +25,15 @@ describe('Request limit', () => {
     expect(allowed(200, {})).toBe(120);
     expect(allowed(200, { authorization: 'Bearer wrong' })).toBe(0);
     expect(allowed(700, { authorization: `Bearer ${TOKEN}` })).toBe(600);
+  });
+});
+
+describe('Request context', () => {
+  it('makes the request ID available to everything the request runs', () => {
+    const req = {};
+    let seen;
+    attachRequestContext(req, { setHeader() {} }, () => { seen = requestContext.getStore().requestId; });
+    expect(seen).toBe(req.requestId);
+    expect(requestContext.getStore()).toBeUndefined();
   });
 });

@@ -20,6 +20,8 @@ services:
       AXIOM_TOKEN: ${AXIOM_TOKEN:-}
       AXIOM_DATASET: ${AXIOM_DATASET:-}
       AXIOM_EDGE: ${AXIOM_EDGE:-}
+      # OpenTelemetry export is off unless a collector runs at OTEL_EXPORTER_OTLP_ENDPOINT.
+      OTEL_ENABLED: ${OTEL_ENABLED:-false}
       ENVIRONMENT: ${ENVIRONMENT:-development}
       APP_VERSION: ${APP_VERSION:-em-taskflow-python-ai@1.0.0}
       PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION: python
@@ -123,6 +125,9 @@ services:
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       MCP_GITHUB_ENABLED: "true"
       LANGFUSE_HOST: ${LANGFUSE_HOST:-http://langfuse:3000}
+      # The worker deletes traces older than this every day (trace-retention-schedule).
+      LANGFUSE_DATABASE_URL: ${LANGFUSE_DATABASE_URL:-postgresql://langfuse:langfuse@analytics-db:5432/langfuse_db}
+      LANGFUSE_RETENTION_DAYS: ${LANGFUSE_RETENTION_DAYS:-5}
       AXIOM_TOKEN: ${AXIOM_TOKEN:-}
       AXIOM_DATASET: ${AXIOM_DATASET:-}
       AXIOM_EDGE: ${AXIOM_EDGE:-}

@@ -2,10 +2,13 @@ import fs from 'fs';
 import { Langfuse } from 'langfuse';
 import { CallbackHandler as LangfuseCallbackHandler } from 'langfuse-langchain';
 import { trace as otelTrace, context as otelContext } from '@opentelemetry/api';
-import { info, warn } from './logger.js';
+import { info, warn, maskSecrets, requestContext, runWithRequestContext } from './logger.js';
 import { swallow, recordHandledError } from '../core/safe.js';
 
 let langfuseClientInstance = null;
+
+/** Langfuse stores full prompts and answers; credentials are masked before they leave the process. */
+const mask = ({ data }) => maskSecrets(data);
 
 /**
  * Auto-detects if execution is running inside a Docker container environment.
@@ -145,6 +148,7 @@ export function getLangfuseClient() {
       publicKey: process.env.LANGFUSE_PUBLIC_KEY,
       secretKey: process.env.LANGFUSE_SECRET_KEY,
       baseUrl,
+      mask,
     });
   }
   return langfuseClientInstance;
@@ -175,7 +179,7 @@ export function createEndToEndTrace(options = {}) {
         userId,
         tags: options.tags || ['em-taskflow', 'end-to-end'],
         input: options.query ? { query: options.query } : options.input,
-        metadata: options.metadata || {},
+        metadata: { requestId: requestContext.getStore()?.requestId, ...options.metadata },
       });
 
       const handler = new LangfuseCallbackHandler({ root: trace });
@@ -220,6 +224,74 @@ export function createSpan(parent, name, input = {}) {
   };
 }
 
+const errorFields = (err) => (err ? { level: 'ERROR', statusMessage: String(maskSecrets(err.message || String(err))) } : {});
+
+/** Starts an observation on the current trace; returns the function that ends it. Never throws. */
+function startObservation(describe, args) {
+  try {
+    const { type = 'span', outcome = (output) => ({ output }), ...body } = describe(...args);
+    // A model call outside a request (e.g. a background summary) becomes a trace of its own.
+    const parent = requestContext.getStore()?.trace || (type === 'generation' ? getLangfuseClient() : null);
+    const observation = parent?.[type](body);
+    return (result, err) => {
+      try {
+        const { error = err, ...fields } = err ? {} : outcome(result);
+        observation?.end({ ...fields, ...errorFields(error) });
+      } catch (e) { recordHandledError('utils.tracer.traced', e); }
+    };
+  } catch (e) {
+    recordHandledError('utils.tracer.traced', e);
+    return () => {};
+  }
+}
+
+/**
+ * Decorator: records each call of `fn` (input, output, time, error) on the current request's trace.
+ * @param {(...args) => { name: string, input?: any, type?: 'span'|'generation', outcome?: (result) => { output?: any, usage?: object, error?: Error } }} describe
+ * @param {Function} fn
+ */
+export function traced(describe, fn) {
+  return async (...args) => {
+    const end = startObservation(describe, args);
+    try {
+      const result = await fn(...args);
+      end(result);
+      return result;
+    } catch (err) {
+      end(null, err);
+      throw err;
+    }
+  };
+}
+
+/**
+ * Runs one chat request inside its own trace, so everything `traced` in it is recorded there.
+ * The response's meta gets the trace ID; a failure is marked on the trace and rethrown.
+ */
+export async function tracedRequest(query, options, fn) {
+  const { trace, callbacks } = createEndToEndTrace({
+    name: `Chat Request: "${(query || '').slice(0, 40)}"`,
+    query,
+    sessionId: options.sessionId || options.threadId || 'default_session',
+    userId: options.userId || undefined,
+    tags: options.tags || ['em-taskflow', 'chat-api'],
+  });
+  if (!trace) return fn();
+  Object.assign(options, { trace, tracerCallbacks: callbacks });
+  try {
+    const response = await runWithRequestContext({ trace }, fn);
+    return { ...response, meta: { ...response.meta, traceId: trace.id } };
+  } catch (err) {
+    try {
+      trace.update({ output: { error: errorFields(err).statusMessage, code: err?.code } });
+      trace.event({ name: 'request_failed', ...errorFields(err) });
+    } catch (e) { recordHandledError('utils.tracer.tracedRequest', e); }
+    throw err;
+  } finally {
+    flushTracerCallbacks(callbacks).catch(swallow('utils.tracer.tracedRequest'));
+  }
+}
+
 /**
  * Centralized tracer callback factory for LangChain and LangGraph telemetry.
  * 
@@ -249,6 +321,7 @@ export function getTracerCallbacks(options = {}) {
         publicKey: process.env.LANGFUSE_PUBLIC_KEY,
         secretKey: process.env.LANGFUSE_SECRET_KEY,
         baseUrl,
+        mask,
         sessionId: sessionId ? String(sessionId) : undefined,
         userId: options.userId || 'anonymous',
         tags: options.tags || ['em-taskflow'],

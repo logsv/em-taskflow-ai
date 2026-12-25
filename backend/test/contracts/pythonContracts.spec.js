@@ -7,6 +7,8 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { buildShadowEvalPayload } from '../../src/application/chat/ChatApplicationService.js';
+import { attachRequestHeaders } from '../../src/pythonAi/client.js';
+import { runWithRequestContext } from '../../src/utils/logger.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROUTER = path.resolve(__dirname, '../../../services/python-ai-service/app/api/rest_router.py');
@@ -45,5 +47,15 @@ describe('Node ↔ Python AI service contracts', () => {
     expect(Object.keys(rerank).sort()).toEqual(['candidate_chunks', 'query', 'top_n']);
     const candidate = pydanticFields('CandidateItem');
     expect(Object.keys(candidate).sort()).toEqual(['chunk_index', 'content', 'filename', 'id']);
+  });
+});
+
+describe('Request and trace ID headers', () => {
+  const headersFor = (url) => runWithRequestContext({ requestId: 'req_1', trace: { id: 'tr_1' } }, () => attachRequestHeaders({ url, headers: {} }).headers);
+
+  it('are sent to the Python service and to no other host', () => {
+    const python = process.env.PYTHON_AI_SERVICE_URL || 'http://localhost:8000';
+    expect(headersFor(`${python}/api/v1/rag/search`)).toEqual({ 'x-request-id': 'req_1', 'x-trace-id': 'tr_1' });
+    expect(headersFor('https://api.github.com/user')).toEqual({});
   });
 });

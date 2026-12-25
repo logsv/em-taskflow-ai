@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import pino from 'pino';
 import { loadDotenv } from '../core/dotenvLoad.js';
 
@@ -6,6 +7,33 @@ loadDotenv();
 
 // Fields that must not leave the machine: client IPs and credentials.
 const PRIVATE_KEYS = /^(ip|remoteAddress|auth|(access|refresh|id|bot)?[-_]?token)$|authorization|cookie|password|secret|api[-_]?key/i;
+
+// Credentials written inside free text: Authorization values and well-known token formats.
+const SECRET_TEXT = /\b(Bearer)\s+[\w.~+/-]{16,}=*|\b(?:xa[ap]t|xox[abeprs]|gh[pousr]|github_pat|ntn|secret|sk|pk)[-_](?=[\w-]*\d)[\w-]{20,}/g;
+
+/**
+ * What the current request is, for everything that runs inside it: { requestId, trace }.
+ * Log lines carry its request and trace ID; tracer.js attaches spans to its trace.
+ */
+export const requestContext = new AsyncLocalStorage();
+
+/** Run `fn` with `values` added to the current request context. */
+export function runWithRequestContext(values, fn) {
+  return requestContext.run({ ...requestContext.getStore(), ...values }, fn);
+}
+
+function maskSecretText(text) {
+  return text.replace(SECRET_TEXT, (match, scheme) => (scheme ? `${scheme} ***` : '***'));
+}
+
+/** Copy of a value with credentials masked, by field name and by token format. */
+export function maskSecrets(value) {
+  if (value === undefined) return undefined;
+  return JSON.parse(JSON.stringify(value), (key, v) => {
+    if (PRIVATE_KEYS.test(key)) return '***';
+    return typeof v === 'string' ? maskSecretText(v) : v;
+  });
+}
 
 /** Drop the query string of every URL or path in a text (it can carry OAuth codes and search text). */
 function stripQueryStrings(text) {
@@ -22,7 +50,7 @@ export function redactLogLine(line) {
     if (PRIVATE_KEYS.test(key)) return undefined;
     // Axios errors carry the whole request, including its headers and body.
     if (key === 'config' && value?.headers) return { method: value.method, url: value.url };
-    return typeof value === 'string' ? stripQueryStrings(value) : value;
+    return typeof value === 'string' ? maskSecretText(stripQueryStrings(value)) : value;
   });
   return `${JSON.stringify(redacted)}\n`;
 }
@@ -76,6 +104,10 @@ const pinoLogger = pino(
     level,
     timestamp: pino.stdTimeFunctions.isoTime,
     base: { service: 'em-taskflow-backend' },
+    mixin() {
+      const { requestId, trace } = requestContext.getStore() || {};
+      return { ...(requestId ? { requestId } : {}), ...(trace?.id ? { traceId: trace.id } : {}) };
+    },
   },
   axiomStream
     ? pino.multistream([{ level, stream: pino.destination(1) }, { level, stream: axiomStream }])
