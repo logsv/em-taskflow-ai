@@ -16,6 +16,11 @@ export default function AuthGate({ children }) {
   const checkStatus = useCallback(async () => {
     try {
       const res = await fetch(apiUrl('/auth/status'), { credentials: 'include' });
+      if (res.status === 429) {
+        setMessage('Too many requests in a short time. Wait a minute, then try again.');
+        setState('error');
+        return;
+      }
       if (!res.ok) throw new Error(`Status check failed (${res.status})`);
       const data = await res.json();
       setState(!data.authEnabled || data.authenticated ? 'ok' : 'login');
