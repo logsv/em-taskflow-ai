@@ -91,6 +91,12 @@ export class NotionClient extends BaseIntegrationClient {
     }
   }
 
+  /** True when Notion can be read: an integration secret, an OAuth token or the Notion MCP connection. */
+  async isReadable() {
+    const { authHeader } = await this.resolveCredentials();
+    return Boolean(authHeader) || remoteMcpClient.isConnected('notion');
+  }
+
   /**
    * Searches workspace pages and databases.
    * @param {string} query

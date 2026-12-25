@@ -36,7 +36,7 @@ export function prBlockers(pr) {
 }
 
 /** Link to a Jira issue on its own site, or null when the site is not known. */
-function jiraIssueUrl(issue, siteUrl) {
+export function jiraIssueUrl(issue, siteUrl) {
   let base = siteUrl || '';
   if (!base && issue.self && !/^https:\/\/api\.atlassian\.com\//.test(issue.self)) {
     base = URL.canParse(issue.self) ? new URL(issue.self).origin : '';
@@ -103,7 +103,9 @@ export function oneOnOneCadence(events, members, { now = Date.now() } = {}) {
       const at = meetings.filter((m) => emails.includes(m.email)).map((m) => m.at);
       const past = at.filter((t) => t <= now);
       const daysSince = past.length ? Math.floor((now - Math.max(...past)) / DAY_MS) : null;
-      const booked = at.some((t) => t > now);
-      return { member, daysSince, booked, overdue: !booked && (daysSince === null || daysSince > OVERDUE_1ON1_DAYS) };
+      const upcoming = at.filter((t) => t > now);
+      const booked = upcoming.length > 0;
+      const iso = (t) => (Number.isFinite(t) ? new Date(t).toISOString() : null);
+      return { member, lastAt: iso(Math.max(...past)), nextAt: iso(Math.min(...upcoming)), daysSince, booked, overdue: !booked && (daysSince === null || daysSince > OVERDUE_1ON1_DAYS) };
     });
 }

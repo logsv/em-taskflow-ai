@@ -33,6 +33,7 @@ beforeEach(() => {
     if (url.includes('/actions/summary')) return reply({ healthScore: 90, summary: {}, metrics: {} });
     if (url.includes('/audit-runs')) return reply({ runs: [] });
     if (url.includes('/sop/compliance')) return reply(SOP);
+    if (url.includes('/team/owner')) return reply({ owner: { id: 'mem_1', displayName: 'Priya' } });
     if (url.includes('/admin/team')) return reply({ members: [] });
     if (url.includes('/slack/channels')) return reply({ channels: [] });
     return reply({ items: [PR] });
@@ -68,7 +69,7 @@ describe('ActionHubPage', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: PR.title })).toBeNull());
     expect(writes).toHaveLength(1);
     expect(writes[0].url).toContain('/actions/act_pr_131');
-    expect(writes[0].body).toMatchObject({ status: 'COMPLETED', resolutionNotes: 'Merged after rebase' });
+    expect(writes[0].body).toMatchObject({ status: 'COMPLETED', resolutionNotes: 'Merged after rebase', completedBy: 'Priya' });
     expect(screen.queryByLabelText(/Resolution Notes/)).toBeNull();
   });
 
