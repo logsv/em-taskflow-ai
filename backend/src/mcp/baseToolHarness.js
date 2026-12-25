@@ -75,9 +75,13 @@ export function cachedResultLabel(value) {
 
 const SNAPSHOT_LABEL_RE = /From the snapshot of |snapshot time unknown|From the cached live result of |cached live result \(time unknown\)/;
 
-/** A source answered from stored data: the Redis copy of a live result, or a local PostgreSQL row. */
+/** The app's own records (team roster, saved feedback): PostgreSQL is their source, not a copy of one. */
+const LOCAL_APP_DATA = new Set(['postgres_team_members', 'postgres_sbi_records']);
+
+/** A source answered from stored data: the Redis copy of a live result, or a PostgreSQL copy of one. */
 function isPostgresSnapshot(p) {
-  return p.mode === 'snapshot' && (p.dataSource === 'redis_cache' || String(p.dataSource || '').startsWith('postgres_'));
+  if (p.mode !== 'snapshot' || LOCAL_APP_DATA.has(p.dataSource)) return false;
+  return p.dataSource === 'redis_cache' || String(p.dataSource || '').startsWith('postgres_');
 }
 
 /** True when a live result has something worth caching (not an empty or unavailable marker). */

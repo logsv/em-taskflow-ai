@@ -6,6 +6,7 @@ import {
   renderSummary,
   setSummaryAgentLlmForTests,
   COMPOSED_PATHS,
+  buildComposePrompt,
 } from '../../src/agent/summaryAgent.js';
 
 const DRAFT = [
@@ -33,6 +34,32 @@ const GOOD = {
 const decisionFor = (selectedPath = 'capability-pipeline') => ({ selectedPath, reasons: [], verification: { grounded: true } });
 
 describe('summaryAgent', () => {
+  describe('questions with several topics', () => {
+    const topic = (domain, text) => ({ domain, tool: domain, data: { summary: `${text} ${'detail '.repeat(3000)}`, rows: 'x'.repeat(9000) } });
+    const topics = [topic('dora', 'DORA-START'), topic('delivery', 'DELIVERY-START'), topic('sbi', 'SBI-START')];
+
+    it('fits every topic in the model window', () => {
+      const prompt = buildComposePrompt({ query: 'q'.repeat(5000), draft: 'd', evidence: topics, topics, threadContext: 'c'.repeat(480) });
+      ['DORA-START', 'DELIVERY-START', 'SBI-START'].forEach((t) => expect(prompt).toContain(t));
+      expect(prompt.length / 3).toBeLessThan(2700);
+    });
+
+    it('requires a finding for each topic and shows them all', async () => {
+      const llm = jasmine.createSpy('llm').and.resolveTo({ value: { ...GOOD, answer: 'All good.', key_findings: [], next_steps: [], topics: { dora: 'Fast.', delivery: 'Calm.', sbi: 'Drafted.' } }, attempts: 1 });
+      const answer = await composeFinalAnswer({ query: 'q', draft: 'd', evidence: topics, decision: decisionFor(), llm });
+      expect(llm.calls.mostRecent().args[0].schema.safeParse(GOOD).success).toBeFalse();
+      ['**DORA metrics:** Fast.', '**Delivery:** Calm.', '**SBI feedback:** Drafted.'].forEach((t) => expect(answer).toContain(t));
+    });
+
+    it('keeps the question to the user when one topic needs a person', async () => {
+      const ask = { domain: 'sbi', tool: 'sbi', data: { status: 'NEEDS_ENGINEER', summary: 'Which engineer do you mean?' } };
+      const llm = jasmine.createSpy('llm').and.resolveTo({ value: { ...GOOD, answer: 'Fine.', key_findings: [], next_steps: [] }, attempts: 1 });
+      expect(await composeFinalAnswer({ query: 'q', draft: 'd', evidence: [topics[0], ask], decision: decisionFor(), llm })).toContain('Which engineer do you mean?');
+      expect(await composeFinalAnswer({ query: 'q', draft: 'ask', evidence: [ask], decision: decisionFor(), llm })).toBe('ask');
+      expect(llm).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('composes one answer for tool-backed paths and keeps links, notices and the "Not included" block', async () => {
     const llm = jasmine.createSpy('llm').and.resolveTo({ value: GOOD, attempts: 1 });
     const decision = decisionFor();

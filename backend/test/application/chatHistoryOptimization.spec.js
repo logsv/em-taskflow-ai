@@ -120,6 +120,18 @@ describe('Chat History Pre-LLM Optimization & Progressive Condensation', () => {
       expect(totalChars).toBeLessThanOrEqual(2500);
     });
 
+    it('shortens a last answer that alone is over the budget', () => {
+      const out = optimizeChatHistory([{ role: 'user', content: 'Q' }, { role: 'assistant', content: 'word '.repeat(4000) }], 8, 500);
+      expect(out.reduce((n, m) => n + estimateTokens(m.content), 0)).toBeLessThanOrEqual(500);
+      expect(out[0].content).toBe('Q');
+    });
+
+    it('adds recalled older messages to the anchor', () => {
+      const out = optimizeChatHistory([{ role: 'user', content: 'Q' }], 8, 500, {}, { recalled: [{ role: 'assistant', content: 'Velocity was 41' }] });
+      expect(out[0].role).toBe('system');
+      expect(out[0].content).toContain('Assistant: Velocity was 41');
+    });
+
     it('drops the oldest messages when shortening is not enough, keeping the last two', () => {
       const messages = Array.from({ length: 8 }, (_, i) => ({
         role: i % 2 === 0 ? 'user' : 'assistant',

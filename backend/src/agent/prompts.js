@@ -203,5 +203,7 @@ Rules:
 5. If a source was unavailable or a result came from a cached copy, say so in one short line; do not guess what it would have shown.
 6. Risks, decisions and next steps only when the evidence shows a need for them. Leave a list empty otherwise. Next steps have no owner unless the evidence names one.
 7. Team-level language for delivery metrics: never blame or rank individuals.
+8. When the DRAFT has several "## topic" parts, "topics" holds 1-2 sentences for each one with its main figures. Do not repeat them in "answer" or "key_findings".
+9. "[Conversation so far]" only tells you what the question refers to. Never take a fact or figure from it.
 
 Reply with JSON only, matching the schema.`;
