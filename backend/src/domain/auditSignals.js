@@ -1,9 +1,10 @@
 /**
- * What the audit reads out of live GitHub and Jira records. Pure functions:
+ * What the audit reads out of live GitHub, Jira and Google Calendar records. Pure functions:
  * a signal that is not in the data is left out, never guessed.
  */
 const DAY_MS = 86400000;
 const NOT_STARTED_DAYS = 7;
+const OVERDUE_1ON1_DAYS = 14;
 const lower = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
 
 /** Why an open pull request (GitHub GraphQL node) is not merged, most important reason first. */
@@ -79,4 +80,30 @@ export function ticketSignal(issue, { flaggedKeys = new Set(), siteUrl = '', now
     reasons,
     url: jiraIssueUrl(issue, siteUrl),
   };
+}
+
+/**
+ * 1-on-1 cadence per roster member from calendar events. A 1-on-1 is a timed event with exactly
+ * two people, the calendar owner and the member, that neither declined. Members without an email
+ * cannot be matched, so they are left out rather than reported as overdue.
+ */
+export function oneOnOneCadence(events, members, { now = Date.now() } = {}) {
+  const meetings = [];
+  for (const e of events || []) {
+    const people = (e.attendees || []).filter((a) => !a.resource);
+    const other = people.find((a) => !a.self);
+    if (e.status === 'cancelled' || !e.start?.dateTime || people.length !== 2 || !people.some((a) => a.self) || !other?.email) continue;
+    if (people.some((a) => a.responseStatus === 'declined')) continue;
+    meetings.push({ email: lower(other.email), at: new Date(e.start.dateTime).getTime() });
+  }
+  return members
+    .map((member) => ({ member, emails: [member.email, member.gcalEmail, member.jiraEmail].map(lower).filter(Boolean) }))
+    .filter(({ emails }) => emails.length > 0)
+    .map(({ member, emails }) => {
+      const at = meetings.filter((m) => emails.includes(m.email)).map((m) => m.at);
+      const past = at.filter((t) => t <= now);
+      const daysSince = past.length ? Math.floor((now - Math.max(...past)) / DAY_MS) : null;
+      const booked = at.some((t) => t > now);
+      return { member, daysSince, booked, overdue: !booked && (daysSince === null || daysSince > OVERDUE_1ON1_DAYS) };
+    });
 }
