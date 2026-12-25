@@ -1,6 +1,8 @@
 import axios from 'axios';
 import sinon from 'sinon';
 import settingsService from '../../src/services/settingsService.js';
+import databaseService from '../../src/db/postgres.js';
+import { forgetConnections } from '../../src/mcp/oauthStore.js';
 import { stubOAuthStoreDb } from '../mocks/oauthStoreDb.js';
 import { startGoogleOAuthFlow, completeGoogleOAuthFlow, getGoogleOAuthStatus, disconnectGoogleOAuth } from '../../src/mcp/googleOAuth.js';
 import { getGoogleOAuthAccess, importGoogleOAuthClientFromEnv, saveGoogleOAuthClient } from '../../src/mcp/googleOAuthProvider.js';
@@ -46,6 +48,7 @@ describe('Google Calendar OAuth', () => {
 
   it('fails with a setup message when no Google OAuth client is stored, even with one in .env', async () => {
     db.credentials.clear();
+    forgetConnections();
     await expectAsync(startGoogleOAuthFlow()).toBeRejectedWithError(/GOOGLE_OAUTH_CLIENT_ID/);
   });
 
@@ -53,6 +56,7 @@ describe('Google Calendar OAuth', () => {
     expect(await importGoogleOAuthClientFromEnv()).toBeFalse();
     expect(db.tokens('google_client').client_id).toBe('g-id.apps.googleusercontent.com');
     db.credentials.clear();
+    forgetConnections();
     expect(await importGoogleOAuthClientFromEnv()).toBeTrue();
     expect(db.tokens('google_client')).toEqual(jasmine.objectContaining({ client_id: 'env-id', access_token: 'env-secret' }));
     expect(JSON.stringify(db.credentials.get('google_client'))).not.toContain('env-secret');
@@ -79,6 +83,18 @@ describe('Google Calendar OAuth', () => {
     expect(await getGoogleOAuthAccess()).toEqual({ status: 'connected', accessToken: 'ya29.fresh' });
     expect(form(post.firstCall.args[1])).toEqual(jasmine.objectContaining({ grant_type: 'refresh_token', refresh_token: '1//rt' }));
     expect(db.tokens('google').refresh_token).toBe('1//rt');
+  });
+
+  it('reads the connection from the database once, until it changes', async () => {
+    db.seed('google', { access_token: 'ya29.live' });
+    databaseService.getIntegrationCredential.resetHistory();
+    await getGoogleOAuthAccess();
+    expect(await getGoogleOAuthAccess()).toEqual({ status: 'connected', accessToken: 'ya29.live' });
+    expect(databaseService.getIntegrationCredential.callCount).toBe(1);
+
+    db.credentials.delete('google'); // disconnected in another process, which reports it
+    forgetConnections('google');
+    expect((await getGoogleOAuthAccess()).status).toBe('disconnected');
   });
 
   it('Calendar reads use the OAuth token when no API key is set', async () => {

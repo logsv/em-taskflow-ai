@@ -14,6 +14,8 @@ import { importGoogleOAuthClientFromEnv, saveGoogleOAuthClient } from '../mcp/go
 import { resetChatModel } from '../llm/index.js';
 import { DEFAULT_CHAT_MODEL, DEFAULT_AVAILABLE_CHAT_MODELS, DEFAULT_EMBEDDING_MODEL, isLegacyDefaultChatModel, isRetiredChatModel } from '../llm/models.js';
 import { cacheInvalidator } from '../cache/cacheInvalidator.js';
+import { forgetConnections } from '../mcp/oauthStore.js';
+import { listenForCredentialChanges, SETTINGS_KEY } from '../db/repositories/connectionChanges.js';
 import { swallow, recordHandledError } from '../core/safe.js';
 import { AppError } from '../core/errors.js';
 
@@ -137,35 +139,66 @@ class SettingsService {
   async initialize() {
     if (this.initialized && this.cachedRawSettings) return this.cachedRawSettings;
 
+    this.watchForChanges();
     try {
-      const stored = await this.seedMissingSettings(await databaseService.getAllAppSettings());
-      const settings = structuredClone({ llm: stored.llm.value || {}, mcp: stored.mcp.value || {} });
-      const before = JSON.stringify(settings);
-      this.migrateLegacyModelSettings(settings);
-      this.sanitizeSettings(settings);
-      if (JSON.stringify(settings) !== before) {
-        await databaseService.setAppSettings([
-          { key: 'llm', value: settings.llm, source: stored.llm.source },
-          { key: 'mcp', value: settings.mcp, source: stored.mcp.source },
-        ]).catch(swallow('services.settingsService.initialize'));
-      }
-      await importGoogleOAuthClientFromEnv().catch(swallow('services.settingsService.importGoogleClient'));
-      this.setCurrent({
-        ...settings,
-        metadata: {
-          llmSource: stored.llm.source || 'database',
-          mcpSource: stored.mcp.source || 'database',
-          llmUpdatedAt: stored.llm.updated_at,
-          mcpUpdatedAt: stored.mcp.updated_at,
-        },
-      });
-      this.initialized = true;
+      await this.loadFromDatabase();
       info('✅ SettingsService initialized with database configuration');
     } catch (err) {
       recordHandledError('services.settingsService.initialize', err);
       this.setCurrent(this.settingsWithoutTools());
     }
     return this.cachedRawSettings;
+  }
+
+  async loadFromDatabase() {
+    const stored = await this.seedMissingSettings(await databaseService.getAllAppSettings());
+    const settings = structuredClone({ llm: stored.llm.value || {}, mcp: stored.mcp.value || {} });
+    const before = JSON.stringify(settings);
+    this.migrateLegacyModelSettings(settings);
+    this.sanitizeSettings(settings);
+    if (JSON.stringify(settings) !== before) {
+      await databaseService.setAppSettings([
+        { key: 'llm', value: settings.llm, source: stored.llm.source },
+        { key: 'mcp', value: settings.mcp, source: stored.mcp.source },
+      ]).catch(swallow('services.settingsService.initialize'));
+    }
+    await importGoogleOAuthClientFromEnv().catch(swallow('services.settingsService.importGoogleClient'));
+    this.setCurrent({
+      ...settings,
+      metadata: {
+        llmSource: stored.llm.source || 'database',
+        mcpSource: stored.mcp.source || 'database',
+        llmUpdatedAt: stored.llm.updated_at,
+        mcpUpdatedAt: stored.mcp.updated_at,
+      },
+    });
+    this.initialized = true;
+  }
+
+  /** Another process saved settings: replace the shared copy. The current one stays if the read fails. */
+  async reload() {
+    await this.loadFromDatabase();
+    resetChatModel();
+    await this.closeToolClients();
+  }
+
+  /** The API and the worker each hold a copy; PostgreSQL tells them when the other one changed it. */
+  watchForChanges() {
+    if (this.stopWatching || process.env.NODE_ENV === 'test') return;
+    this.stopWatching = listenForCredentialChanges({
+      onChange: (key) => (key === SETTINGS_KEY ? this.reload() : forgetConnections(key)),
+      onConnect: () => {
+        forgetConnections();
+        return this.reload();
+      },
+    });
+  }
+
+  /** Close cached MCP clients so the next call picks up the new credentials. */
+  async closeToolClients() {
+    for (const close of [closeJiraMcp, closeNotionMcp, closeGithubMcp, closeSlackMcp, closeGoogleMcp]) {
+      await close().catch(swallow('services.settingsService.closeToolClients'));
+    }
   }
 
   getCachedSettings() {
@@ -526,12 +559,7 @@ class SettingsService {
     });
     resetChatModel();
 
-    // Reset MCP cached clients so the next call picks up the new credentials
-    await closeJiraMcp().catch(swallow('services.settingsService.updateSettings'));
-    await closeNotionMcp().catch(swallow('services.settingsService.updateSettings'));
-    await closeGithubMcp().catch(swallow('services.settingsService.updateSettings'));
-    await closeSlackMcp().catch(swallow('services.settingsService.updateSettings'));
-    await closeGoogleMcp().catch(swallow('services.settingsService.updateSettings'));
+    await this.closeToolClients();
 
     // Invalidate multi-tier caches on credential rotation
     cacheInvalidator.invalidateAll().catch(swallow('services.settingsService.updateSettings'));
