@@ -36,6 +36,7 @@ describe('oauthStore (encrypted OAuth storage)', () => {
     db.credentials.get('github').access_token_enc = 'v1:bad:bad:bad';
     expect(await oauthStore.getTokens('github')).toBeNull();
     expect(db.credentials.get('github')).toEqual(jasmine.objectContaining({ status: 'error', last_error: 'decrypt_failed' }));
+    expect((await oauthStore.getRecord('github')).status).toBe('error');
   });
 
   it('takes a pending request once', async () => {

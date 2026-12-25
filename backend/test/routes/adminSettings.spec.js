@@ -197,6 +197,18 @@ describe('SettingsService & Admin Settings Management', () => {
       expect(() => { settingsService.getCachedSettings().mcp.github.token = 'x'; }).toThrowError(TypeError);
     });
 
+    it('takes over settings saved by another process, and keeps the current ones when that read fails', async () => {
+      stored({ github: { token: 'db-token' } });
+      await settingsService.initialize();
+      stored({ github: { token: 'new-token' } });
+      await settingsService.reload();
+      expect(githubClient.getCredentials().token).toBe('new-token');
+
+      databaseService.getAllAppSettings.and.rejectWith(new Error('connection refused'));
+      await expectAsync(settingsService.reload()).toBeRejected();
+      expect(githubClient.getCredentials().token).toBe('new-token');
+    });
+
     it('has no credentials and refuses to save while the database is unreachable, then recovers', async () => {
       process.env.GITHUB_TOKEN = 'env-token';
       const save = spyOn(databaseService, 'setAppSettings').and.callThrough();

@@ -6,7 +6,7 @@
 import databaseService from '../../src/db/postgres.js';
 import { config } from '../../src/config.js';
 import { decryptSecret, encryptSecret } from '../../src/mcp/oauthCrypto.js';
-import { resetOAuthStoreForTests } from '../../src/mcp/oauthStore.js';
+import { resetOAuthStoreForTests, forgetConnections } from '../../src/mcp/oauthStore.js';
 import { installFakeRemoteMcpServer } from './remoteMcpServer.js';
 
 export const TEST_OAUTH_ENC_KEY = 'test-credentials-key-0123456789abcdef';
@@ -114,6 +114,7 @@ export function stubOAuthStoreDb(sandbox, { encryptionKey = TEST_OAUTH_ENC_KEY }
         last_refreshed_at: null,
         updated_at: now(),
       });
+      forgetConnections(provider);
     },
     /** Backdate the pending request for `provider` by `ms`. */
     agePending(provider, ms) {

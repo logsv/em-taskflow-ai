@@ -6,6 +6,7 @@
  * Methods that take `{ client }` run on that transaction client (see withTransaction).
  */
 import { safeJsonParse } from '../rowMappers.js';
+import { notifyCredentialChange } from './connectionChanges.js';
 
 const CREDENTIAL_COLUMNS = `provider, auth_type, access_token_enc, refresh_token_enc, token_type, scope, expires_at,
   account, resources, status, last_error, connected_at, last_refreshed_at, updated_at`;
@@ -75,6 +76,7 @@ export class OAuthConnectionsRepository {
         !!fields.refreshed,
       ],
     );
+    await notifyCredentialChange(client || this.pool, provider);
     return res.rows[0];
   }
 
@@ -96,12 +98,14 @@ export class OAuthConnectionsRepository {
       `UPDATE integration_credentials SET ${sets.join(', ')}, updated_at = NOW() WHERE provider = $1 RETURNING ${CREDENTIAL_COLUMNS}`,
       params,
     );
+    await notifyCredentialChange(client || this.pool, provider);
     return res.rows[0] || null;
   }
 
   async deleteIntegrationCredential(provider) {
     await this.ensureInitialized();
     await this.pool.query('DELETE FROM integration_credentials WHERE provider = $1', [provider]);
+    await notifyCredentialChange(this.pool, provider);
   }
 
   /** Replace the pending authorization request for a provider. */

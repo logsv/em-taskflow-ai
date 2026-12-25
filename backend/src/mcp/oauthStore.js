@@ -6,6 +6,9 @@
  *   expires_at (epoch ms), ...non-secret provider fields such as workspace_name }.
  * - withRefreshLock() holds a row lock (SELECT ... FOR UPDATE) so the API and the worker never
  *   refresh the same rotating refresh token at once.
+ * - Each connection is read and decrypted once per process, then shared read-only by every request.
+ *   It is read again after a save, refresh or disconnect, in this process or another one
+ *   (forgetConnections, called by settingsService when PostgreSQL reports a change).
  * - Rows written before migration 005 (user_preferences `mcp.<provider>.oauth.*`) are moved here,
  *   encrypted, the first time a provider is read.
  *
@@ -21,6 +24,15 @@ const SECRET_FIELDS = new Set(['access_token', 'refresh_token']);
 const COLUMN_FIELDS = new Set(['token_type', 'scope', 'expires_at', 'expires_in']);
 
 const legacyChecked = new Set();
+
+/** provider → Promise<{ row, tokens }> */
+const connections = new Map();
+
+/** Read this provider (or all of them) from the database again on next use. */
+export function forgetConnections(provider = null) {
+  if (provider) connections.delete(provider);
+  else connections.clear();
+}
 
 export function hashState(state) {
   return crypto.createHash('sha256').update(String(state || '')).digest('hex');
@@ -85,22 +97,37 @@ async function readRow(provider) {
   return db.getIntegrationCredential(provider);
 }
 
-/** Decrypt, or mark the row unusable and return null when the key changed. */
+/** Decrypt, or mark the row unusable and return no tokens when the key changed. */
 async function decodeOrFlag(provider, row) {
   try {
-    return tokensFromRow(row);
+    return { row, tokens: tokensFromRow(row) };
   } catch (err) {
     recordHandledError(`mcp.oauthStore.decrypt.${provider}`, err);
-    await db.updateIntegrationCredentialMeta(provider, { status: 'error', lastError: 'decrypt_failed' })
+    if (row.last_error === 'decrypt_failed') return { row, tokens: null };
+    const flagged = await db.updateIntegrationCredentialMeta(provider, { status: 'error', lastError: 'decrypt_failed' })
       .catch((e) => recordHandledError(`mcp.oauthStore.flagDecrypt.${provider}`, e));
-    return null;
+    return { row: flagged || row, tokens: null };
   }
+}
+
+function connection(provider) {
+  const known = connections.get(provider);
+  if (known) return known;
+  const loading = readRow(provider).then(async (stored) => {
+    if (!stored) return { row: null, tokens: null };
+    const { row, tokens } = await decodeOrFlag(provider, stored);
+    return { row: Object.freeze({ ...row }), tokens: Object.freeze(tokens) };
+  });
+  connections.set(provider, loading);
+  return loading.catch((err) => {
+    if (connections.get(provider) === loading) connections.delete(provider);
+    throw err;
+  });
 }
 
 export const oauthStore = {
   async getTokens(provider) {
-    const row = await readRow(provider);
-    return row ? decodeOrFlag(provider, row) : null;
+    return (await connection(provider)).tokens;
   },
 
   /**
@@ -110,12 +137,13 @@ export const oauthStore = {
   async saveTokens(provider, tokens, opts = {}) {
     const existing = opts.keepExisting ? await db.getIntegrationCredential(provider) : null;
     const row = await db.saveIntegrationCredential(provider, rowFields(tokens, { ...opts, existing }));
+    forgetConnections(provider);
     return tokensFromRow(row);
   },
 
   /** Non-secret connection details for status endpoints, or null when never connected. */
   async getRecord(provider) {
-    const row = await readRow(provider);
+    const { row } = await connection(provider);
     if (!row) return null;
     return {
       status: row.status,
@@ -131,17 +159,20 @@ export const oauthStore = {
   },
 
   async getResources(provider) {
-    const row = await readRow(provider);
+    const { row } = await connection(provider);
     return Array.isArray(row?.resources) ? row.resources : [];
   },
 
   /** Update resources / status / lastError on an existing row (no-op when not connected). */
   async updateMeta(provider, fields) {
-    return db.updateIntegrationCredentialMeta(provider, fields);
+    const row = await db.updateIntegrationCredentialMeta(provider, fields);
+    forgetConnections(provider);
+    return row;
   },
 
   async clear(provider) {
     await db.deleteIntegrationCredential(provider);
+    forgetConnections(provider);
     await db.deleteOAuthPendingState(provider);
   },
 
@@ -198,13 +229,14 @@ export const oauthStore = {
           return tokensFromRow(saved);
         },
       });
-    });
+    }).finally(() => forgetConnections(provider));
   },
 };
 
 /** Test hook: forget which providers were already checked for pre-005 rows. */
 export function resetOAuthStoreForTests() {
   legacyChecked.clear();
+  forgetConnections();
 }
 
 export default oauthStore;
