@@ -24,7 +24,7 @@ Each chat request is one trace. Model calls, domain tools (with the Jira, GitHub
 - **Follow a request**: logs carry `requestId` and `traceId`; the trace has the same `requestId` in its metadata.
 - **Contents**: full prompts and answers, with credentials masked.
 - **Prompts**: each model call records `promptName` and `promptFingerprint`. `npm run eval:sync-prompts` publishes the prompts in `backend/src/agent/prompts.js` to Langfuse with the same name, and the fingerprint in the version's config. Edits made in Langfuse do not change the app and are replaced by the next sync.
-- **Keys**: set `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` in the root `.env` as well as `backend/.env`; the Python container reads only the root file.
+- **Keys**: set `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` in `backend/.env`. All three services read it.
 - **Retention**: the worker deletes traces, with their steps and scores, after `LANGFUSE_RETENTION_DAYS` (default 5). This includes traces of evaluation runs. Outside Docker, set `LANGFUSE_DATABASE_URL` to turn it on.
 
 ---
@@ -39,7 +39,7 @@ The backend, the worker and the Python AI service always log JSON to stdout. Whe
 | `AXIOM_DATASET` | Dataset name |
 | `AXIOM_EDGE` | Optional region domain, e.g. `eu-central-1.aws.edge.axiom.co` |
 
-- Set them in the root `.env` for Docker Compose, and in `backend/.env` for `npm start`.
+- Set them in `backend/.env`, for Docker Compose and for `npm start`. A root `.env` is not needed.
 - Client IP fields, credential fields (such as `Authorization`) and URL query strings are removed before a line is sent. Other log text is sent as is.
 - Filter by service with the `service` field: `em-taskflow-backend` (API and worker) or `em-taskflow-python-ai`.
 - **Admin → Operations** links to Axiom and shows whether the backend has both variables. It does not check that logs arrive.
