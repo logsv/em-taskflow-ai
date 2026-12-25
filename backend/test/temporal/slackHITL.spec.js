@@ -1,3 +1,4 @@
+import settingsService from '../../src/services/settingsService.js';
 import express from 'express';
 import supertest from 'supertest';
 import axios from 'axios';
@@ -27,7 +28,6 @@ describe('Temporal Human-in-the-Loop (HITL) Slack Post Specs', () => {
 
   describe('1. postSlackMessageActivity', () => {
     it('should simulate Slack post when token is unconfigured', async () => {
-      delete process.env.SLACK_BOT_TOKEN;
       const res = await postSlackMessageActivity({
         channel: '#engineering-retro',
         message: 'Sprint action items',
@@ -42,7 +42,7 @@ describe('Temporal Human-in-the-Loop (HITL) Slack Post Specs', () => {
     });
 
     it('should execute live post via axios when token is configured', async () => {
-      process.env.SLACK_BOT_TOKEN = 'xoxb-test-valid-bot-token';
+      spyOn(settingsService, 'getCachedSettings').and.returnValue({ mcp: { slack: { botToken: 'xoxb-test-valid-bot-token' } } });
       axios.post = jasmine.createSpy('axios.post').and.returnValue(
         Promise.resolve({
           data: {
@@ -63,12 +63,10 @@ describe('Temporal Human-in-the-Loop (HITL) Slack Post Specs', () => {
       expect(res.status).toBe('SUCCESS');
       expect(res.ts).toBe('1700000099.000100');
       expect(res.approver).toBe('Sarah Chen');
-
-      delete process.env.SLACK_BOT_TOKEN;
     });
 
     it('should handle Slack API error gracefully in activity', async () => {
-      process.env.SLACK_BOT_TOKEN = 'xoxb-test-token';
+      spyOn(settingsService, 'getCachedSettings').and.returnValue({ mcp: { slack: { botToken: 'xoxb-test-token' } } });
       axios.post = jasmine.createSpy('axios.post').and.returnValue(
         Promise.resolve({
           data: {
@@ -86,8 +84,6 @@ describe('Temporal Human-in-the-Loop (HITL) Slack Post Specs', () => {
       expect(res.success).toBe(false);
       expect(res.status).toBe('FAILED');
       expect(res.error).toBe('channel_not_found');
-
-      delete process.env.SLACK_BOT_TOKEN;
     });
   });
 

@@ -1,5 +1,4 @@
 import axios from 'axios';
-import { getMcpConfig } from '../config.js';
 import { AppError } from '../core/errors.js';
 import settingsService from '../services/settingsService.js';
 import { info, warn } from '../utils/logger.js';
@@ -21,19 +20,17 @@ const DEFAULT_REDIRECT_URL = 'http://localhost:4000/api/mcp/jira/oauth/callback'
 const DEFAULT_SCOPE = 'read:jira-work read:jira-user offline_access';
 
 export function getJiraMcpUrl() {
-  const mcpConfig = getMcpConfig();
-  return process.env.JIRA_MCP_URL || mcpConfig.jira?.mcpUrl || 'https://mcp.atlassian.com/v1/mcp/authv2';
+  return settingsService.getCachedSettings()?.mcp?.jira?.mcpUrl || 'https://mcp.atlassian.com/v1/mcp/authv2';
 }
 
 export class JiraOAuthProvider {
   get oauthConfig() {
     const cached = settingsService.getCachedSettings()?.mcp?.jira?.oauth || {};
-    const mcpConfig = getMcpConfig().jira?.oauth || {};
     return {
-      clientId: cached.clientId || process.env.JIRA_OAUTH_CLIENT_ID || mcpConfig.clientId || '',
-      clientSecret: cached.clientSecret || process.env.JIRA_OAUTH_CLIENT_SECRET || mcpConfig.clientSecret || '',
-      redirectUrl: cached.redirectUrl || process.env.JIRA_OAUTH_REDIRECT_URL || mcpConfig.redirectUrl || DEFAULT_REDIRECT_URL,
-      scope: cached.scope || mcpConfig.scope || DEFAULT_SCOPE,
+      clientId: cached.clientId || '',
+      clientSecret: cached.clientSecret || '',
+      redirectUrl: cached.redirectUrl || DEFAULT_REDIRECT_URL,
+      scope: cached.scope || DEFAULT_SCOPE,
     };
   }
 

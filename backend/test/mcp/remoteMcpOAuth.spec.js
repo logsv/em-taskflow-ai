@@ -168,9 +168,8 @@ describe('Zero-setup remote MCP OAuth (ADR-013)', () => {
       expect(page.blocks[1].paragraph.rich_text[0].plain_text).toBe('Review PRs within a day');
     });
 
-    it('an API token in .env still wins over the MCP connection', async () => {
-      process.env.JIRA_BASE_URL = 'https://acme.atlassian.net';
-      process.env.JIRA_API_TOKEN = 'static-token';
+    it('an API token saved in settings still wins over the MCP connection', async () => {
+      Object.assign(settings.mcp.jira, { url: 'https://acme.atlassian.net', apiToken: 'static-token' });
       const http = { get: sinon.stub().resolves({ data: { issues: [], total: 0 } }) };
       sinon.stub(jiraClient, 'createAxiosInstance').returns(http);
       await jiraClient.searchJql('status = Blocked');

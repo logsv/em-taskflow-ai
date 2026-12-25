@@ -1,3 +1,4 @@
+import settingsService from '../../src/services/settingsService.js';
 import axios from 'axios';
 import databaseService from '../../src/db/postgres.js';
 import { seedAllTestData } from '../fixtures/seedTestData.js';
@@ -21,24 +22,17 @@ import { startEmAutonomousAuditWorkflow } from '../../src/temporal/client.js';
 describe('Autonomous EM Task & Health Audit Engine Specs', () => {
   let originalPost;
   let originalGet;
-  let originalToken;
 
   beforeEach(() => {
     seedAllTestData(databaseService);
     originalPost = axios.post;
     originalGet = axios.get;
-    originalToken = process.env.SLACK_BOT_TOKEN;
-    delete process.env.SLACK_BOT_TOKEN;
+    spyOn(settingsService, 'getCachedSettings').and.returnValue({ mcp: { slack: {} } });
   });
 
   afterEach(() => {
     axios.post = originalPost;
     axios.get = originalGet;
-    if (originalToken !== undefined) {
-      process.env.SLACK_BOT_TOKEN = originalToken;
-    } else {
-      delete process.env.SLACK_BOT_TOKEN;
-    }
   });
 
   describe('1. Harvest Activities', () => {

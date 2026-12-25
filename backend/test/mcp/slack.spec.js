@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { getSlackTools, testSlackConnection, closeSlackMcp } from '../../src/mcp/slack.js';
+import settingsService from '../../src/services/settingsService.js';
 import { sprintRetroTool } from '../../src/agent/retroAgent.js';
 import { sbiFeedbackTool } from '../../src/agent/sbiAgent.js';
 import { getMCPToolGroups, getMCPToolsByServer } from '../../src/mcp/index.js';
@@ -105,20 +106,16 @@ describe('Slack MCP Tool Integration & Agent Harness Specs', () => {
     it('slack_search_messages should return UNAVAILABLE if token unconfigured', async () => {
       const tools = await getSlackTools();
       const searchTool = tools.find((t) => t.name === 'slack_search_messages');
-      const oldEnv = process.env.SLACK_BOT_TOKEN;
-      process.env.SLACK_BOT_TOKEN = '';
+      spyOn(settingsService, 'getCachedSettings').and.returnValue({ mcp: { slack: { botToken: '' } } });
 
       const raw = await searchTool.invoke({ query: 'retro' });
       const parsed = JSON.parse(raw);
       expect(parsed.status).toBe('UNAVAILABLE');
       expect(parsed.reason).toBe('SLACK_BOT_TOKEN_NOT_CONFIGURED');
-
-      if (oldEnv !== undefined) process.env.SLACK_BOT_TOKEN = oldEnv;
-      else delete process.env.SLACK_BOT_TOKEN;
     });
 
     it('slack_search_messages should return filtered messages when token is present', async () => {
-      process.env.SLACK_BOT_TOKEN = 'xoxb-mock-token';
+      spyOn(settingsService, 'getCachedSettings').and.returnValue({ mcp: { slack: { botToken: 'xoxb-mock-token' } } });
       axios.get = jasmine.createSpy('axios.get').and.returnValue(
         Promise.resolve({
           data: {
@@ -140,8 +137,6 @@ describe('Slack MCP Tool Integration & Agent Harness Specs', () => {
       expect(parsed.total).toBe(1);
       expect(parsed.messages[0].user).toBe('alex.williams');
       expect(parsed.messages[0].text).toContain('retro discussion');
-
-      delete process.env.SLACK_BOT_TOKEN;
     });
 
     it('slack_post_message should return PENDING_HUMAN_APPROVAL when not approved by human', async () => {
@@ -157,7 +152,7 @@ describe('Slack MCP Tool Integration & Agent Harness Specs', () => {
     });
 
     it('slack_post_message ignores a model-supplied approval flag and never posts directly', async () => {
-      process.env.SLACK_BOT_TOKEN = 'xoxb-mock-token';
+      spyOn(settingsService, 'getCachedSettings').and.returnValue({ mcp: { slack: { botToken: 'xoxb-mock-token' } } });
       axios.post = jasmine.createSpy('axios.post').and.returnValue(Promise.resolve({ data: { ok: true, ts: '1' } }));
       const tools = await getSlackTools();
       const postTool = tools.find((t) => t.name === 'slack_post_message');
@@ -165,12 +160,10 @@ describe('Slack MCP Tool Integration & Agent Harness Specs', () => {
       const raw = await postTool.invoke({ message: 'x', channel: '#eng', approved_by_human: true });
       const parsed = JSON.parse(raw);
       expect(['PENDING_HUMAN_APPROVAL', 'NOT_POSTED']).toContain(parsed.status);
-      expect(axios.post.calls.allArgs().some((a) => String(a[0]).includes('chat.postMessage'))).toBeFalse();
-      delete process.env.SLACK_BOT_TOKEN;
-    });
+      expect(axios.post.calls.allArgs().some((a) => String(a[0]).includes('chat.postMessage'))).toBeFalse();    });
 
     it('slack_list_channels should list accessible channels', async () => {
-      process.env.SLACK_BOT_TOKEN = 'xoxb-mock-token';
+      spyOn(settingsService, 'getCachedSettings').and.returnValue({ mcp: { slack: { botToken: 'xoxb-mock-token' } } });
       axios.get = jasmine.createSpy('axios.get').and.returnValue(
         Promise.resolve({
           data: {
@@ -191,8 +184,6 @@ describe('Slack MCP Tool Integration & Agent Harness Specs', () => {
       expect(parsed.status).toBe('SUCCESS');
       expect(parsed.total).toBe(2);
       expect(parsed.channels[0].name).toBe('engineering-retro');
-
-      delete process.env.SLACK_BOT_TOKEN;
     });
   });
 
@@ -227,9 +218,7 @@ describe('Slack MCP Tool Integration & Agent Harness Specs', () => {
 });
 
 describe('SlackClient.postMessage without a token', () => {
-  let savedEnv;
-  beforeEach(() => { savedEnv = { ...process.env }; delete process.env.SLACK_BOT_TOKEN; });
-  afterEach(() => { process.env = savedEnv; });
+  beforeEach(() => { spyOn(settingsService, 'getCachedSettings').and.returnValue({ mcp: { slack: {} } }); });
 
   it('reports the message as not sent instead of a simulated delivery', async () => {
     const { slackClient } = await import('../../src/integrations/clients/SlackClient.js');

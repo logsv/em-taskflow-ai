@@ -49,7 +49,7 @@ export const sprintRetroTool = createDeterministicToolHarness({
     },
     notion: async (_inputArgs) => {
       try {
-        const configuredPageId = settingsService.getCachedSettings()?.mcp?.notion?.retroPageId || process.env.NOTION_RETRO_PAGE_ID;
+        const configuredPageId = settingsService.getCachedSettings()?.mcp?.notion?.retroPageId;
         const res = await safeExecuteMCPTool('notion_search', { query: configuredPageId || 'Sprint Retrospective Retro Board' });
 
         if (res) {

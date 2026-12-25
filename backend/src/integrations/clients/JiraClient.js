@@ -23,10 +23,10 @@ export class JiraClient extends BaseIntegrationClient {
     const raw = settingsService.getCachedSettings() || settingsService.cachedRawSettings || {};
     const jira = raw?.mcp?.jira || {};
 
-    const url = (overrides.url !== undefined ? overrides.url : (jira.url || process.env.JIRA_BASE_URL || '')).trim();
-    const token = (overrides.apiToken !== undefined ? overrides.apiToken : (overrides.token !== undefined ? overrides.token : (jira.apiToken || process.env.JIRA_API_TOKEN || ''))).trim();
-    const email = (overrides.email !== undefined ? overrides.email : (overrides.username !== undefined ? overrides.username : (jira.email || jira.username || process.env.JIRA_USER_EMAIL || process.env.JIRA_USERNAME || ''))).trim();
-    const projectKey = (overrides.projectKey !== undefined ? overrides.projectKey : (jira.projectKey || process.env.JIRA_PROJECT_KEY || '')).trim();
+    const url = (overrides.url !== undefined ? overrides.url : (jira.url || '')).trim();
+    const token = (overrides.apiToken !== undefined ? overrides.apiToken : (overrides.token !== undefined ? overrides.token : (jira.apiToken || ''))).trim();
+    const email = (overrides.email !== undefined ? overrides.email : (overrides.username !== undefined ? overrides.username : (jira.email || jira.username || ''))).trim();
+    const projectKey = (overrides.projectKey !== undefined ? overrides.projectKey : (jira.projectKey || '')).trim();
 
     const cleanBaseUrl = url.replace(/\/rest\/api\/[23]\/?$/, '').replace(/\/$/, '');
 

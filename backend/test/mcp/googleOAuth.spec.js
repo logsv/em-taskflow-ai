@@ -78,8 +78,8 @@ describe('Google Calendar OAuth', () => {
     expect(http.get.firstCall.args[1].params.key).toBeUndefined();
   });
 
-  it('an API key in .env still wins over the OAuth connection', async () => {
-    process.env.GOOGLE_CALENDAR_API_KEY = 'AIza-key';
+  it('an API key saved in settings still wins over the OAuth connection', async () => {
+    settings.mcp.googleCalendar.apiKey = 'AIza-key';
     db.seed('google', { access_token: 'ya29.live' });
     const http = { get: sinon.stub().resolves({ data: { items: [] } }) };
     const create = sinon.stub(googleCalendarClient, 'createAxiosInstance').returns(http);

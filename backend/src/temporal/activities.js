@@ -182,8 +182,8 @@ export async function fetchGoogleCalendarTeamActivity(params = {}) {
 
   await settingsService.initialize();
   const rawSettings = settingsService.getCachedSettings() || settingsService.cachedRawSettings;
-  const apiKey = params.google_api_key || rawSettings?.mcp?.googleCalendar?.apiKey || process.env.GOOGLE_CALENDAR_API_KEY || process.env.GOOGLE_API_KEY || '';
-  const calendarId = params.calendar_id || rawSettings?.mcp?.googleCalendar?.calendarId || process.env.GOOGLE_CALENDAR_ID || 'primary';
+  const apiKey = params.google_api_key || rawSettings?.mcp?.googleCalendar?.apiKey || '';
+  const calendarId = params.calendar_id || rawSettings?.mcp?.googleCalendar?.calendarId || 'primary';
 
   const members = [];
   if (!apiKey || apiKey.includes('placeholder') || apiKey.includes('dummy')) {
@@ -279,8 +279,10 @@ export async function reconcileAndPersistTeamActivity(params = {}) {
     );
   };
 
-  const rawGcal = process.env.GOOGLE_CALENDAR_ID || process.env.PRIMARY_ADMIN_EMAIL || process.env.JIRA_USER_EMAIL;
-  const rawGh = process.env.GITHUB_OWNER;
+  const { googleCalendar, jira, github } = (await settingsService.initialize()).mcp;
+  const calendarEmail = googleCalendar?.calendarId?.includes('@') ? googleCalendar.calendarId : null;
+  const rawGcal = calendarEmail || process.env.PRIMARY_ADMIN_EMAIL || jira?.email;
+  const rawGh = github?.owner;
   const primaryGcal = (rawGcal && !isDummyEmail(rawGcal)) ? rawGcal : null;
   const primaryGh = (rawGh && !isDummyOwner(rawGh)) ? rawGh : null;
   const primaryName = process.env.PRIMARY_ADMIN_NAME || process.env.EM_LEAD_NAME || (primaryGcal ? primaryGcal.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : (primaryGh || ''));
@@ -292,8 +294,8 @@ export async function reconcileAndPersistTeamActivity(params = {}) {
       displayName: primaryName,
       email: primaryGcal || null,
       githubUsername: primaryGh || null,
-      jiraEmail: (process.env.JIRA_USER_EMAIL && !isDummyEmail(process.env.JIRA_USER_EMAIL)) ? process.env.JIRA_USER_EMAIL : primaryGcal,
-      jiraAccountId: process.env.JIRA_ACCOUNT_ID || null,
+      jiraEmail: (jira?.email && !isDummyEmail(jira.email)) ? jira.email : primaryGcal,
+      jiraAccountId: jira?.accountId || null,
       gcalEmail: primaryGcal || null,
       notionName: primaryName,
       track: 'ENGINEERING_MANAGEMENT',
@@ -335,7 +337,7 @@ export async function postSlackMessageActivity(params = {}) {
 
   await settingsService.initialize();
   const rawSettings = settingsService.getCachedSettings() || settingsService.cachedRawSettings;
-  const token = params.bot_token !== undefined ? params.bot_token : (rawSettings?.mcp?.slack?.botToken || process.env.SLACK_BOT_TOKEN || '');
+  const token = params.bot_token !== undefined ? params.bot_token : (rawSettings?.mcp?.slack?.botToken || '');
 
   if (!token || token.includes('dummy') || token.includes('placeholder') || token.includes('unconfigured')) {
     info({ module: 'temporalActivities', action: 'postSlackMessageActivitySimulated', channel, approver }, 'Slack token unconfigured; simulated HITL post');

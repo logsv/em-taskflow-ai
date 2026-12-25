@@ -203,11 +203,9 @@ class IdentityService {
     const emails = [
       process.env.PRIMARY_ADMIN_EMAIL,
       raw.mcp?.googleCalendar?.calendarId,
-      process.env.GOOGLE_CALENDAR_ID,
       raw.mcp?.jira?.email,
-      process.env.JIRA_USER_EMAIL,
     ].filter((v) => typeof v === 'string' && v.includes('@')).map((v) => v.trim().toLowerCase());
-    const githubOwners = [process.env.GITHUB_OWNER, raw.mcp?.github?.owner]
+    const githubOwners = [raw.mcp?.github?.owner]
       .filter((v) => typeof v === 'string' && v.trim()).map((v) => v.trim().toLowerCase());
     if (emails.length === 0 && githubOwners.length === 0) return null;
 
@@ -298,9 +296,9 @@ class IdentityService {
       );
     };
 
-    const rawGcal = rawSettings.mcp?.googleCalendar?.calendarId || process.env.GOOGLE_CALENDAR_ID;
-    const rawJiraEmail = rawSettings.mcp?.jira?.email || process.env.JIRA_USER_EMAIL;
-    const rawGhOwner = process.env.GITHUB_OWNER || rawSettings.mcp?.github?.owner;
+    const rawGcal = rawSettings.mcp?.googleCalendar?.calendarId;
+    const rawJiraEmail = rawSettings.mcp?.jira?.email;
+    const rawGhOwner = rawSettings.mcp?.github?.owner;
 
     const primaryGcal = (rawGcal && rawGcal.includes('@') && !isDummyEmail(rawGcal)) ? rawGcal : null;
     const primaryJiraEmail = (rawJiraEmail && rawJiraEmail.includes('@') && !isDummyEmail(rawJiraEmail)) ? rawJiraEmail : null;
@@ -308,7 +306,7 @@ class IdentityService {
 
     const primaryEmail = primaryGcal || primaryJiraEmail || ((process.env.PRIMARY_ADMIN_EMAIL && !isDummyEmail(process.env.PRIMARY_ADMIN_EMAIL)) ? process.env.PRIMARY_ADMIN_EMAIL : '');
     const primaryAdminName = process.env.PRIMARY_ADMIN_NAME || process.env.EM_LEAD_NAME || (primaryEmail ? primaryEmail.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : (primaryGhOwner || ''));
-    const primaryJiraAccountId = process.env.JIRA_ACCOUNT_ID || rawSettings.mcp?.jira?.accountId || '';
+    const primaryJiraAccountId = rawSettings.mcp?.jira?.accountId || '';
 
     if (primaryEmail || primaryGhOwner) {
       const aliasSet = new Set([
@@ -425,8 +423,8 @@ class IdentityService {
     }
 
     // 3. Harvest from Google Calendar
-    const gcalApiKey = rawSettings.mcp?.googleCalendar?.apiKey || process.env.GOOGLE_CALENDAR_API_KEY || '';
-    const gcalId = rawSettings.mcp?.googleCalendar?.calendarId || process.env.GOOGLE_CALENDAR_ID || 'primary';
+    const gcalApiKey = rawSettings.mcp?.googleCalendar?.apiKey || '';
+    const gcalId = rawSettings.mcp?.googleCalendar?.calendarId || 'primary';
     if (gcalApiKey && !gcalApiKey.includes('placeholder')) {
       try {
         const isOAuth = gcalApiKey.startsWith('ya29.') || gcalApiKey.startsWith('Bearer ') || gcalApiKey.length > 80;
@@ -467,7 +465,7 @@ class IdentityService {
     }
 
     // 4. Harvest from Slack
-    const slackBotToken = rawSettings.mcp?.slack?.botToken || process.env.SLACK_BOT_TOKEN || '';
+    const slackBotToken = rawSettings.mcp?.slack?.botToken || '';
     if (slackBotToken && !slackBotToken.includes('placeholder')) {
       try {
         const slackRes = await axios.get('https://slack.com/api/users.list', {
@@ -491,9 +489,9 @@ class IdentityService {
     }
 
     // 5. Harvest from Notion
-    if (rawSettings.mcp?.notion?.apiKey || process.env.NOTION_API_KEY) {
+    if (rawSettings.mcp?.notion?.apiKey) {
       try {
-        const apiKey = (rawSettings.mcp?.notion?.apiKey || process.env.NOTION_API_KEY || '').trim();
+        const apiKey = (rawSettings.mcp?.notion?.apiKey || '').trim();
         const notionRes = await axios.get('https://api.notion.com/v1/users', {
           headers: { Authorization: `Bearer ${apiKey}`, 'Notion-Version': '2022-06-28' },
           timeout: 4500,

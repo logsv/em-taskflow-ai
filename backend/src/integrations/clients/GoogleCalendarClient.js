@@ -24,8 +24,8 @@ export class GoogleCalendarClient extends BaseIntegrationClient {
     const raw = settingsService.getCachedSettings() || settingsService.cachedRawSettings || {};
     const gcal = raw?.mcp?.googleCalendar || {};
 
-    const apiKey = (overrides.apiKey !== undefined ? overrides.apiKey : (overrides.token !== undefined ? overrides.token : (gcal.apiKey || process.env.GOOGLE_CALENDAR_API_KEY || process.env.GOOGLE_API_KEY || ''))).trim();
-    const calendarId = (overrides.calendarId !== undefined ? overrides.calendarId : (gcal.calendarId || process.env.GOOGLE_CALENDAR_ID || 'primary')).trim();
+    const apiKey = (overrides.apiKey !== undefined ? overrides.apiKey : (overrides.token !== undefined ? overrides.token : (gcal.apiKey || ''))).trim();
+    const calendarId = (overrides.calendarId !== undefined ? overrides.calendarId : (gcal.calendarId || 'primary')).trim();
 
     const isOAuth = apiKey.startsWith('ya29.') || apiKey.startsWith('Bearer ') || apiKey.length > 80;
     const authHeader = isOAuth ? (apiKey.startsWith('Bearer ') ? apiKey : `Bearer ${apiKey}`) : '';
