@@ -20,7 +20,7 @@ Apple Silicon (M1/M2/M3/M4 Pro, Max, and Ultra) provides unified memory architec
 3. Ollama automatically leverages Apple Metal GPU acceleration out-of-the-box.
 4. Verify GPU layer offload in Ollama logs:
    ```bash
-   ollama run hermes3:8b --verbose
+   ollama run qwen3:8b --verbose
    ```
    Look for: `llama_model_loader: loaded 33 layers to Metal GPU`.
 
@@ -51,7 +51,7 @@ Apple Silicon (M1/M2/M3/M4 Pro, Max, and Ultra) provides unified memory architec
 
 | Model | Parameter Size | Quantization | Recommended VRAM / Unified RAM | Typical Inference Speed |
 | :--- | :--- | :--- | :--- | :--- |
-| **`hermes3:8b`** *(Default)* | 8 Billion | Q4_K_M | 8 GB | ~45-65 tokens/sec |
+| **`qwen3:8b`** *(Default)* | 8 Billion | Q4_K_M | 8 GB | Depends on your computer |
 | **`mistral:7b`** | 7 Billion | Q4_K_M | 6 GB | ~50-70 tokens/sec |
 | **`nomic-embed-text`** | 137 Million | FP16 | 1 GB | <15ms per vector |
 | **`qwen3-vl`** *(OCR/Vision)* | 4 Billion | Q4_K_M | 5 GB | ~30 tokens/sec |

@@ -50,7 +50,7 @@ Sending this data to external commercial cloud LLMs exposes companies to data go
 
 ## 🚀 Key Differentiators
 
-1. **Zero Cloud API Key Dependency**: All chat completions, routing classifications, HyDE transformations, and evaluations execute against local Ollama (`hermes3:8b`).
+1. **Zero Cloud API Key Dependency**: All chat completions, routing classifications, HyDE transformations, and evaluations execute against local Ollama (`qwen3:8b`).
 2. **1-Tool Sub-Agent Bounding**: Solves local Small Language Model (SLM) function-calling degradation by restricting sub-agents to at most 1 tool definition per call, boosting tool execution accuracy above **95%**.
 3. **Dual-Layer Database Fallbacks**: When live APIs time out or encounter rate limits, system automatically retrieves cached PostgreSQL snapshots with clear provenance indicators.
 4. **Database Per-Service Isolation**: Strict container separation between application data (`taskflow_backend`), vector embeddings (`taskflow_ai`), workflow state (`temporal`), and telemetry (`langfuse_db` on port 5433).
