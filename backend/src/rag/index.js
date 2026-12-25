@@ -8,8 +8,6 @@ export {
   initializeIngest,
   ingestPDF,
   getIngestStatus,
-  getVectorStore,
-  clearCollection,
 } from './ingest.js';
 
 // Re-export retrieval functionality
@@ -21,9 +19,10 @@ export {
 } from './retriever.js';
 
 // Combined RAG service for backward compatibility
-import { initializeIngest, ingestPDF, getIngestStatus, getVectorStore } from './ingest.js';
+import { initializeIngest, ingestPDF, getIngestStatus } from './ingest.js';
 import { baselineRetrieve, agenticRetrieve, simpleRetrieve, getRetrieverStatus } from './retriever.js';
 import databaseService from '../db/postgres.js';
+import { cacheInvalidator } from '../cache/cacheInvalidator.js';
 
 /**
  * Legacy RAG service interface for backward compatibility
@@ -46,11 +45,19 @@ export class RAGService {
 
   async listDocuments() {
     await this.ensureInitialized();
-    try {
-      return await databaseService.listPdfDocuments();
-    } catch (error) {
-      return [];
-    }
+    return databaseService.listPdfDocuments();
+  }
+
+  async deleteDocument(filename) {
+    const deletedChunks = await databaseService.deletePdfDocument(filename);
+    await this.documentChanged(filename);
+    return deletedChunks;
+  }
+
+  /** Drop cached answers: they may quote the old document, or be missing the new one. */
+  async documentChanged(filename) {
+    await cacheInvalidator.invalidateDocument(filename);
+    await cacheInvalidator.invalidateDomain('rag');
   }
 
   async getDocument(documentId) {

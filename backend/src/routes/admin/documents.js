@@ -25,7 +25,7 @@ router.get('/documents', async (req, res) => {
 router.delete('/documents/:filename', async (req, res) => {
   try {
     const { filename } = req.params;
-    const deletedCount = await databaseService.deletePdfDocument(filename);
+    const deletedCount = await ragService.deleteDocument(filename);
     res.json({
       success: true,
       filename,

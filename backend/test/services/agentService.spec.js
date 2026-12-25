@@ -134,6 +134,48 @@ describe('Agent Service', () => {
       }
     });
 
+    describe('uploaded documents come first when the plan has no better source', () => {
+      const answer = { answer: 'Within 15 minutes [1].', sources: [{ pageContent: 'Acknowledge a page within 15 minutes.', metadata: { filename: 'h.md' } }] };
+      const ask = async (question, routingPlan, found = answer) => {
+        service.ragEnabled = true;
+        sandbox.stub(service, 'routeQueryPlan').resolves({ confidence: 0.9, ...routingPlan });
+        sandbox.stub(service, 'runLlmExecutor').resolves({ answer: 'From memory.', sources: [] });
+        sandbox.stub(service, 'runRequiredDomainRecovery').resolves({ answer: 'From the SOP tool.', sources: [] });
+        const search = sandbox.stub(service, 'tryRag').resolves(found);
+        return { result: await service.processQuery(question, { threadId: 'th_docs', checkIntegrationAuth: false }), search };
+      };
+
+      it('for a question with no domain', async () => {
+        const { result, search } = await ask('How fast must on-call acknowledge a page?', { domains: [], allow_rag: false, must_use_tools: false });
+        expect(result.answer).toContain('Within 15 minutes [1].');
+        expect(result.sources.length).toBe(1);
+        expect(search.firstCall.args[2].minSimilarity).toBeGreaterThan(0.5);
+      });
+
+      it('before asking which tool to use when the router is unsure', async () => {
+        const { result } = await ask('Can we release on a Friday?', { domains: [], confidence: 0.3, allow_rag: false, must_use_tools: false });
+        expect(result.answer).toContain('Within 15 minutes [1].');
+      });
+
+      it('for a question about our procedures, without asking for Notion', async () => {
+        const { result } = await ask('What does our handbook say about on-call?', { domains: ['sop'], allow_rag: true, must_use_tools: true });
+        expect(result.answer).toContain('Within 15 minutes [1].');
+      });
+
+      it('but the model answers when nothing related is uploaded', async () => {
+        const { result } = await ask('Write a poem', { domains: [], allow_rag: false, must_use_tools: false }, { answer: '', sources: [] });
+        expect(result.answer).toContain('From memory.');
+      });
+
+      it('but not for an audit, or a question for another tool', async () => {
+        const audit = await ask('Audit recent PRs against our SOP', { domains: ['sop'], allow_rag: true, must_use_tools: true });
+        expect(audit.search.called).toBeFalse();
+        sandbox.restore();
+        const dora = await ask('What are our DORA metrics?', { domains: ['dora'], allow_rag: false, must_use_tools: true });
+        expect(dora.search.called).toBeFalse();
+      });
+    });
+
     it('should return structured onboarding guidance for zero-hit RAG queries', async () => {
       const routingPlan = { domains: ['rag'], must_use_tools: false, allow_rag: true, confidence: 0.95 };
       sandbox.stub(service, 'routeQueryPlan').resolves(routingPlan);

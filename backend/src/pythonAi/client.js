@@ -17,6 +17,7 @@ const SearchResponseSchema = z.object({
     filename: z.string(),
     chunk_index: z.number().int().nullable().optional(),
     parent_content: z.string().nullable().optional(),
+    similarity: z.number().nullable().optional(),
     score: z.number().nullable().optional(),
   }).passthrough()),
 }).passthrough();
@@ -28,6 +29,18 @@ const RerankResponseSchema = z.object({
 const DocumentsResponseSchema = z.object({
   documents: z.array(z.object({ filename: z.string() }).passthrough()),
 }).passthrough();
+
+const toChunk = (r) => ({
+  pageContent: r.content,
+  metadata: {
+    id: r.id,
+    filename: r.filename,
+    chunkIndex: r.chunk_index,
+    parentContent: r.parent_content,
+    score: typeof r.score === 'number' ? r.score : null,
+    similarity: typeof r.similarity === 'number' ? r.similarity : null,
+  },
+});
 
 /** Parse a Python response; on a contract mismatch, log + count it and return null. */
 function validateResponse(endpoint, schema, data) {
@@ -105,40 +118,35 @@ class PythonAIServiceClient {
           extracted_text: '',
           page_count: 0,
           extraction_method: 'failed',
-          error_message: error.message,
+          error_message: err.message,
         };
       }
     }
   }
 
+  /** Record a failed document call, then rethrow: an outage must not look like "no documents". */
+  documentCallFailed(action, error) {
+    warn({ module: 'pythonAIServiceClient', action, err: error }, `Python AI service call failed: ${action}`);
+    incCounter('python_service_failure_total', { endpoint: action }, 1, 'Python AI service document calls that failed');
+    throw error;
+  }
+
   /**
-   * Process document into token-aware 512-token chunks & persist in Python Postgres DB
+   * Split a document into chunks, embed them and store them. Throws if they were not stored.
    */
   async processRAGIngestion(text, filename) {
     try {
-      const response = await axios.post(`${this.baseUrl}/api/v1/rag/chunk`, {
-        filename,
-        text,
-      }, { timeout: 10000 });
-
-      if (response.data && Array.isArray(response.data.chunks)) {
-        return {
-          success: true,
-          filename,
-          chunks: response.data.chunks,
-          total_chunks: response.data.total_chunks,
-        };
-      }
+      // Every chunk is embedded by the local model, so a long document takes a while.
+      const response = await axios.post(`${this.baseUrl}/api/v1/rag/chunk`, { filename, text }, { timeout: 120000 });
+      if (!Array.isArray(response.data?.chunks)) throw new Error('The document service returned an unexpected answer.');
+      return { success: true, filename, chunks: response.data.chunks, total_chunks: response.data.total_chunks };
     } catch (error) {
-      warn({ module: 'pythonAIServiceClient', action: 'processRAGIngestionFallback', filename, err: error }, `Python AI Service chunking fallback for ${filename}`);
-      incCounter('python_service_fallback_total', { endpoint: 'processRAGIngestion' }, 1, 'Python AI service calls that fell back');
+      return this.documentCallFailed('processRAGIngestion', error);
     }
-
-    return null;
   }
 
   /**
-   * Search RAG: Hybrid Search (tsvector + vector similarity) & Cross-Encoder Reranking in Python
+   * Hybrid search (full text + vectors) and reranking. Throws when the search could not run.
    */
   async searchRAG(query, topK = 5, filterFilename = '') {
     try {
@@ -147,46 +155,26 @@ class PythonAIServiceClient {
         top_k: topK,
         filter_filename: filterFilename,
       }, { timeout: 30000 });
-
-      const data = validateResponse('rag/search', SearchResponseSchema, response.data);
-      if (data) {
-        return data.results.map((r) => ({
-          pageContent: r.content,
-          metadata: {
-            id: r.id,
-            filename: r.filename,
-            chunkIndex: r.chunk_index,
-            parentContent: r.parent_content,
-            score: r.score,
-          },
-        }));
-      }
+      return (validateResponse('rag/search', SearchResponseSchema, response.data)?.results || []).map(toChunk);
     } catch (error) {
-      warn({ module: 'pythonAIServiceClient', action: 'searchRAGFallback', query, err: error }, `Python AI Service searchRAG fallback for query`);
-      incCounter('python_service_fallback_total', { endpoint: 'searchRAG' }, 1, 'Python AI service calls that fell back');
+      return this.documentCallFailed('searchRAG', error);
     }
-    return [];
   }
 
   /**
-   * List distinct ingested documents from Python Postgres DB
+   * List the stored documents
    */
   async listDocuments() {
     try {
       const response = await axios.get(`${this.baseUrl}/api/v1/rag/documents`, { timeout: 5000 });
-      const data = validateResponse('rag/documents', DocumentsResponseSchema, response.data);
-      if (data) {
-        return data.documents;
-      }
+      return validateResponse('rag/documents', DocumentsResponseSchema, response.data)?.documents || [];
     } catch (error) {
-      warn({ module: 'pythonAIServiceClient', action: 'listDocumentsFallback', err: error }, 'Python AI Service listDocuments fallback');
-      incCounter('python_service_fallback_total', { endpoint: 'listDocuments' }, 1, 'Python AI service calls that fell back');
+      return this.documentCallFailed('listDocuments', error);
     }
-    return [];
   }
 
   /**
-   * Get all extracted chunks for a specific document from Python AI Service
+   * All stored chunks of one document
    */
   async getDocumentChunks(filename) {
     try {
@@ -194,39 +182,22 @@ class PythonAIServiceClient {
         `${this.baseUrl}/api/v1/rag/documents/${encodeURIComponent(filename)}/chunks`,
         { timeout: 8000 }
       );
-      if (response.data && Array.isArray(response.data.chunks)) {
-        return response.data.chunks.map((r) => ({
-          pageContent: r.content,
-          metadata: {
-            id: r.id,
-            filename: r.filename,
-            chunkIndex: r.chunk_index,
-            parentContent: r.parent_content,
-            score: typeof r.score === 'number' ? r.score : null,
-          },
-        }));
-      }
+      return (response.data?.chunks || []).map(toChunk);
     } catch (error) {
-      warn({ module: 'pythonAIServiceClient', action: 'getDocumentChunksFallback', filename, err: error }, 'getDocumentChunks failed, falling back to filtered search');
-      incCounter('python_service_fallback_total', { endpoint: 'document_chunks' }, 1, 'Python AI service calls that fell back');
+      return this.documentCallFailed('getDocumentChunks', error);
     }
-    return this.searchRAG('', 100, filename);
   }
 
   /**
-   * Delete document and chunks from Python Postgres DB
+   * Delete a document and its chunks
    */
   async deleteDocument(filename) {
     try {
       const response = await axios.delete(`${this.baseUrl}/api/v1/rag/documents/${encodeURIComponent(filename)}`, { timeout: 5000 });
-      if (response.data && response.data.filename) {
-        return response.data;
-      }
+      return response.data;
     } catch (error) {
-      warn({ module: 'pythonAIServiceClient', action: 'deleteDocumentFallback', filename, err: error }, `Python AI Service deleteDocument fallback for ${filename}`);
-      incCounter('python_service_fallback_total', { endpoint: 'deleteDocument' }, 1, 'Python AI service calls that fell back');
+      return this.documentCallFailed('deleteDocument', error);
     }
-    return { success: false, filename, deleted_chunks: 0 };
   }
 
   /**
