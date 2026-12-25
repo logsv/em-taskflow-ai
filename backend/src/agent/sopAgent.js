@@ -51,7 +51,7 @@ export const sopComplianceTool = createDeterministicToolHarness({
     },
     notion: async (_inputArgs) => {
       try {
-        const configuredPageId = settingsService.getCachedSettings()?.mcp?.notion?.sopPageId || process.env.NOTION_SOP_PAGE_ID;
+        const configuredPageId = settingsService.getCachedSettings()?.mcp?.notion?.sopPageId;
         const res = await safeExecuteMCPTool('notion_search', { query: configuredPageId || 'Engineering Handbook SOP ADR Governance' });
 
         if (res) {

@@ -101,9 +101,9 @@ function linkifyWorkItems(text, repo) {
   const cached = settingsService.getCachedSettings();
   const defaultRepo = cached?.mcp?.github?.owner && cached?.mcp?.github?.repo 
     ? `${cached.mcp.github.owner}/${cached.mcp.github.repo}` 
-    : (process.env.GITHUB_REPO || null);
+    : (cached?.mcp?.github?.repo || null);
   const targetRepo = repo && repo !== 'github_repo' ? repo : defaultRepo;
-  const jiraUrl = (cached?.mcp?.jira?.url || process.env.JIRA_BASE_URL || null)?.replace(/\/$/, '');
+  const jiraUrl = (cached?.mcp?.jira?.url || null)?.replace(/\/$/, '');
 
   // Linkify PR #123 or #123 (avoiding already formatted markdown links)
   let out = text.replace(/(?<!\[)\b(PR\s+#?|#)(\d+)\b(?!\])/gi, (_match, _prefix, num) => {
@@ -179,7 +179,7 @@ export const sbiFeedbackTool = createDeterministicToolHarness({
           const cached = settingsService.getCachedSettings();
           const defaultRepo = cached?.mcp?.github?.owner && cached?.mcp?.github?.repo 
             ? `${cached.mcp.github.owner}/${cached.mcp.github.repo}` 
-            : (cached?.mcp?.github?.repo || process.env.GITHUB_REPO || 'github_repo');
+            : (cached?.mcp?.github?.repo || 'github_repo');
           return {
             related_prs_count: prs.length,
             recent_prs: prs.slice(0, 3).map((p) => ({
@@ -396,7 +396,7 @@ export const sbiFeedbackTool = createDeterministicToolHarness({
       artifactLines.push(`- **GitHub PR Evidence**: ${ghData.recent_prs.map((p) => `[PR #${p.number}](${p.html_url}) (${p.title})`).join(', ')}`);
     }
     if (jiraData.recent_tickets && jiraData.recent_tickets.length > 0) {
-      const jiraBaseUrl = process.env.JIRA_BASE_URL ? process.env.JIRA_BASE_URL.replace(/\/$/, '') : null;
+      const jiraBaseUrl = settingsService.getCachedSettings()?.mcp?.jira?.url?.replace(/\/$/, '') || null;
       artifactLines.push(`- **Jira Tickets & Incidents**: ${jiraData.recent_tickets.map((t) => (jiraBaseUrl ? `[${t.key}](${jiraBaseUrl}/browse/${t.key})` : `\`${t.key}\``) + (t.summary ? ` (${t.summary})` : '')).join(', ')}`);
     }
     if (notionData.past_notes && notionData.past_notes.length > 0) {

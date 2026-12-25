@@ -37,9 +37,9 @@ export class GitHubClient extends BaseIntegrationClient {
     const raw = settingsService.getCachedSettings() || settingsService.cachedRawSettings || {};
     const gh = raw?.mcp?.github || {};
 
-    const token = (overrides.token !== undefined ? overrides.token : (gh.token || process.env.GITHUB_TOKEN || '')).trim();
-    const owner = (overrides.owner !== undefined ? overrides.owner : (gh.owner || process.env.GITHUB_OWNER || '')).trim();
-    const repo = (overrides.repo !== undefined ? overrides.repo : (gh.repo || process.env.GITHUB_REPO || '')).trim();
+    const token = (overrides.token !== undefined ? overrides.token : (gh.token || '')).trim();
+    const owner = (overrides.owner !== undefined ? overrides.owner : (gh.owner || '')).trim();
+    const repo = (overrides.repo !== undefined ? overrides.repo : (gh.repo || '')).trim();
 
     let authHeader = '';
     if (token) {

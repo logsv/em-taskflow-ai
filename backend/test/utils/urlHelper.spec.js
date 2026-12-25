@@ -34,32 +34,24 @@ describe('urlHelper Utility Specs', () => {
   });
 
   describe('getDirectOrFormattedJiraUrl', () => {
-    const originalJiraUrl = process.env.JIRA_BASE_URL;
-
-    afterEach(() => {
-      if (originalJiraUrl !== undefined) {
-        process.env.JIRA_BASE_URL = originalJiraUrl;
-      } else {
-        delete process.env.JIRA_BASE_URL;
-      }
-    });
+    const useJiraUrl = (url) => { settingsService.cachedRawSettings = { mcp: { jira: { url } } }; };
 
     it('should return direct url when present on issue object', () => {
       const item = { key: 'ENG-104', url: 'https://mycompany.atlassian.net/browse/ENG-104' };
       expect(getDirectOrFormattedJiraUrl(item)).toBe('https://mycompany.atlassian.net/browse/ENG-104');
     });
 
-    it('should construct URL when JIRA_BASE_URL is configured', () => {
-      process.env.JIRA_BASE_URL = 'https://jira.company.com';
+    it('should construct URL when a Jira URL is saved in settings', () => {
+      useJiraUrl('https://jira.company.com');
       expect(getDirectOrFormattedJiraUrl('ENG-205')).toBe('https://jira.company.com/browse/ENG-205');
       expect(getDirectOrFormattedJiraUrl({ key: 'ENG-205' })).toBe('https://jira.company.com/browse/ENG-205');
     });
 
-    it('should return null when JIRA_BASE_URL is missing or dummy', () => {
-      delete process.env.JIRA_BASE_URL;
+    it('should return null when the saved Jira URL is missing or dummy', () => {
+      useJiraUrl('');
       expect(getDirectOrFormattedJiraUrl('ENG-104')).toBeNull();
 
-      process.env.JIRA_BASE_URL = 'https://dummy.jira.com';
+      useJiraUrl('https://dummy.jira.com');
       expect(getDirectOrFormattedJiraUrl('ENG-104')).toBeNull();
     });
   });

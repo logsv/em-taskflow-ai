@@ -293,8 +293,8 @@ export function sanitizeToolInput(input, toolName = "") {
 
   // GitHub MCP Tool Sanitizations for local 3B LLM param mismatch
   const cachedGithub = settingsService.getCachedSettings()?.mcp?.github || {};
-  const activeOwner = cachedGithub.owner || process.env.GITHUB_OWNER || process.env.GITHUB_USERNAME || "";
-  const activeRepo = cachedGithub.repo || process.env.GITHUB_REPO || "";
+  const activeOwner = cachedGithub.owner || "";
+  const activeRepo = cachedGithub.repo || "";
 
   if (toolName === "search_issues" || toolName?.includes("search_issue")) {
     delete clean.owner;

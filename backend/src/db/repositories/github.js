@@ -19,7 +19,7 @@ export class GithubRepository {
       const existing = Array.isArray(this.inMemoryGithubIssues) ? this.inMemoryGithubIssues : [];
       this.inMemoryGithubIssues = new Map(existing.map((i) => [i.id, i]));
     }
-    const defaultRepo = process.env.GITHUB_REPO || 'github_repo';
+    const defaultRepo = 'github_repo';
     const rows = [];
     for (const issue of issues) {
       const num = issue.number;
