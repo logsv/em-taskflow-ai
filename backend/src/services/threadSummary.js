@@ -1,6 +1,7 @@
 import databaseService from '../db/postgres.js';
 import { llmCall } from '../llm/gateway.js';
 import { info } from '../utils/logger.js';
+import { THREAD_SUMMARY_PROMPT } from '../agent/prompts.js';
 
 /**
  * Rolling summary of a thread's older turns (chat_threads.summary).
@@ -16,14 +17,6 @@ export const ACTIVE_WINDOW_MESSAGES = 8;
 export const SUMMARY_BATCH_MESSAGES = 6;
 const MAX_SUMMARY_CHARS = 1200;
 const MAX_MESSAGE_CHARS = 600;
-
-const SYSTEM_PROMPT = [
-  'You keep a running summary of a conversation between an engineering manager and an assistant.',
-  'Rewrite the current summary so it also covers the new turns. Keep: the people, teams, repositories',
-  'and topics discussed; decisions or commitments the user stated; questions still open.',
-  'Do not include numbers, metrics or scores: they are re-fetched live. Do not invent anything.',
-  'Write at most 120 words of plain text, no headings.',
-].join(' ');
 
 function turnText(message) {
   const content = String(message?.content || '').replace(/<details>[\s\S]*?<\/details>/gi, '').replace(/\s+/g, ' ').trim();
@@ -65,7 +58,7 @@ export class ThreadSummaryService {
     const { content } = await this.llm({
       task: 'summarize',
       messages: [
-        { role: 'system', content: SYSTEM_PROMPT },
+        { role: 'system', content: THREAD_SUMMARY_PROMPT },
         { role: 'user', content: `Current summary:\n${current.summary || '(none yet)'}\n\nNew turns:\n${pending.map(turnText).join('\n')}` },
       ],
       maxTokens: 300,
