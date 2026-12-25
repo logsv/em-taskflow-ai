@@ -364,23 +364,23 @@ export function sanitizeToolInput(input, toolName = "") {
   return clean;
 }
 
-/** What each read cannot run without. The caller (or the user) supplies it; it is never made up. */
+/** What each read cannot run without (any one of the listed fields). The caller (or the user) supplies it; it is never made up. */
 const REQUIRED_TOOL_INPUT = {
-  search_issues: "query",
-  issue_read: "issue_number",
-  jira_search: "jql",
-  jira_get_issue: "issue_key",
-  notion_search: "query",
-  notion_get_page: "page_id",
-  slack_search_messages: "query",
+  search_issues: ["query"],
+  issue_read: ["issue_number"],
+  jira_search: ["jql"],
+  jira_get_issue: ["issue_key"],
+  notion_search: ["query", "edited_within_days"],
+  notion_get_page: ["page_id"],
+  slack_search_messages: ["query", "channel", "oldest"],
 };
 
 /** An INVALID_INPUT answer naming what is missing, or null when the call can run. */
 export function missingToolInput(toolName, input) {
-  const field = REQUIRED_TOOL_INPUT[toolName];
+  const fields = REQUIRED_TOOL_INPUT[toolName];
   let message = null;
-  if (field && !input?.[field]) {
-    message = `${field} is required. Take it from the conversation or ask the user for it; do not guess.`;
+  if (fields && !fields.some((field) => input?.[field])) {
+    message = `${fields.join(" or ")} is required. Take it from the conversation or ask the user for it; do not guess.`;
   } else if (toolName === "search_issues" && !/\b(is|type):(issue|pr|pull-request)\b/i.test(input.query)) {
     // GitHub answers 422 to a search that names no type.
     message = "Say what to search for: add is:issue for issues or is:pr for pull requests to the query.";

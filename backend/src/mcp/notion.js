@@ -13,13 +13,21 @@ export function createNativeNotionTools() {
     name: "notion_search",
     description: "Search Notion workspace for sprint goals, team working agreements, engineering SOPs, and meeting notes.",
     schema: z.object({
-      query: z.string().describe("Search query string"),
+      query: z.string().optional().describe("Search query string"),
+      edited_within_days: z.number().optional().describe("Return only results edited in this many days"),
     }),
-    func: async ({ query }) => {
+    func: async ({ query, edited_within_days }) => {
       try {
         debug({ module: "notionMCP", action: "notion_search", query }, `Executing notion_search: query="${query}"`);
-        const searchRes = await notionClient.search(query, { pageSize: 10 });
-        const results = searchRes?.results || [];
+        const searchRes = await notionClient.search(query, {
+          pageSize: edited_within_days ? 50 : 10,
+          ...(edited_within_days ? { sort: { timestamp: "last_edited_time", direction: "descending" } } : {}),
+        });
+        // Also filtered here: the zero-setup Notion connection ignores the sort.
+        const since = edited_within_days ? Date.now() - edited_within_days * 86400000 : null;
+        const results = (searchRes?.results || [])
+          .filter((r) => !since || Date.parse(r.last_edited_time) >= since)
+          .slice(0, 10);
 
         const formatted = results.map((item) => {
           const titleProp = item.properties?.title || item.properties?.Name || item.properties?.Title;
