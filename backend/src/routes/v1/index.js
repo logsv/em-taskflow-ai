@@ -3,6 +3,7 @@ import healthRouter from './health.js';
 import sessionsRouter from './sessions.js';
 import chatRouter from './chat.js';
 import emRouter from './em.js';
+import todayRouter from './today.js';
 import actionsRouter from '../actions.js';
 import adminRouter from '../admin/index.js';
 import ragRouter from '../rag.js';
@@ -115,6 +116,7 @@ router.use(requireOwner);
 router.use('/', sessionsRouter);
 router.use('/', chatRouter);
 router.use('/', emRouter);
+router.use('/', todayRouter);
 
 // OAuth start / status / disconnect (Jira 3LO, GitHub OAuth App, Notion public integration)
 for (const [name, flow] of Object.entries(oauthProviders)) {

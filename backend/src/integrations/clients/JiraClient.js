@@ -194,6 +194,29 @@ export class JiraClient extends BaseIntegrationClient {
   }
 
   /**
+   * Open issues matching `filter` (JQL without ORDER BY; '' for all), with the keys Jira has flagged.
+   * `more` is true when Jira holds more matches than were returned.
+   * @param {string} filter
+   * @param {{ maxResults?: number }} options
+   */
+  async searchOpenIssues(filter = '', { maxResults = 100 } = {}) {
+    const open = `${filter ? `(${filter}) AND ` : ''}statusCategory != Done`;
+    const [found, flagged] = await Promise.all([
+      this.searchJql(`${open} ORDER BY priority DESC, created DESC`, { maxResults }),
+      // Sites without the Flagged field reject this query (400): then nothing can be flagged.
+      this.searchJql(`${open} AND Flagged is not EMPTY`, { maxResults })
+        .catch((err) => { recordHandledError('integrations.clients.JiraClient.searchOpenIssues.flagged', err); return { issues: [] }; }),
+    ]);
+    const issues = new Map([...flagged.issues, ...found.issues].map((i) => [i.key, i]));
+    return {
+      issues: [...issues.values()],
+      flaggedKeys: new Set(flagged.issues.map((i) => i.key)),
+      siteUrl: this.getCredentials().url,
+      more: found.isLast === false || (found.total ?? 0) > found.issues.length,
+    };
+  }
+
+  /**
    * Fetches an issue by key.
    * @param {string} issueKey
    * @param {Record<string, any>} options
