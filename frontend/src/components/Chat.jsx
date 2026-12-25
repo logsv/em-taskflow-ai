@@ -569,13 +569,14 @@ function Chat({
                           <div className="message-sources">
                             <details>
                               <summary>Sources ({sources.length})</summary>
-                              <ul>
+                              <ol>
                                 {sources.map((src, i) => (
                                   <li key={i}>
-                                    {(src?.metadata?.filename || src?.filename || 'unknown')} (chunk {((src?.metadata?.chunkIndex ?? src?.chunk_index ?? 0) + 1)})
+                                    <strong>{src?.metadata?.filename || src?.filename || 'unknown'}</strong>
+                                    {src?.metadata?.excerpt && <blockquote>{src.metadata.excerpt}</blockquote>}
                                   </li>
                                 ))}
-                              </ul>
+                              </ol>
                             </details>
                           </div>
                         )}
