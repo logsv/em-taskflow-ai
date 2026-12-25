@@ -57,15 +57,16 @@ export function createNativeGoogleCalendarTools() {
     name: "get_calendar_events",
     description: "Fetch upcoming Google Calendar events, 1-on-1s, team syncs, and meetings for an engineer or team.",
     schema: z.object({
-      calendarId: z.string().default("primary").describe("Google Calendar ID (e.g. 'primary' or engineer email)"),
+      calendarId: z.string().optional().describe("Another person's calendar (their email). Leave empty for the calendar set in Admin → Settings"),
       user: z.string().optional().describe("User or engineer email/ID to filter meetings for"),
       time_window: z.string().default("7d").describe("Time window e.g. '7d', '14d', '30d'"),
       timeMin: z.string().optional().describe("Start time RFC3339/ISO"),
       timeMax: z.string().optional().describe("End time RFC3339/ISO"),
       max_results: z.number().default(10).describe("Maximum number of events to return"),
     }),
-    func: async ({ calendarId = "primary", user, time_window = "7d", timeMin, timeMax, max_results = 10 }) => {
-      const effectiveCalId = user || calendarId || "primary";
+    func: async ({ calendarId, user, time_window = "7d", timeMin, timeMax, max_results = 10 }) => {
+      // Empty: the client uses the calendar configured in Admin → Settings.
+      const effectiveCalId = user || calendarId || "";
       try {
         debug({ module: "googleCalendarMCP", action: "get_calendar_events", calendarId: effectiveCalId, time_window }, `Executing get_calendar_events: cal="${effectiveCalId}" window="${time_window}"`);
         const now = new Date();
@@ -104,9 +105,9 @@ export function createNativeGoogleCalendarTools() {
     description: "Get detailed agenda, attendee list, and description for a specific Google Calendar event.",
     schema: z.object({
       eventId: z.string().describe("The ID of the event to retrieve"),
-      calendarId: z.string().default("primary").describe("Calendar ID"),
+      calendarId: z.string().optional().describe("Another person's calendar (their email). Leave empty for the calendar set in Admin → Settings"),
     }),
-    func: async ({ eventId, calendarId = "primary" }) => {
+    func: async ({ eventId, calendarId = "" }) => {
       try {
         debug({ module: "googleCalendarMCP", action: "get_event_details", eventId, calendarId }, `Executing get_event_details: ${eventId}`);
         const eventData = await googleCalendarClient.getEventDetails(eventId, calendarId);

@@ -78,6 +78,16 @@ function findEngineer(texts) {
   return null;
 }
 
+const NAMED_PERSON = /\b(?:for|about|with|is|on)\s+([A-Z][a-z]{2,})\b/;
+const NOT_PEOPLE = /^(Sprint|Jira|Git[Hh]ub|Notion|Slack|Google|Calendar|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|January|February|March|April|May|June|July|August|September|October|November|December)$/;
+
+/** A person's name or handle written in a text, whether or not they are on the roster, or null. */
+export function findEngineerName(text) {
+  const t = String(text || '');
+  const single = t.match(NAMED_PERSON)?.[1];
+  return findEngineer([t]) || (single && isPersonName(single) && !NOT_PEOPLE.test(single) ? single : null);
+}
+
 function findFirst(texts, extract) {
   for (const text of texts) {
     const value = extract(text);

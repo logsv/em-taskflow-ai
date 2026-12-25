@@ -4,7 +4,7 @@ import { createDeterministicToolHarness } from '../mcp/baseToolHarness.js';
 import databaseService from '../db/postgres.js';
 import settingsService from '../services/settingsService.js';
 import identityService from '../services/identityService.js';
-import { createMicroAgent, safeExecuteMCPTool, resolveMemberTarget } from './baseAgent.js';
+import { createMicroAgent, safeExecuteMCPTool, resolveMemberTarget, whichEngineerQuestion } from './baseAgent.js';
 import { warn } from '../utils/logger.js';
 import { swallow, recordHandledError } from '../core/safe.js';
 
@@ -125,7 +125,7 @@ export const peopleGrowthTool = createDeterministicToolHarness({
 
         let timer;
         const res = await Promise.race([
-          safeExecuteMCPTool('get_calendar_events', { user: gcalUser || 'primary', time_window: '7d', max_results: 100 }),
+          safeExecuteMCPTool('get_calendar_events', { ...(gcalUser ? { user: gcalUser } : {}), time_window: '7d', max_results: 100 }),
           new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('MCP GCal timed out')), 2500); }),
         ]).catch(swallow('agent.peopleAgent.googleCalendar', null)).finally(() => clearTimeout(timer));
 
@@ -170,7 +170,7 @@ export const peopleGrowthTool = createDeterministicToolHarness({
         const member = await resolveRequestedMember(inputArgs?.engineer_id);
         if (!member) return null;
         const { toolUsername } = await resolveMemberTarget(inputArgs.engineer_id, 'jira');
-        if (!toolUsername || toolUsername === 'unassigned') return null;
+        if (!toolUsername) return null;
         const res = await safeExecuteMCPTool('jira_search', {
           jql: `assignee = "${toolUsername}" AND issuetype in (Epic, Initiative, "Technical Story")`,
         });
@@ -259,12 +259,11 @@ export const peopleGrowthTool = createDeterministicToolHarness({
     const currentLevel = inputArgs.current_level || member?.currentLevel || profile.current_level || null;
     const targetLevel = inputArgs.target_level || member?.targetLevel || profile.target_level || null;
     if (!displayName && !(inputArgs.current_level && inputArgs.target_level)) {
-      const asked = inputArgs.engineer_id ? `"${inputArgs.engineer_id}" is not in the team roster.` : 'No engineer was specified.';
       return {
         mode,
         status: 'NEEDS_ENGINEER',
         data_availability: inputArgs.engineer_id ? 'engineer_not_in_roster' : 'engineer_not_specified',
-        summary: `### 🎯 Career Growth Analysis\n\n> ${asked} Tell me which engineer you mean, or add them in **Admin → Team** (with their level and skill ratings) so I can analyse real data.`,
+        summary: `### 🎯 Career Growth Analysis\n\n> ${await whichEngineerQuestion(inputArgs.engineer_id)}`,
       };
     }
     if (!currentLevel || !targetLevel) {

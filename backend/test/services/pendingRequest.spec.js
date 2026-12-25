@@ -73,6 +73,23 @@ describe('Pending request after a clarifying question', () => {
       }));
     });
 
+    it('accepts a listed name even when another member has it as a handle', async () => {
+      identityService.getAllMembers.and.resolveTo([{ id: 'm1', displayName: 'logsv', githubUsername: 'logsv' }, { id: 'm2', displayName: 'Dana Roy', githubUsername: 'logsv' }]);
+      await service.processQuery('logsv', { threadId: 'th_1', pendingRequest: PENDING, entities: {} });
+
+      expect(runPolicy.calls.mostRecent().args[0]).toBe(CAREER_QUERY);
+      expect(await service.resolveEngineerInput(CAREER_QUERY, runPolicy.calls.mostRecent().args[3])).toEqual({ engineer_id: 'm1' });
+    });
+
+    it('asks again, keeping the question, when the reply names someone not in the database', async () => {
+      const result = await service.processQuery('Priya', { threadId: 'th_1', pendingRequest: PENDING, entities: {} });
+
+      expect(runPolicy).not.toHaveBeenCalled();
+      expect(result.answer).toContain('"Priya" is not in the team roster');
+      expect(result.answer).toContain('Alex Chen');
+      expect(result.meta.decision.pendingRequest).toEqual(PENDING);
+    });
+
     it('treats a short reply that names no one as a new question', async () => {
       await service.processQuery('Show DORA metrics', { threadId: 'th_1', pendingRequest: PENDING, entities: {} });
 
@@ -117,6 +134,33 @@ describe('Engineer in focus for thread state', () => {
     await new LangGraphAgentService().runRequiredDomainRecovery(CAREER_QUERY, PEOPLE_PLAN, decision, { entities: { engineer: 'logsv' } });
 
     expect(decision.focusEngineer).toBeUndefined();
+  });
+});
+
+describe('Which engineer a follow-up is about', () => {
+  const inThread = { contextMatrix: { engineer: { id: 'mem_alex_c', name: 'Alex Chen' } } };
+  let service;
+  beforeEach(() => {
+    spyOn(identityService, 'getAllMembers').and.resolveTo(ROSTER);
+    service = new LangGraphAgentService();
+  });
+
+  it('continues with the person the thread is about when none is named', async () => {
+    expect(await service.resolveEngineerInput('Draft SBI feedback', inThread)).toEqual({ engineer_id: 'mem_alex_c', fromThread: true });
+    expect(await service.resolveEngineerInput('Draft feedback for the engineer', inThread)).toEqual({ engineer_id: 'mem_alex_c', fromThread: true });
+  });
+
+  it('prefers the person named in the question', async () => {
+    expect(await service.resolveEngineerInput('Draft SBI feedback for Alex Rivera', inThread)).toEqual({ engineer_id: 'mem_alex_r' });
+  });
+
+  it('asks instead of assuming for a role or an unknown person', async () => {
+    expect(await service.resolveEngineerInput('Draft SBI feedback for the on-call lead', inThread)).toEqual({});
+    expect(await service.resolveEngineerInput('Draft SBI feedback for Priya', inThread)).toEqual({ engineer_id: 'Priya' });
+  });
+
+  it('asks when the person in focus is no longer in the database', async () => {
+    expect(await service.resolveEngineerInput('Draft SBI feedback', { contextMatrix: { engineer: { id: 'gone' } } })).toEqual({});
   });
 });
 

@@ -1,9 +1,57 @@
 import { sbiFeedbackTool, createSbiAgent } from '../../src/agent/sbiAgent.js';
 import databaseService from '../../src/db/postgres.js';
+import identityService from '../../src/services/identityService.js';
+
+const ROSTER = [
+  { id: 'mem_alex', displayName: 'Alex Williams', githubUsername: 'alexw', aliases: ['eng_alex'] },
+  { id: 'mem_john', displayName: 'John Park', aliases: ['eng_john'] },
+  { id: 'mem_sarah', displayName: 'Sarah Chen', aliases: ['eng_sarah'] },
+  { id: 'mem_vikas', displayName: 'Vikas Rao', aliases: ['eng_vikas'] },
+];
 
 describe('sbiAgent & format_sbi_feedback Tool Harness', () => {
   beforeEach(async () => {
     databaseService.inMemorySbiRecords = [];
+    spyOn(identityService, 'getAllMembers').and.resolveTo(ROSTER);
+  });
+
+  describe('when nobody on the roster is meant', () => {
+    let save;
+    beforeEach(() => { save = spyOn(databaseService, 'saveSbiRecord').and.resolveTo({}); });
+
+    it('asks which engineer, names the team and saves nothing', async () => {
+      const res = await sbiFeedbackTool.invoke({ sources: ['default'], raw_draft: 'Draft constructive SBI feedback for the on-call lead' });
+      expect(res.data.status).toBe('NEEDS_ENGINEER');
+      expect(res.data.data_availability).toBe('engineer_not_specified');
+      expect(res.data.summary).toContain('Alex Williams');
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it('does not swap an unknown name for someone mentioned in the notes', async () => {
+      const res = await sbiFeedbackTool.invoke({ sources: ['default'], engineer_id: 'Zed', raw_draft: 'Zed helped Alex' });
+      expect(res.data.data_availability).toBe('engineer_not_in_roster');
+      expect(res.data.summary).toContain('"Zed" is not in the team roster');
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it('never searches GitHub with a name that has no account on the roster', async () => {
+      expect(await sbiFeedbackTool.mcpExecutors.github({ engineer_id: 'Zed' })).toBeNull();
+      expect(await sbiFeedbackTool.mcpExecutors.github({ engineer_id: 'eng_john' })).toBeNull();
+    });
+  });
+
+  it('does not save a request that holds no observation as feedback', async () => {
+    const save = spyOn(databaseService, 'saveSbiRecord').and.resolveTo({});
+    const res = await sbiFeedbackTool.invoke({ sources: ['default'], engineer_id: 'Alex', raw_draft: 'Check open PRs and draft SBI feedback for Alex' });
+    expect(res.data.structured_feedback.behavior).toBeNull();
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('reports a failed live source as unavailable, not as a saved snapshot', async () => {
+    for (const source of ['github', 'jira', 'notion', 'slack']) {
+      expect(await sbiFeedbackTool.dbCacheFallback(source, { engineer_id: 'Alex' }))
+        .toEqual(jasmine.objectContaining({ data_source: 'none', data_availability: 'live_data_unavailable' }));
+    }
   });
 
   it('should format unstructured manager notes into Situation, Behavior, Impact, and Growth Action', async () => {
@@ -54,7 +102,7 @@ describe('sbiAgent & format_sbi_feedback Tool Harness', () => {
 
     expect(res.status).toBe('SUCCESS');
     expect(res.data.talking_script).toBeDefined();
-    expect(res.data.talking_script).toContain('eng_sarah');
+    expect(res.data.talking_script).toContain('Sarah Chen');
     expect(res.data.talking_script).toContain('How can I support you');
   });
 

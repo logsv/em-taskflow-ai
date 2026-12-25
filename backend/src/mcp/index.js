@@ -303,30 +303,23 @@ export function sanitizeToolInput(input, toolName = "") {
     }
     delete clean.order;
 
-    let q = typeof clean.query === "string" ? clean.query : (clean.q || clean.search || clean.issue || "is:issue is:open");
+    let q = typeof clean.query === "string" ? clean.query : (clean.q || clean.search || clean.issue || "");
     q = q.replace(/title:\s*issue/gi, "").replace(/status:\s*open/gi, "is:open").trim();
-    if (!q || q === "is:open" || q === "open") {
-      q = "is:issue is:open";
-    }
-    if (activeOwner && !q.includes("user:") && !q.includes("org:") && !q.includes("repo:")) {
+    if (q && activeOwner && !q.includes("user:") && !q.includes("org:") && !q.includes("repo:")) {
       if (activeRepo) {
         q = `${q} repo:${activeOwner}/${activeRepo}`;
       } else {
         q = `${q} user:${activeOwner}`;
       }
     }
-    if (!q.includes("is:issue") && !q.includes("is:pull-request") && !q.includes("is:pr")) {
-      q = `is:issue ${q}`;
-    }
-    clean.query = q;
+    if (q) clean.query = q;
+    else delete clean.query;
   }
 
   if (toolName === "issue_read" || toolName === "get_issue" || toolName?.includes("issue_read")) {
     if (!clean.owner && activeOwner) clean.owner = activeOwner;
     if (!clean.repo && activeRepo) clean.repo = activeRepo;
-    if (!clean.issue_number && !clean.number) {
-      clean.issue_number = 1;
-    }
+    if (!clean.issue_number && clean.number) clean.issue_number = clean.number;
   }
 
   if (toolName === "list_issues" || toolName?.includes("list_issue")) {
@@ -348,9 +341,6 @@ export function sanitizeToolInput(input, toolName = "") {
   }
 
   if (toolName === "jira_search" || toolName?.includes("jira_search")) {
-    if (!clean.jql || typeof clean.jql !== "string" || clean.jql.trim() === "") {
-      clean.jql = 'status in ("In Progress", "Blocked")';
-    }
     delete clean.owner;
     delete clean.repo;
   }
@@ -359,20 +349,12 @@ export function sanitizeToolInput(input, toolName = "") {
     if (!clean.issue_key && clean.key) clean.issue_key = clean.key;
   }
 
-  if (toolName === "notion_search" || toolName?.includes("notion_search")) {
-    if (!clean.query || typeof clean.query !== "string" || clean.query.trim() === "") {
-      clean.query = "sprint goals working agreements";
-    }
-  }
-
   if (toolName === "notion_get_page" || toolName?.includes("notion_get_page")) {
     if (!clean.page_id && clean.id) clean.page_id = clean.id;
-    if (!clean.page_id) clean.page_id = "notion-sprint-goals-01";
   }
 
   if (toolName === "slack_search_messages" || toolName?.includes("slack_search")) {
     if (!clean.query && clean.q) clean.query = clean.q;
-    if (!clean.query) clean.query = "retro";
   }
 
   if (toolName === "slack_post_message" || toolName?.includes("slack_post")) {
@@ -382,6 +364,30 @@ export function sanitizeToolInput(input, toolName = "") {
   return clean;
 }
 
+/** What each read cannot run without. The caller (or the user) supplies it; it is never made up. */
+const REQUIRED_TOOL_INPUT = {
+  search_issues: "query",
+  issue_read: "issue_number",
+  jira_search: "jql",
+  jira_get_issue: "issue_key",
+  notion_search: "query",
+  notion_get_page: "page_id",
+  slack_search_messages: "query",
+};
+
+/** An INVALID_INPUT answer naming what is missing, or null when the call can run. */
+export function missingToolInput(toolName, input) {
+  const field = REQUIRED_TOOL_INPUT[toolName];
+  let message = null;
+  if (field && !input?.[field]) {
+    message = `${field} is required. Take it from the conversation or ask the user for it; do not guess.`;
+  } else if (toolName === "search_issues" && !/\b(is|type):(issue|pr|pull-request)\b/i.test(input.query)) {
+    // GitHub answers 422 to a search that names no type.
+    message = "Say what to search for: add is:issue for issues or is:pr for pull requests to the query.";
+  }
+  return message ? JSON.stringify({ status: "INVALID_INPUT", tool: toolName, message }) : null;
+}
+
 export function wrapToolForResiliency(tool) {
   if (!tool) return tool;
   const originalCall = tool.call;
@@ -389,6 +395,8 @@ export function wrapToolForResiliency(tool) {
 
   tool.invoke = async function (input, config) {
     const cleanInput = sanitizeToolInput(input, tool.name);
+    const missing = missingToolInput(tool.name, cleanInput);
+    if (missing) return missing;
     const startTime = Date.now();
     try {
       const result = await originalInvoke.call(this, cleanInput, config);
@@ -403,6 +411,8 @@ export function wrapToolForResiliency(tool) {
   if (originalCall) {
     tool.call = async function (input, config) {
       const cleanInput = sanitizeToolInput(input, tool.name);
+      const missing = missingToolInput(tool.name, cleanInput);
+      if (missing) return missing;
       const startTime = Date.now();
       try {
         const result = await originalCall.call(this, cleanInput, config);

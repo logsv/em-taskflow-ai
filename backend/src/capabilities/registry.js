@@ -52,7 +52,7 @@ export const CAPABILITIES = [
     examples: ['How is Priya progressing toward senior?', 'Draft SBI feedback about missed reviews'],
     tools: [
       { domain: 'people', integrations: ['jira', 'notion'], tool: peopleGrowthTool, input: (q, ctx) => ({ mode: 'ANALYZE', ...(ctx.engineerInput || {}) }) },
-      { domain: 'sbi', integrations: [], tool: sbiFeedbackTool, input: (q) => ({ raw_draft: String(q || ''), context_type: 'coaching_request' }) },
+      { domain: 'sbi', integrations: [], tool: sbiFeedbackTool, input: (q, ctx) => ({ raw_draft: String(q || ''), context_type: 'coaching_request', ...(ctx.engineerInput || {}) }) },
     ],
   },
   {

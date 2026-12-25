@@ -111,7 +111,10 @@ describe('peopleAgent & analyze_personnel_growth Tool Harness', () => {
     const unknown = await peopleGrowthTool.invoke({ engineer_id: 'Nobody Known', fetch_fresh_data: false });
     expect(unknown.data.status).toBe('NEEDS_ENGINEER');
     expect(unknown.data.summary).toContain('not in the team roster');
-    expect(unknown.data.summary).not.toContain('Alex Williams');
+    expect(unknown.data.summary).toContain('Which engineer do you mean?');
+    // The team is listed as a choice; nobody is picked from it.
+    expect(unknown.data.engineer_id).toBeUndefined();
+    expect(unknown.data.displayName).toBeUndefined();
   });
 
   it('names who each meeting is with, and when, from real calendar events', async () => {

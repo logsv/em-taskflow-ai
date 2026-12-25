@@ -4,8 +4,8 @@ import { createDeterministicToolHarness } from '../mcp/baseToolHarness.js';
 import databaseService from '../db/postgres.js';
 import settingsService from '../services/settingsService.js';
 import identityService from '../services/identityService.js';
-import { info, warn, error } from '../utils/logger.js';
-import { createMicroAgent, safeExecuteMCPTool, resolveMemberTarget } from './baseAgent.js';
+import { warn } from '../utils/logger.js';
+import { createMicroAgent, safeExecuteMCPTool, resolveMemberTarget, whichEngineerQuestion } from './baseAgent.js';
 import { swallow, recordHandledError } from '../core/safe.js';
 
 // Subjective labels are not observations. They are taken out and the manager is asked to
@@ -27,6 +27,39 @@ function sanitizeSubjectiveDraft(rawText) {
 const IMPACT_SPLIT = /,?\s*(?:which|and (?:this|that|it))?\s*\b(caused|causing|resulted in|resulting in|led to|leading to|delayed|delaying|blocked|blocking|meant|cut|reduced|improved|saved|unblocked)\b\s*/i;
 const SITUATION_LEAD = /^\s*((?:during|in|at|on|while)\s[^,.]{3,80}),\s*/i;
 const REQUEST_PREFIX = /^(?:please\s+)?(?:draft|generate|format|write|provide|create|prepare)\s+(?:an?\s+)?(?:sbi\s+)?(?:coaching\s+)?(?:feedback|note|notes)?\s*(?:(?:for|on|regarding|about|to)\s+[^:]{1,60}?:\s*|(?:for|on|regarding|about|to)\s+)/i;
+
+const REQUEST_CLAUSE = /\b(?:and\s+)?(?:please\s+)?(?:draft|generate|format|write|provide|create|prepare)\s+(?:(?:an?|some|the)\s+)?(?:(?:sbi|coaching|constructive)\s+)*(?:feedback|note|notes)\b/i;
+const OTHER_REQUEST = /^\s*(?:please\s+)?(?:evaluate|calculate|check|review|show|list|analy[sz]e|assess|summari[sz]e|audit|compare|give|tell|what|how|which|run)\b/i;
+const ROLE_ONLY = /^(?:(?:for|to|about|on)\s+)?(?:the|our|my|a|an)\s+(?:[\w-]+\s+){0,3}(?:lead|engineer|developer|dev|manager|architect|designer|tester|intern)[.!?\s]*$/i;
+
+/**
+ * The manager's observations without the request around them. "Check the PRs and draft SBI feedback
+ * for the on-call lead" holds no observation, so it gives ''.
+ */
+function notesOnly(rawText, engineerNames = []) {
+  const text = String(rawText || '').trim();
+  const request = text.match(REQUEST_CLAUSE);
+  if (!request) return text;
+  const before = text.slice(0, request.index).trim();
+  const after = text.slice(request.index);
+  const about = after.slice(request[0].length).trim();
+  const bare = about.replace(/^(?:for|to|about|on)\s+/i, '').replace(/[@.!?\s]+$/g, '').replace(/^@/, '').toLowerCase();
+  const namesOnlyThePerson = !about || ROLE_ONLY.test(about) || engineerNames.some((n) => n && n.toLowerCase() === bare);
+  const notes = [OTHER_REQUEST.test(before) ? '' : before, namesOnlyThePerson ? '' : after];
+  return notes.filter(Boolean).join(' ').trim();
+}
+
+/** The roster member the feedback is about, or null. A name that was given is never swapped for another. */
+async function feedbackMember(inputArgs = {}) {
+  if (inputArgs.engineer_id) return (await resolveMemberTarget(inputArgs.engineer_id)).member;
+  return identityService.resolveMemberFromText(inputArgs.raw_draft || '');
+}
+
+/** Items of a live search, or null when the call failed. An empty list is an answer: nothing matched. */
+function itemsOf(res, key) {
+  if (Array.isArray(res)) return res;
+  return res && res.status !== 'UNAVAILABLE' && Array.isArray(res[key]) ? res[key] : null;
+}
 
 /** Split manager notes into situation / behaviour / impact, using only the words in the notes. */
 export function splitSbiNotes(rawText = '', engineerName = null) {
@@ -100,7 +133,7 @@ export const sbiFeedbackTool = createDeterministicToolHarness({
     sources: z.array(z.string()).default(['default', 'github', 'jira', 'notion', 'slack']),
     mode: z.enum(['ANALYZE', 'LIST_RAW', 'DRILL_DOWN', 'CONCEPTUAL_ONLY']).default('ANALYZE'),
     target: z.enum(['ALL', 'TALKING_SCRIPT', 'BIAS_AUDIT', 'ACTION_PLAN', 'RECORDS']).default('ALL'),
-    engineer_id: z.string().default('eng_alex').describe('Recipient name, alias, or engineer ID'),
+    engineer_id: z.string().optional().describe('Recipient name, alias, or engineer ID, as on the team roster'),
     raw_draft: z.string().optional().describe('Raw unstructured manager notes or observations'),
     feedback_type: z.enum(['CONSTRUCTIVE_COACHING', 'POSITIVE_PRAISE', 'PERFORMANCE_REVIEW', 'INCIDENT_POSTMORTEM']).default('CONSTRUCTIVE_COACHING'),
     situation: z.string().optional().describe('Specific event or context where the behavior occurred'),
@@ -115,13 +148,14 @@ export const sbiFeedbackTool = createDeterministicToolHarness({
   mcpExecutors: {
     slack: async (inputArgs) => {
       try {
-        const { displayName } = await resolveMemberTarget(inputArgs?.engineer_id || inputArgs?.raw_draft);
-        const parsed = await safeExecuteMCPTool('slack_search_messages', { query: displayName });
+        const member = await feedbackMember(inputArgs);
+        if (!member) return null;
+        const messages = itemsOf(await safeExecuteMCPTool('slack_search_messages', { query: member.displayName }), 'messages');
 
-        if (parsed && Array.isArray(parsed.messages) && parsed.messages.length > 0) {
+        if (messages) {
           return {
-            discussion_threads_count: parsed.messages.length,
-            recent_messages: parsed.messages.slice(0, 3).map((m) => ({
+            discussion_threads_count: messages.length,
+            recent_messages: messages.slice(0, 3).map((m) => ({
               user: m.user,
               text: m.text,
               ts: m.ts,
@@ -137,13 +171,11 @@ export const sbiFeedbackTool = createDeterministicToolHarness({
     },
     github: async (inputArgs) => {
       try {
-        const { toolUsername } = await resolveMemberTarget(inputArgs?.engineer_id || inputArgs?.raw_draft, 'github');
-        const q = toolUsername && toolUsername !== 'unassigned' ? `author:${toolUsername} type:pr` : 'type:pr is:merged';
+        const member = await feedbackMember(inputArgs);
+        if (!member?.githubUsername) return null;
+        const prs = itemsOf(await safeExecuteMCPTool('search_issues', { query: `is:pr author:${member.githubUsername}` }), 'items');
 
-        const res = await safeExecuteMCPTool('search_issues', { query: q });
-        const prs = Array.isArray(res) ? res : (Array.isArray(res?.items) ? res.items : []);
-
-        if (prs.length > 0) {
+        if (prs) {
           const cached = settingsService.getCachedSettings();
           const defaultRepo = cached?.mcp?.github?.owner && cached?.mcp?.github?.repo 
             ? `${cached.mcp.github.owner}/${cached.mcp.github.repo}` 
@@ -166,15 +198,13 @@ export const sbiFeedbackTool = createDeterministicToolHarness({
     },
     jira: async (inputArgs) => {
       try {
-        const { toolUsername } = await resolveMemberTarget(inputArgs?.engineer_id, 'jira');
-        const jql = toolUsername && toolUsername !== 'unassigned'
-          ? `assignee = "${toolUsername}" AND (status in (Blocked, Closed, Done) OR issuetype in (Bug, Incident))`
-          : `issuetype in (Bug, Incident)`;
+        const member = await feedbackMember(inputArgs);
+        const { toolUsername } = member ? await resolveMemberTarget(member.id, 'jira') : {};
+        if (!toolUsername) return null;
+        const jql = `assignee = "${toolUsername}" AND (status in (Blocked, Closed, Done) OR issuetype in (Bug, Incident))`;
+        const issues = itemsOf(await safeExecuteMCPTool('jira_search', { jql }), 'issues');
 
-        const res = await safeExecuteMCPTool('jira_search', { jql });
-        const issues = Array.isArray(res) ? res : (Array.isArray(res?.issues) ? res.issues : []);
-
-        if (issues.length > 0) {
+        if (issues) {
           return {
             related_tickets_count: issues.length,
             recent_tickets: issues.filter((iss) => iss?.key).slice(0, 3).map((iss) => ({
@@ -192,22 +222,20 @@ export const sbiFeedbackTool = createDeterministicToolHarness({
     },
     notion: async (inputArgs) => {
       try {
-        const { displayName } = await resolveMemberTarget(inputArgs?.engineer_id || inputArgs?.raw_draft);
-        const res = await safeExecuteMCPTool('notion_search', { query: `1-on-1 feedback ${displayName}` });
+        const member = await feedbackMember(inputArgs);
+        if (!member) return null;
+        const pages = itemsOf(await safeExecuteMCPTool('notion_search', { query: `1-on-1 feedback ${member.displayName}` }), 'results');
 
-        if (res) {
-          const pages = Array.isArray(res) ? res : (Array.isArray(res.results) ? res.results : []);
-          if (pages.length > 0) {
-            return {
-              feedback_notes_count: pages.length,
-              past_notes: pages.filter((p) => p?.url).slice(0, 2).map((p) => ({
-                title: p.title || p.name || 'Untitled page',
-                url: p.url,
-              })),
-              source: 'mcp_notion',
-              synced_at: new Date().toISOString(),
-            };
-          }
+        if (pages) {
+          return {
+            feedback_notes_count: pages.length,
+            past_notes: pages.filter((p) => p?.url).slice(0, 2).map((p) => ({
+              title: p.title || p.name || 'Untitled page',
+              url: p.url,
+            })),
+            source: 'mcp_notion',
+            synced_at: new Date().toISOString(),
+          };
         }
       } catch (err) {
         warn({ module: 'sbiHarness', action: 'notionExecutor', err: err.message }, 'Notion executor notice');
@@ -215,8 +243,11 @@ export const sbiFeedbackTool = createDeterministicToolHarness({
       return null;
     },
     default: async (inputArgs) => {
-      const { text: cleanedDraft, eliminatedTerms } = sanitizeSubjectiveDraft(inputArgs.raw_draft || '');
-      const fromNotes = splitSbiNotes(cleanedDraft, inputArgs.engineer_id);
+      const member = await feedbackMember(inputArgs);
+      if (!member) return null; // computeMath asks who is meant; nothing is saved
+      const names = [member.displayName, member.displayName?.split(' ')[0], member.githubUsername, inputArgs.engineer_id, ...(member.aliases || [])];
+      const { text: cleanedDraft, eliminatedTerms } = sanitizeSubjectiveDraft(notesOnly(inputArgs.raw_draft, names));
+      const fromNotes = splitSbiNotes(cleanedDraft, member.displayName);
       const explicit = (v) => (v ? sanitizeSubjectiveDraft(v).text : null);
 
       // Explicit fields win; otherwise only what the manager's notes say. Nothing is invented.
@@ -228,34 +259,22 @@ export const sbiFeedbackTool = createDeterministicToolHarness({
         eliminatedTerms.push(...sanitizeSubjectiveDraft(field || '').eliminatedTerms);
       }
 
-      // Persist to database
-      try {
+      // A request without any observation is not a feedback record.
+      if (situationText || behaviorText || impactText) {
         await databaseService.saveSbiRecord({
-          engineer_id: inputArgs.engineer_id,
+          engineer_id: member.id,
           situation: situationText,
           behavior: behaviorText,
           impact: impactText,
           action_plan: actionPlanText,
-        });
-      } catch (_e) {
-        // Fall back gracefully
+        }).catch(swallow('agent.sbiAgent.saveSbiRecord'));
       }
 
-      let resolvedMember = null;
-      try {
-        resolvedMember = (await identityService.resolveMember(inputArgs.engineer_id)) ||
-          (await identityService.resolveMemberFromText(inputArgs.raw_draft || inputArgs.engineer_id || ''));
-      } catch (_e) {
-        // Fall back gracefully
-      }
-
-      const effectiveRole = resolvedMember?.currentLevel
-        ? `${resolvedMember.displayName} (${resolvedMember.currentLevel.replace(/_/g, ' ')})`
-        : inputArgs.recipient_role;
+      const effectiveRole = member.currentLevel ? member.currentLevel.replace(/_/g, ' ') : inputArgs.recipient_role;
 
       return {
-        engineer_id: resolvedMember?.id || inputArgs.engineer_id,
-        recipient_name: resolvedMember?.displayName || inputArgs.engineer_id,
+        engineer_id: member.id,
+        recipient_name: member.displayName,
         recipient_role: effectiveRole,
         context_type: inputArgs.context_type,
         feedback_type: inputArgs.feedback_type,
@@ -264,25 +283,34 @@ export const sbiFeedbackTool = createDeterministicToolHarness({
         impact: impactText,
         action_plan: actionPlanText,
         eliminated_terms: eliminatedTerms,
-        data_source: 'postgres_sbi_records',
+        data_source: 'manager_notes',
         synced_at: new Date().toISOString(),
       };
     },
   },
-  // Tier 2: PostgreSQL Database Snapshot Fallback
+  // Saved feedback stands in for the notes only. A live source that failed is reported as unavailable.
   dbCacheFallback: async (source, inputArgs = {}) => {
+    if (['github', 'jira', 'notion', 'slack'].includes(source)) {
+      return { is_cached: true, data_source: 'none', data_availability: 'live_data_unavailable' };
+    }
+    const member = await feedbackMember(inputArgs).catch(swallow('agent.sbiAgent.dbCacheFallback.member', null));
+    if (!member) {
+      return { engineer_id: null, situation: null, behavior: null, impact: null, action_plan: null, is_cached: true, data_source: 'none', data_availability: inputArgs?.engineer_id ? 'engineer_not_in_roster' : 'engineer_not_specified' };
+    }
     try {
-      const records = await databaseService.getSbiRecords(inputArgs?.engineer_id || 'eng_alex').catch(swallow('agent.sbiAgent.dbCacheFallback', []));
+      const records = await databaseService.getSbiRecords(member.id).catch(swallow('agent.sbiAgent.dbCacheFallback', []));
       if (records && records.length > 0) {
         return {
           ...records[0],
           is_cached: true,
+          recipient_name: member.displayName,
           data_source: 'postgres_sbi_records',
-          synced_at: new Date().toISOString(),
+          synced_at: records[0].created_at ? new Date(records[0].created_at).toISOString() : null,
         };
       }
       return {
-        engineer_id: inputArgs?.engineer_id || null,
+        engineer_id: member.id,
+        recipient_name: member.displayName,
         situation: null,
         behavior: null,
         impact: null,
@@ -299,12 +327,21 @@ export const sbiFeedbackTool = createDeterministicToolHarness({
   computeMath: async (sourceResults, inputArgs) => {
     const data = sourceResults.default?.data || {};
     const mode = inputArgs.mode || 'ANALYZE';
-    const engineerId = inputArgs.engineer_id || 'eng_alex';
-    const role = inputArgs.recipient_role || 'Software Engineer';
+    const member = await feedbackMember(inputArgs);
+    if (!member) {
+      return {
+        mode,
+        status: 'NEEDS_ENGINEER',
+        data_availability: inputArgs.engineer_id ? 'engineer_not_in_roster' : 'engineer_not_specified',
+        summary: `### 🎯 SBI Feedback\n\n> ${await whichEngineerQuestion(inputArgs.engineer_id)}`,
+      };
+    }
+    const engineerId = member.displayName; // how the person is named in the text
+    const role = data.recipient_role || inputArgs.recipient_role || 'Software Engineer';
     const feedbackType = inputArgs.feedback_type || 'CONSTRUCTIVE_COACHING';
 
     if (mode === 'LIST_RAW') {
-      const historyRecords = await databaseService.getSbiRecords(engineerId).catch(swallow('agent.sbiAgent.computeMath', []));
+      const historyRecords = await databaseService.getSbiRecords(member.id).catch(swallow('agent.sbiAgent.computeMath', []));
       const recordRows = historyRecords.map((r) => {
         return `| \`${r.created_at ? new Date(r.created_at).toLocaleDateString() : 'Recent'}\` | **${r.feedback_type || 'COACHING'}** | *${(r.situation || '').slice(0, 45)}...* | 🟢 Recorded |`;
       });
@@ -316,7 +353,8 @@ export const sbiFeedbackTool = createDeterministicToolHarness({
       return {
         mode: 'LIST_RAW',
         target: inputArgs.target || 'ALL',
-        engineer_id: engineerId,
+        engineer_id: member.id,
+        displayName: member.displayName,
         totalRecords: historyRecords.length,
         items: historyRecords,
         summary: listSummary,
@@ -396,7 +434,8 @@ export const sbiFeedbackTool = createDeterministicToolHarness({
           `> **1-on-1 Script**: ${scriptText}`;
       }
       return {
-        mode: 'DRILL_DOWN', target: inputArgs.target || 'ALL', engineer_id: engineerId, feedback_type: feedbackType,
+        mode: 'DRILL_DOWN', target: inputArgs.target || 'ALL', engineer_id: member.id,
+        displayName: member.displayName, feedback_type: feedbackType,
         situation, behavior, impact, action_plan: actionPlan, missing_parts: missingParts, summary: drillSummary,
       };
     }
@@ -433,7 +472,8 @@ ${gapsLine}${artifactsSection}
     return {
       mode: 'ANALYZE',
       framework: 'Situation-Behavior-Impact (SBI)',
-      engineer_id: engineerId,
+      engineer_id: member.id,
+      displayName: member.displayName,
       recipient_role: role,
       context_type: inputArgs.context_type || '1on1_meeting',
       feedback_type: feedbackType,

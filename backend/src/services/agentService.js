@@ -17,6 +17,8 @@ import { hasKeyword } from "../utils/keywords.js";
 import { swallow, recordHandledError } from '../core/safe.js';
 import { classifyError } from '../core/errors.js';
 import { buildAttachmentContext } from './attachmentContext.js';
+import { findEngineerName } from './preRouterRewriter.js';
+import { whichEngineerQuestion } from '../agent/baseAgent.js';
 
 const VALID_DOMAINS = new Set([
   "dora", "delivery", "sbi", "people", "sprint", "retro", "roadmap", "okr", "sop", "critic",
@@ -39,6 +41,18 @@ export function isSelfReference(text) {
 // A reply this short, after the assistant asked which engineer was meant, answers that question
 // rather than starting a new one ("Check for @logsv", "Alex Kumar").
 const PENDING_REPLY_MAX_WORDS = 6;
+
+// "our on-call lead", "a senior developer": a person described by role. The roster holds names, so this
+// is never matched to someone; the user is asked. Plain "the engineer" is a reference to the thread.
+const ROLE_REFERENCE_RE = /\b(?:for|about|with|to|on|of|is|are|how)\s+(?:the|our|my|a|an)\s+(?!same\b|current\b)(?:(?:[\w-]+\s+){1,2}(?:engineer|developer|dev)|(?:[\w-]+\s+){0,2}(?:lead|manager|architect|designer|tester|intern))\b/i;
+
+/** True when the text points at a person by role instead of by name. */
+export function isRoleReference(text) {
+  return ROLE_REFERENCE_RE.test(String(text || ''));
+}
+
+// Replies to "which engineer?" that are not a name.
+const NOT_A_NAME_RE = /^(yes|yeah|yep|no|nope|ok|okay|sure|cancel|stop|skip|never\s?mind|thanks|thank you|hi|hello|help|confirm|proceed|go ahead|anyone|no one|nobody|all|everyone)\b/i;
 
 /** What to resume when the next turn names the engineer this question was missing. */
 function pendingEngineerRequest(query, routingPlan) {
@@ -187,7 +201,9 @@ export class LangGraphAgentService {
       if (rollout.mode !== "enforced" && rollout.mode !== "on") decision.reasons.push(`router_rollout_${rollout.mode}_ignored`);
       // Enforced mode
       const resumed = await this.resumePendingRequest(userQuery, options);
-      if (resumed) {
+      if (resumed?.unknownName) {
+        decision.reasons.push("engineer_not_in_roster");
+      } else if (resumed) {
         // The previous answer asked which engineer was meant and this turn names one: re-run the
         // original question with its saved plan for that engineer.
         queryToRun = resumed.query;
@@ -235,12 +251,19 @@ export class LangGraphAgentService {
       this.runtimeMetrics.enforcedQueries += 1;
       this.runtimeMetrics.routerQueries += 1;
       
+      if (resumed?.unknownName) routingPlan = options.pendingRequest.routingPlan;
       if (!routingPlan) {
         routingPlan = await this.routeQueryPlan(queryToRun, runtime.mode, options);
       }
       decision.routingPlan = routingPlan;
 
-      if (!bypassConfidenceCheck && routingPlan.confidence < (routerRuntime.lowConfidenceThreshold ?? 0.45)) {
+      if (resumed?.unknownName) {
+        // The reply named someone the database does not have: ask again and keep the question open.
+        decision.selectedPath = "clarification";
+        decision.needsClarification = true;
+        decision.pendingRequest = options.pendingRequest;
+        result = { answer: await whichEngineerQuestion(resumed.unknownName), sources: [] };
+      } else if (!bypassConfidenceCheck && routingPlan.confidence < (routerRuntime.lowConfidenceThreshold ?? 0.45)) {
         result = await this.answerFromDocuments(queryToRun, routingPlan, decision, options);
         if (!result) {
           this.runtimeMetrics.lowConfidenceClarifications += 1;
@@ -512,7 +535,8 @@ export class LangGraphAgentService {
       decision.pendingRequest = pendingEngineerRequest(query, routingPlan);
       return { answer: `More than one person on your roster matches this question: ${names}. Which one do you mean? Reply with the full name.`, sources: [] };
     }
-    const ctx = { engineerInput: domains.includes("people") ? engineerInput : {} };
+    if (engineerInput.fromThread) decision.reasons.push("engineer_from_thread");
+    const ctx = { engineerInput: engineerInput.engineer_id ? { engineer_id: engineerInput.engineer_id } : {} };
     const result = await runCapabilityPipeline(query, routingPlan, decision, ctx);
     if (!result) return null;
     if ((result.runs || []).some((r) => r?.data?.status === "NEEDS_ENGINEER")) {
@@ -534,7 +558,8 @@ export class LangGraphAgentService {
   /**
    * When the previous answer was waiting for an engineer (`options.pendingRequest`, saved in that
    * answer's metadata) and this short turn names one by @handle or a unique roster match, returns
-   * the original question, its plan and the engineer. Otherwise null: the turn is a new question.
+   * the original question, its plan and the engineer. A reply that looks like a name the roster does
+   * not have returns `unknownName`. Otherwise null: the turn is a new question.
    */
   async resumePendingRequest(userQuery, options = {}) {
     const pending = options.pendingRequest;
@@ -548,16 +573,26 @@ export class LangGraphAgentService {
       const candidates = await identityService.findMemberCandidates(String(userQuery))
         .catch(swallow("services.agentService.resumePendingRequest", []));
       if (candidates.length === 1) engineer = candidates[0].displayName;
+      // Several people fit the reply: the original question asks which of them is meant.
+      else if (candidates.length > 1 && words.length <= 2) engineer = String(userQuery).trim();
     }
-    return engineer ? { query: pending.query, routingPlan: pending.routingPlan, engineer } : null;
+    if (engineer) return { query: pending.query, routingPlan: pending.routingPlan, engineer };
+    const reply = String(userQuery).trim().replace(/[.!?]+$/, "");
+    const looksLikeName = words.length <= 2 && /^[\p{L}][\p{L}'._ -]+$/u.test(reply) && !NOT_A_NAME_RE.test(reply)
+      && this.getFallbackRoutingPlan("pending_reply", reply).domains.every((d) => d === "rag");
+    return looksLikeName ? { unknownName: reply } : null;
   }
 
-  /** Resolve the engineer a query is about (roster match or extracted entity); never the raw query. */
+  /**
+   * Resolve the engineer a query is about: named in the query, else the person this thread is already
+   * about. Someone described by role or not on the roster is never replaced by another person.
+   */
   async resolveEngineerInput(query, options = {}) {
     const rawEntity = options?.entities?.engineer || options?.entities?.person || null;
     // "me" is never looked up on the roster as a name (it would substring-match "James").
     const entity = rawEntity && !isSelfReference(String(rawEntity)) ? rawEntity : null;
     try {
+      if (!entity && isRoleReference(query) && (await identityService.findMemberCandidates(String(query))).length === 0) return {};
       if (isSelfReference(query)) {
         // "me" / "my" is the signed-in owner. When no one else is named and no one is signed in (or the
         // owner has no roster profile), return no engineer so the tool asks who is meant; never a default person.
@@ -570,6 +605,11 @@ export class LangGraphAgentService {
       const candidates = await identityService.findMemberCandidates(String(entity || query || ''));
       if (candidates.length === 1) return { engineer_id: candidates[0].id };
       if (candidates.length > 1) return { ambiguous: candidates.map((c) => ({ id: c.id, name: c.displayName })) };
+      const unknown = entity ? null : findEngineerName(query);
+      if (unknown) return /^[A-Z]/.test(unknown) ? { engineer_id: unknown } : {};
+      const inFocus = entity ? null : options?.contextMatrix?.engineer?.id;
+      const member = inFocus ? (await identityService.getAllMembers()).find((m) => m.id === inFocus) : null;
+      if (member) return { engineer_id: member.id, fromThread: true };
     } catch (err) {
       warn({ module: 'agentService', action: 'resolveEngineer', err: err?.message }, 'Engineer resolution failed');
     }
