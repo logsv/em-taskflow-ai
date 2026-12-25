@@ -272,7 +272,7 @@ services:
 
   # Temporal Web UI: http://localhost:8233
   temporal-ui:
-    image: temporalio/ui:2.26.2
+    image: temporalio/ui:2.61.0
     container_name: em-taskflow-temporal-ui
     environment:
       - TEMPORAL_ADDRESS=temporal:7233
