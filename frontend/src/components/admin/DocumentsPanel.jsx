@@ -20,7 +20,8 @@ async function waitForUpload(workflowId, pollMs) {
     if (!res.ok) continue; // one missed check is not a failed upload
     const { status, error } = await res.json();
     if (status === 'COMPLETED') return 'added';
-    if (!['RUNNING', 'PENDING'].includes(status)) throw new Error(error || `the upload ended as ${status}`);
+    // UNKNOWN: the server could not ask Temporal this time, which is also only a missed check.
+    if (!['RUNNING', 'PENDING', 'UNKNOWN'].includes(status)) throw new Error(error || `the upload ended as ${status}`);
   }
   return 'working';
 }

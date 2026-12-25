@@ -71,6 +71,13 @@ export async function startRAGIngestWorkflow(filePath, filename) {
   }
 }
 
+/** Wait until a workflow ends. Resolves to its result; rejects when it failed. */
+export async function waitForWorkflowResult(workflowId) {
+  const client = await getTemporalClient();
+  if (!client) throw new Error('Temporal is not available');
+  return client.workflow.getHandle(workflowId).result();
+}
+
 export async function startChatFileExtractWorkflow(filePath, filename, mimeType = '') {
   const client = await getTemporalClient();
   if (!client) {

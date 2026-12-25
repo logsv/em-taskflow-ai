@@ -9,6 +9,8 @@ import settingsService from '../../services/settingsService.js';
 import { swallow } from '../../core/safe.js';
 import { getGoogleOAuthAccess } from '../../mcp/googleOAuthProvider.js';
 
+const MAX_EVENT_PAGES = 20;
+
 export class GoogleCalendarClient extends BaseIntegrationClient {
   constructor() {
     super('gcal', 5000);
@@ -91,11 +93,12 @@ export class GoogleCalendarClient extends BaseIntegrationClient {
   }
 
   /**
-   * Fetches calendar events within a time range.
-   * @param {string} targetCalendarId
+   * Fetches calendar events within a time range, page by page: Google may send a short page while
+   * more events wait. Fewer than `maxResults` events therefore means that all of them were read.
+   * @param {string} [targetCalendarId] the calendar from settings when left out
    * @param {Record<string, any>} options
    */
-  async getEvents(targetCalendarId = 'primary', options = {}) {
+  async getEvents(targetCalendarId = '', options = {}) {
     const { apiKey, calendarId: defaultCalId, isOAuth, authHeader } = await this.resolveCredentials(options);
     if (!apiKey) return [];
 
@@ -104,8 +107,9 @@ export class GoogleCalendarClient extends BaseIntegrationClient {
     const http = this.createAxiosInstance(headers);
 
     return this.execute('getEvents', async () => {
+      const limit = options.maxResults || 25;
       const params = {
-        maxResults: options.maxResults || 25,
+        maxResults: Math.min(limit, 2500), // the most Google allows per page
         singleEvents: true,
         orderBy: 'startTime',
         ...(isOAuth ? {} : { key: apiKey }),
@@ -115,12 +119,17 @@ export class GoogleCalendarClient extends BaseIntegrationClient {
       if (options.timeMax) params.timeMax = options.timeMax;
       if (options.q) params.q = options.q;
 
-      const res = await http.get(
-        `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(effectiveCalId)}/events`,
-        { params }
-      );
-
-      return res.data?.items || [];
+      const events = [];
+      for (let page = 0; page < MAX_EVENT_PAGES; page += 1) {
+        const res = await http.get(
+          `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(effectiveCalId)}/events`,
+          { params: { ...params } }
+        );
+        events.push(...(res.data?.items || []));
+        params.pageToken = res.data?.nextPageToken;
+        if (!params.pageToken || events.length >= limit) return events.slice(0, limit);
+      }
+      throw new Error(`Google Calendar sent more than ${MAX_EVENT_PAGES} pages of events`);
     }, { calendarId: effectiveCalId });
   }
 

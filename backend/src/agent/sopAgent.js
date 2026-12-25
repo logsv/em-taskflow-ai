@@ -28,7 +28,8 @@ export const sopComplianceTool = createDeterministicToolHarness({
         const { default: ragService, RELATED_PASSAGE_SIMILARITY } = await import('../rag/index.js');
         // Search only: the passages are the evidence, so no answer is written here.
         const found = await ragService.searchRelevantChunks(q, 3).catch(swallow('agent.sopAgent.rag', []));
-        const passages = found.filter((s) => s.metadata?.similarity >= RELATED_PASSAGE_SIMILARITY);
+        // No similarity means a keyword match without embeddings: there is nothing to cut off on.
+        const passages = found.filter((s) => s.metadata?.similarity == null || s.metadata.similarity >= RELATED_PASSAGE_SIMILARITY);
 
         if (passages.length > 0) {
           return {

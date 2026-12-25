@@ -110,7 +110,10 @@ export class RemoteMcpClient extends BaseIntegrationClient {
     return site.id;
   }
 
-  /** @returns {Promise<{ issues: any[], total: number }>} the REST search shape */
+  /**
+   * @returns {Promise<{ issues: any[], total: number, isLast: boolean | null }>} the REST search
+   * shape. `isLast` is null when Atlassian did not say whether there are more issues.
+   */
   async jiraSearchJql(jql, { maxResults = 20, siteUrl = '' } = {}) {
     const cloudId = await this.jiraCloudId(siteUrl);
     const res = await this.callTool('jira', 'searchJiraIssuesUsingJql', {
@@ -120,7 +123,12 @@ export class RemoteMcpClient extends BaseIntegrationClient {
       fields: ['summary', 'status', 'assignee', 'priority', 'issuetype', 'created', 'updated', 'duedate', 'issuelinks'],
     });
     if (!Array.isArray(res?.issues)) throw new Error('Unexpected Jira MCP search response');
-    return { ...res, total: Number.isFinite(res.total) ? res.total : res.issues.length };
+    const counted = Number.isFinite(res.total);
+    return {
+      ...res,
+      total: counted ? res.total : res.issues.length,
+      isLast: res.isLast ?? (counted ? res.total <= res.issues.length : null),
+    };
   }
 
   async jiraGetIssue(issueKey, { siteUrl = '' } = {}) {

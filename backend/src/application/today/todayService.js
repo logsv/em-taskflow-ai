@@ -34,7 +34,7 @@ async function meetings(query) {
   const day = parseDay(query);
   const { apiKey } = await googleCalendarClient.resolveCredentials();
   if (!apiKey) return NOT_CONNECTED;
-  const events = await googleCalendarClient.getEvents('primary', { timeMin: day.start, timeMax: day.end, maxResults: 100 });
+  const events = await googleCalendarClient.getEvents(undefined, { timeMin: day.start, timeMax: day.end, maxResults: 100 });
   return {
     items: events.filter(isMyMeeting).map((e) => {
       const { id, summary, start, end, htmlLink, attendees, my_response: myResponse } = toEventSummary(e);
@@ -70,7 +70,7 @@ async function todos() {
   const { results } = await notionClient.search('Todo', { pageSize: 50 });
   const page = pickTodoPage(results);
   if (!page) return { items: [], page: null };
-  const content = await notionClient.getPageContent(page.id);
+  const content = await notionClient.getPageContent(page.id, { allBlocks: true });
   const all = parseTodos(content?.blocks);
   return {
     items: all.filter((t) => !t.done),

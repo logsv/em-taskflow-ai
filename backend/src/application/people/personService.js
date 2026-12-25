@@ -18,7 +18,7 @@ import { recordHandledError, swallow } from '../../core/safe.js';
 const DAY_MS = 86400000;
 const DAYS_BACK = 45;
 const DAYS_AHEAD = 14;
-const EVENT_LIMIT = 2500; // the most Google returns in one page
+const EVENT_LIMIT = 2500; // far more than a calendar holds in this window
 
 const NOT_CONNECTED = { status: 'not_connected', items: [] };
 /** The roster does not say who this person is in that tool. */
@@ -51,7 +51,7 @@ async function oneOnOnes(member) {
   const { apiKey } = await googleCalendarClient.resolveCredentials();
   if (!apiKey) return NOT_CONNECTED;
   const at = (days) => new Date(Date.now() + days * DAY_MS).toISOString();
-  const events = await googleCalendarClient.getEvents('primary', { timeMin: at(-DAYS_BACK), timeMax: at(DAYS_AHEAD), maxResults: EVENT_LIMIT });
+  const events = await googleCalendarClient.getEvents(undefined, { timeMin: at(-DAYS_BACK), timeMax: at(DAYS_AHEAD), maxResults: EVENT_LIMIT });
   // A cut-off list cannot show that a 1-on-1 is missing.
   if (events.length >= EVENT_LIMIT) throw new Error('Too many calendar events to read');
   const [cadence] = oneOnOneCadence(events, [member]);

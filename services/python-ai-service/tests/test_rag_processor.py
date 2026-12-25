@@ -120,6 +120,15 @@ def test_chunker_keeps_every_sentence():
         assert f"Rule {i}." in joined and f"end{i}." in joined
 
 
+def test_chunker_does_not_repeat_the_overlap_as_a_chunk():
+    """A paragraph break inside the overlap must not end the next window as well."""
+    words = [f"w{i}" for i in range(1500)]
+    text = " ".join(words[:300]) + "\n\n" + " ".join(words[300:])
+    windows = RAGChunker._window(text, 2048, 256)
+    assert all(b not in a for a, b in zip(windows, windows[1:]))
+    assert all(w in " ".join(windows) for w in words)
+
+
 def test_chunker_gives_each_markdown_section_its_own_chunk():
     text = "# Handbook\n\n## On-call\n" + "Answer a page in 15 minutes. " * 5 + "\n\n## Releases\n" + "No releases on Friday. " * 5
     first, second = [c["content"] for c in RAGChunker().chunk_text(text, "h.md")]

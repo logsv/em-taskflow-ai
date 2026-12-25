@@ -10,6 +10,8 @@ import { swallow } from '../../core/safe.js';
 import { getNotionOAuthAccess } from '../../mcp/notionOAuthProvider.js';
 import { remoteMcpClient } from './RemoteMcpClient.js';
 
+const MAX_BLOCK_PAGES = 20;
+
 export class NotionClient extends BaseIntegrationClient {
   constructor() {
     super('notion', 5000);
@@ -148,10 +150,25 @@ export class NotionClient extends BaseIntegrationClient {
       'Notion-Version': '2022-06-28',
     });
 
+    const blocksUrl = `https://api.notion.com/v1/blocks/${cleanPageId}/children`;
+    const readAllBlocks = async () => {
+      const results = [];
+      let cursor = '';
+      for (let page = 0; page < MAX_BLOCK_PAGES; page += 1) {
+        const { data } = await http.get(`${blocksUrl}?page_size=100${cursor && `&start_cursor=${encodeURIComponent(cursor)}`}`);
+        results.push(...(data?.results || []));
+        if (!data?.has_more || !data.next_cursor) return { data: { results } };
+        cursor = data.next_cursor;
+      }
+      throw new Error(`The Notion page has more than ${MAX_BLOCK_PAGES * 100} blocks`);
+    };
+
     return this.execute('getPageContent', async () => {
       const [pageRes, blocksRes] = await Promise.all([
         http.get(`https://api.notion.com/v1/pages/${cleanPageId}`),
-        http.get(`https://api.notion.com/v1/blocks/${cleanPageId}/children?page_size=50`).catch(swallow('integrations.notion', { data: { results: [] } })),
+        options.allBlocks
+          ? readAllBlocks()
+          : http.get(`${blocksUrl}?page_size=50`).catch(swallow('integrations.notion', { data: { results: [] } })),
       ]);
 
       const titleProp = Object.values(pageRes.data?.properties || {}).find((p) => p.type === 'title');
