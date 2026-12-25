@@ -11,6 +11,19 @@ import { getGithubOAuthAccess } from '../../mcp/githubOAuthProvider.js';
 
 const DORA_MAX_PAGES = 20;
 
+const OPEN_PR_STATES = `query($owner: String!, $repo: String!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequests(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: DESC }) {
+      nodes {
+        number isDraft mergeable reviewDecision baseRefName
+        reviewRequests { totalCount }
+        latestReviews(first: 20) { nodes { state } }
+        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+      }
+    }
+  }
+}`;
+
 export class GitHubClient extends BaseIntegrationClient {
   constructor() {
     super('github', 5000);
@@ -232,6 +245,23 @@ export class GitHubClient extends BaseIntegrationClient {
         total_merged_prs: mergedPrs.length,
       };
     }, { owner: targetOwner, repo: targetRepo });
+  }
+
+  /**
+   * Merge, check and review state of the open pull requests, in one GraphQL call.
+   * @param {Record<string, any>} options
+   * @returns {Promise<Map<number, any>>} GraphQL nodes by pull request number
+   */
+  async getOpenPrStates(options = {}) {
+    const { authHeader, owner, repo } = await this.resolveCredentials(options);
+    if (!authHeader || !owner || !repo) throw new Error('GitHub is not configured');
+    const http = this.createAxiosInstance({ Authorization: authHeader });
+    return this.execute('getOpenPrStates', async () => {
+      const res = await http.post('https://api.github.com/graphql', { query: OPEN_PR_STATES, variables: { owner, repo } });
+      const nodes = res.data?.data?.repository?.pullRequests?.nodes;
+      if (!Array.isArray(nodes)) throw new Error(res.data?.errors?.[0]?.message || 'Unexpected GitHub GraphQL response');
+      return new Map(nodes.filter(Boolean).map((n) => [n.number, n]));
+    }, { owner, repo });
   }
 
   /**

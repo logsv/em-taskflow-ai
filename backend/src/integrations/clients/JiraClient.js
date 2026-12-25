@@ -131,6 +131,12 @@ export class JiraClient extends BaseIntegrationClient {
     }
   }
 
+  /** True when Jira can be read: API credentials, an OAuth app token or the Atlassian MCP connection. */
+  async isReadable() {
+    const { url, authHeader } = await this.resolveCredentials();
+    return Boolean(url && authHeader) || remoteMcpClient.isConnected('jira');
+  }
+
   /**
    * Executes a JQL search against Jira.
    * @param {string} jql
@@ -141,7 +147,9 @@ export class JiraClient extends BaseIntegrationClient {
 
     let effectiveJql = jql || 'order by created DESC';
     if (projectKey && !effectiveJql.includes('project')) {
-      effectiveJql = `project = "${projectKey}" AND (${effectiveJql})`;
+      // ORDER BY must stay outside the brackets, or Jira rejects the query.
+      const [, where, order = ''] = effectiveJql.match(/^(.*?)(\s*\border\s+by\b.*)?$/is);
+      effectiveJql = `project = "${projectKey}"${where.trim() ? ` AND (${where.trim()})` : ''}${order ? ` ${order.trim()}` : ''}`;
     }
 
     if (!url || !authHeader) {
@@ -165,7 +173,7 @@ export class JiraClient extends BaseIntegrationClient {
           params: {
             jql: effectiveJql,
             maxResults: options.maxResults || 20,
-            fields: 'summary,status,assignee,priority,issuetype,created,updated,description',
+            fields: 'summary,status,assignee,priority,issuetype,created,updated,duedate,issuelinks,description',
           },
         });
       } catch (err) {
@@ -174,7 +182,7 @@ export class JiraClient extends BaseIntegrationClient {
             params: {
               jql: effectiveJql,
               maxResults: options.maxResults || 20,
-              fields: 'summary,status,assignee,priority,issuetype,created,updated,description',
+              fields: 'summary,status,assignee,priority,issuetype,created,updated,duedate,issuelinks,description',
             },
           });
         } else {

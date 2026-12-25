@@ -186,7 +186,7 @@ describe('Autonomous EM Task & Health Audit Engine Specs', () => {
       expect(latest.healthScore).toBe(res.auditRun.healthScore);
     });
 
-    it('lets an audit close earlier findings only for sources it read live (never blocked Jira tickets)', () => {
+    it('lets an audit close earlier findings only for sources it read live', () => {
       expect(closablePrefixes({ delivery: { measured: true }, people: { measured: true }, sprintOkr: { measured: true } }))
         .toEqual(['act_pr_', 'act_1on1_', 'act_okr_']);
       expect(closablePrefixes({ delivery: { measured: false }, people: { measured: true } })).toEqual(['act_1on1_']);
