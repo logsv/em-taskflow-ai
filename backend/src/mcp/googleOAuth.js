@@ -1,4 +1,4 @@
-import { GoogleOAuthProvider } from './googleOAuthProvider.js';
+import { GoogleOAuthProvider, getGoogleOAuthClient } from './googleOAuthProvider.js';
 import { consumeOAuthState, exchangeForPending, getPendingOAuthState, getOAuthConnectionDetails } from './oauthShared.js';
 import { googleCalendarClient } from '../integrations/clients/GoogleCalendarClient.js';
 
@@ -25,12 +25,11 @@ export async function getGoogleOAuthStatus() {
   const pending = await getPendingOAuthState('google');
   const hasApiKey = !!googleCalendarClient.getCredentials().apiKey;
   const oauthConnected = oauthStatus === 'connected';
-  const { clientId, clientSecret } = provider.oauthConfig;
   return {
     authorized: oauthConnected || hasApiKey,
     oauthStatus,
     mode: hasApiKey ? 'api_key' : (oauthConnected ? 'oauth' : 'not_configured'),
-    oauthClientConfigured: !!(clientId && clientSecret),
+    oauthClientConfigured: !!(await getGoogleOAuthClient()),
     hasRefreshToken: !!tokens?.refresh_token,
     pendingAuthorizationUrl: pending?.url || null,
     connection: await getOAuthConnectionDetails('google'),

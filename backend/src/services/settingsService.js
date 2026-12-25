@@ -10,10 +10,12 @@ import { closeNotionMcp } from '../mcp/notion.js';
 import { closeGithubMcp } from '../mcp/github.js';
 import { closeSlackMcp } from '../mcp/slack.js';
 import { closeGoogleMcp } from '../mcp/google.js';
+import { importGoogleOAuthClientFromEnv, saveGoogleOAuthClient } from '../mcp/googleOAuthProvider.js';
 import { resetChatModel } from '../llm/index.js';
 import { DEFAULT_CHAT_MODEL, DEFAULT_AVAILABLE_CHAT_MODELS, DEFAULT_EMBEDDING_MODEL, isLegacyDefaultChatModel, isRetiredChatModel } from '../llm/models.js';
 import { cacheInvalidator } from '../cache/cacheInvalidator.js';
 import { swallow, recordHandledError } from '../core/safe.js';
+import { AppError } from '../core/errors.js';
 
 export function maskSecret(secret) {
   if (!secret || typeof secret !== 'string') return '';
@@ -49,6 +51,7 @@ export function isMasked(value) {
   return value.includes('******') || value.includes('••••') || value.includes('•');
 }
 
+const JIRA_OAUTH_DEFAULT_REDIRECT = 'http://localhost:4000/api/mcp/jira/oauth/callback';
 const GITHUB_OAUTH_DEFAULT_REDIRECT = 'http://localhost:4000/api/mcp/github/oauth/callback';
 const NOTION_OAUTH_DEFAULT_REDIRECT = 'http://localhost:4000/api/mcp/notion/oauth/callback';
 
@@ -61,6 +64,14 @@ function mergeOAuthClient(incoming = {}, current = {}, defaultRedirect = '') {
       : (incoming?.clientSecret ?? current?.clientSecret ?? ''),
     redirectUrl: incoming?.redirectUrl || current?.redirectUrl || defaultRedirect,
   };
+}
+
+function deepFreeze(value) {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.values(value).forEach(deepFreeze);
+    Object.freeze(value);
+  }
+  return value;
 }
 
 class SettingsService {
@@ -97,187 +108,69 @@ class SettingsService {
   }
 
   sanitizeSettings(rawSettings) {
-    if (!rawSettings) return rawSettings;
-    const defaults = this.getDefaultEnvSettings();
-
-    if (rawSettings.mcp?.jira) {
-      if (!rawSettings.mcp.jira.email) {
-        rawSettings.mcp.jira.email = defaults.mcp.jira.email;
-      }
-      if (!rawSettings.mcp.jira.url) {
-        rawSettings.mcp.jira.url = defaults.mcp.jira.url;
-      }
-      if (rawSettings.mcp.jira.oauth?.redirectUrl?.includes(':5001') || !rawSettings.mcp.jira.oauth?.redirectUrl) {
-        if (!rawSettings.mcp.jira.oauth) rawSettings.mcp.jira.oauth = {};
-        rawSettings.mcp.jira.oauth.redirectUrl = defaults.mcp.jira.oauth.redirectUrl;
-      }
+    const jira = rawSettings?.mcp?.jira;
+    if (jira && (!jira.oauth?.redirectUrl || jira.oauth.redirectUrl.includes(':5001'))) {
+      jira.oauth = { ...jira.oauth, redirectUrl: JIRA_OAUTH_DEFAULT_REDIRECT };
     }
-
-    if (rawSettings.mcp?.github) {
-      if (!rawSettings.mcp.github.owner) {
-        rawSettings.mcp.github.owner = defaults.mcp.github.owner;
-      }
-      if (!rawSettings.mcp.github.repo) {
-        rawSettings.mcp.github.repo = defaults.mcp.github.repo;
-      }
-    }
-
     return rawSettings;
   }
 
-  getBackupFilePath() {
-    const candidateDirs = [
-      path.resolve(process.cwd(), 'data'),
-      path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../data'),
-      path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../../data'),
-    ];
-    for (const d of candidateDirs) {
-      try {
-        if (!fs.existsSync(d)) {
-          fs.mkdirSync(d, { recursive: true });
-        }
-        return path.join(d, 'settings-backup.json');
-      } catch (_e) { recordHandledError('services.settingsService.getBackupFilePath', _e); }
-    }
-    return path.resolve(process.cwd(), 'settings-backup.json');
+  /** Make `settings` the one copy every request reads. The tool part is read-only until the next save. */
+  setCurrent(settings) {
+    this.cachedRawSettings = { ...settings, mcp: deepFreeze(settings.mcp) };
+    this.applyToRuntimeConfig(this.cachedRawSettings);
+    return this.cachedRawSettings;
   }
 
-  saveBackupToDisk(settings) {
-    if (!settings || process.env.NODE_ENV === 'test') return;
-    try {
-      const filePath = this.getBackupFilePath();
-      const dataToSave = {
-        llm: settings.llm || {},
-        mcp: settings.mcp || {},
-        savedAt: new Date().toISOString(),
-      };
-      fs.writeFileSync(filePath, JSON.stringify(dataToSave, null, 2), 'utf-8');
-      info('💾 Saved durable settings backup to disk', { filePath });
-    } catch (err) {
-      warn('Failed to save settings backup to disk', { err: err.message });
-    }
+  /** LLM defaults from .env with no tool credentials: used when the database cannot be read. */
+  settingsWithoutTools() {
+    return {
+      ...this.getDefaultEnvSettings(),
+      mcp: { jira: {}, github: {}, notion: {}, googleCalendar: {}, slack: {} },
+    };
   }
 
-  loadBackupFromDisk() {
-    try {
-      const filePath = this.getBackupFilePath();
-      if (fs.existsSync(filePath)) {
-        const content = fs.readFileSync(filePath, 'utf-8');
-        return JSON.parse(content);
-      }
-    } catch (err) {
-      warn('Failed to load settings backup from disk', { err: err.message });
-    }
-    return null;
-  }
-
-  mergeWithBackup(target, backup) {
-    if (!backup || !backup.mcp || !target || !target.mcp) return false;
-    let mutated = false;
-    const tools = ['jira', 'github', 'notion', 'googleCalendar', 'slack'];
-    for (const tool of tools) {
-      const bTool = backup.mcp[tool];
-      if (!bTool) continue;
-      if (!target.mcp[tool]) target.mcp[tool] = {};
-      const tTool = target.mcp[tool];
-
-      if (tool === 'jira') {
-        if ((!tTool.apiToken || tTool.apiToken === 'test_token_12345678') && bTool.apiToken && bTool.apiToken !== 'test_token_12345678') {
-          tTool.apiToken = bTool.apiToken;
-          mutated = true;
-        }
-        if (!tTool.url && bTool.url) { tTool.url = bTool.url; mutated = true; }
-        if (!tTool.email && bTool.email) { tTool.email = bTool.email; mutated = true; }
-      } else if (tool === 'github') {
-        if ((!tTool.token || tTool.token.includes('mock')) && bTool.token && !bTool.token.includes('mock')) {
-          tTool.token = bTool.token;
-          mutated = true;
-        }
-        if (!tTool.owner && bTool.owner) { tTool.owner = bTool.owner; mutated = true; }
-        if (!tTool.repo && bTool.repo) { tTool.repo = bTool.repo; mutated = true; }
-      } else if (tool === 'notion') {
-        if ((!tTool.apiKey || tTool.apiKey.includes('mock')) && bTool.apiKey && !bTool.apiKey.includes('mock')) {
-          tTool.apiKey = bTool.apiKey;
-          mutated = true;
-        }
-      } else if (tool === 'googleCalendar') {
-        if ((!tTool.apiKey || tTool.apiKey.includes('Mock')) && bTool.apiKey && !bTool.apiKey.includes('Mock')) {
-          tTool.apiKey = bTool.apiKey;
-          mutated = true;
-        }
-      } else if (tool === 'slack') {
-        if ((!tTool.botToken || tTool.botToken.includes('mock')) && bTool.botToken && !bTool.botToken.includes('mock')) {
-          tTool.botToken = bTool.botToken;
-          mutated = true;
-        }
-      }
-    }
-    return mutated;
-  }
-
+  /**
+   * Load settings from the database once. When the database cannot be read, integrations have no
+   * credentials (never the .env ones) and the next call tries again.
+   */
   async initialize() {
     if (this.initialized && this.cachedRawSettings) return this.cachedRawSettings;
 
     try {
-      const dbSettings = await databaseService.getAllAppSettings();
-      if (!dbSettings.llm || !dbSettings.mcp) {
-        this.cachedRawSettings = await this.seedInitialSettingsFromEnv();
-      } else {
-        this.cachedRawSettings = {
-          llm: dbSettings.llm?.value || {},
-          mcp: dbSettings.mcp?.value || {},
-          metadata: {
-            llmSource: dbSettings.llm?.source || 'database',
-            mcpSource: dbSettings.mcp?.source || 'database',
-            llmUpdatedAt: dbSettings.llm?.updated_at,
-            mcpUpdatedAt: dbSettings.mcp?.updated_at,
-          },
-        };
-
-        // Self-heal from durable backup if DB has empty tokens but backup has valid keys
-        if (process.env.NODE_ENV !== 'test') {
-          const backup = this.loadBackupFromDisk();
-          if (backup && this.mergeWithBackup(this.cachedRawSettings, backup)) {
-            info('🔄 Self-healed and restored tool credentials from local backup file into PostgreSQL');
-            await databaseService.setAppSetting('mcp', this.cachedRawSettings.mcp, 'database').catch(swallow('services.settingsService.initialize'));
-          }
-        }
-
-        // Migrate legacy dummy placeholders if found in live database
-        if (process.env.NODE_ENV !== 'test') {
-          if (this.cachedRawSettings.mcp?.jira?.email === 'lead@testcompany.com' || this.cachedRawSettings.mcp?.jira?.email === 'alex@company.com') {
-            this.cachedRawSettings.mcp.jira.email = process.env.JIRA_USER_EMAIL || '';
-          }
-          if (this.cachedRawSettings.mcp?.jira?.oauth?.redirectUrl?.includes(':5001')) {
-            if (!this.cachedRawSettings.mcp.jira.oauth) this.cachedRawSettings.mcp.jira.oauth = {};
-            this.cachedRawSettings.mcp.jira.oauth.redirectUrl = process.env.JIRA_OAUTH_REDIRECT_URL || 'http://localhost:4000/api/mcp/jira/oauth/callback';
-          }
-        }
-
-        this.migrateLegacyModelSettings(this.cachedRawSettings);
-        this.sanitizeSettings(this.cachedRawSettings);
-        // Persist sanitized clean values back to PostgreSQL
+      const stored = await this.seedMissingSettings(await databaseService.getAllAppSettings());
+      const settings = structuredClone({ llm: stored.llm.value || {}, mcp: stored.mcp.value || {} });
+      const before = JSON.stringify(settings);
+      this.migrateLegacyModelSettings(settings);
+      this.sanitizeSettings(settings);
+      if (JSON.stringify(settings) !== before) {
         await databaseService.setAppSettings([
-          { key: 'llm', value: this.cachedRawSettings.llm, source: this.cachedRawSettings.metadata.llmSource },
-          { key: 'mcp', value: this.cachedRawSettings.mcp, source: this.cachedRawSettings.metadata.mcpSource },
+          { key: 'llm', value: settings.llm, source: stored.llm.source },
+          { key: 'mcp', value: settings.mcp, source: stored.mcp.source },
         ]).catch(swallow('services.settingsService.initialize'));
       }
-      this.applyToRuntimeConfig(this.cachedRawSettings);
+      await importGoogleOAuthClientFromEnv().catch(swallow('services.settingsService.importGoogleClient'));
+      this.setCurrent({
+        ...settings,
+        metadata: {
+          llmSource: stored.llm.source || 'database',
+          mcpSource: stored.mcp.source || 'database',
+          llmUpdatedAt: stored.llm.updated_at,
+          mcpUpdatedAt: stored.mcp.updated_at,
+        },
+      });
       this.initialized = true;
       info('✅ SettingsService initialized with database configuration');
-      return this.cachedRawSettings;
     } catch (err) {
-      warn('⚠️ Failed to load settings from database, falling back to environment defaults', { err: err.message });
-      this.cachedRawSettings = this.getDefaultEnvSettings();
-      this.applyToRuntimeConfig(this.cachedRawSettings);
-      this.initialized = true;
-      return this.cachedRawSettings;
+      recordHandledError('services.settingsService.initialize', err);
+      this.setCurrent(this.settingsWithoutTools());
     }
+    return this.cachedRawSettings;
   }
 
   getCachedSettings() {
     if (!this.cachedRawSettings) {
-      this.cachedRawSettings = this.getDefaultEnvSettings();
+      this.cachedRawSettings = this.settingsWithoutTools();
     }
     return this.cachedRawSettings;
   }
@@ -298,6 +191,7 @@ class SettingsService {
     } catch (_e) { recordHandledError('services.settingsService.reloadEnvFromDisk', _e); }
   }
 
+  /** Values from .env. The tool part is only used to fill an empty database (seedMissingSettings). */
   getDefaultEnvSettings() {
     this.reloadEnvFromDisk();
     return {
@@ -391,14 +285,16 @@ class SettingsService {
     };
   }
 
-  async seedInitialSettingsFromEnv() {
+  /** First start only: write the settings rows the database does not have yet, from .env. */
+  async seedMissingSettings(stored) {
+    const missing = ['llm', 'mcp'].filter((key) => !stored[key]);
+    if (missing.length === 0) return stored;
     const defaults = this.getDefaultEnvSettings();
-    await databaseService.setAppSettings([
-      { key: 'llm', value: defaults.llm, source: 'migrated_env' },
-      { key: 'mcp', value: defaults.mcp, source: 'migrated_env' },
-    ]);
-    info('✅ Auto-migrated initial .env configuration into PostgreSQL app_settings table');
-    return defaults;
+    const saved = await databaseService.setAppSettings(
+      missing.map((key) => ({ key, value: defaults[key], source: 'migrated_env' })),
+    );
+    info('✅ Imported initial .env configuration into PostgreSQL app_settings table', { keys: missing });
+    return { ...stored, ...saved };
   }
 
   applyToRuntimeConfig(rawSettings) {
@@ -417,59 +313,10 @@ class SettingsService {
         process.env.OPENAI_API_KEY = rawSettings.llm.openai.apiKey;
       }
     }
-
-    if (rawSettings.mcp) {
-      if (rawSettings.mcp.jira) {
-        if (rawSettings.mcp.jira.url) process.env.JIRA_BASE_URL = rawSettings.mcp.jira.url;
-        if (rawSettings.mcp.jira.email) process.env.JIRA_USER_EMAIL = rawSettings.mcp.jira.email;
-        if (rawSettings.mcp.jira.apiToken) {
-          process.env.JIRA_API_TOKEN = rawSettings.mcp.jira.apiToken;
-          process.env.JIRA_MCP_TOKEN = rawSettings.mcp.jira.apiToken;
-        }
-        if (rawSettings.mcp.jira.projectKey) process.env.JIRA_PROJECT_KEY = rawSettings.mcp.jira.projectKey;
-        if (rawSettings.mcp.jira.mcpUrl) process.env.JIRA_MCP_URL = rawSettings.mcp.jira.mcpUrl;
-        if (rawSettings.mcp.jira.oauth?.clientId) process.env.JIRA_OAUTH_CLIENT_ID = rawSettings.mcp.jira.oauth.clientId;
-        if (rawSettings.mcp.jira.oauth?.clientSecret) process.env.JIRA_OAUTH_CLIENT_SECRET = rawSettings.mcp.jira.oauth.clientSecret;
-        if (rawSettings.mcp.jira.oauth?.redirectUrl) process.env.JIRA_OAUTH_REDIRECT_URL = rawSettings.mcp.jira.oauth.redirectUrl;
-      }
-      if (rawSettings.mcp.github) {
-        if (rawSettings.mcp.github.token) process.env.GITHUB_TOKEN = rawSettings.mcp.github.token;
-        if (rawSettings.mcp.github.owner) process.env.GITHUB_OWNER = rawSettings.mcp.github.owner;
-        if (rawSettings.mcp.github.repo) process.env.GITHUB_REPO = rawSettings.mcp.github.repo;
-      }
-      if (rawSettings.mcp.notion) {
-        if (rawSettings.mcp.notion.apiKey) process.env.NOTION_API_KEY = rawSettings.mcp.notion.apiKey;
-        if (rawSettings.mcp.notion.mcpUrl) process.env.NOTION_MCP_URL = rawSettings.mcp.notion.mcpUrl;
-        if (rawSettings.mcp.notion.okrPageId) process.env.NOTION_OKR_PAGE_ID = rawSettings.mcp.notion.okrPageId;
-        if (rawSettings.mcp.notion.retroPageId) process.env.NOTION_RETRO_PAGE_ID = rawSettings.mcp.notion.retroPageId;
-        if (rawSettings.mcp.notion.sopPageId) process.env.NOTION_SOP_PAGE_ID = rawSettings.mcp.notion.sopPageId;
-        if (rawSettings.mcp.notion.careerPageId) process.env.NOTION_CAREER_PAGE_ID = rawSettings.mcp.notion.careerPageId;
-        if (rawSettings.mcp.notion.sprintGoalsPageId) process.env.NOTION_SPRINT_GOALS_PAGE_ID = rawSettings.mcp.notion.sprintGoalsPageId;
-      }
-      if (rawSettings.mcp.googleCalendar) {
-        if (rawSettings.mcp.googleCalendar.apiKey) {
-          process.env.GOOGLE_CALENDAR_API_KEY = rawSettings.mcp.googleCalendar.apiKey;
-        }
-        if (rawSettings.mcp.googleCalendar.calendarId) {
-          process.env.GOOGLE_CALENDAR_ID = rawSettings.mcp.googleCalendar.calendarId;
-        }
-        if (rawSettings.mcp.googleCalendar.clientId) {
-          process.env.GOOGLE_CLIENT_ID = rawSettings.mcp.googleCalendar.clientId;
-        }
-      }
-      if (rawSettings.mcp.slack) {
-        if (rawSettings.mcp.slack.botToken) process.env.SLACK_BOT_TOKEN = rawSettings.mcp.slack.botToken;
-        if (rawSettings.mcp.slack.signingSecret) process.env.SLACK_SIGNING_SECRET = rawSettings.mcp.slack.signingSecret;
-        if (rawSettings.mcp.slack.appToken) process.env.SLACK_APP_TOKEN = rawSettings.mcp.slack.appToken;
-        if (rawSettings.mcp.slack.defaultChannel) process.env.SLACK_DEFAULT_CHANNEL = rawSettings.mcp.slack.defaultChannel;
-        if (rawSettings.mcp.slack.teamId) process.env.SLACK_TEAM_ID = rawSettings.mcp.slack.teamId;
-      }
-    }
   }
 
   async getMaskedSettings() {
     await this.initialize();
-    this.sanitizeSettings(this.cachedRawSettings);
     const raw = this.cachedRawSettings;
 
     return {
@@ -540,7 +387,7 @@ class SettingsService {
         },
         googleCalendar: {
           apiKey: maskSecret(raw.mcp.googleCalendar?.apiKey),
-          calendarId: raw.mcp.googleCalendar?.calendarId || process.env.GOOGLE_CALENDAR_ID || 'primary',
+          calendarId: raw.mcp.googleCalendar?.calendarId || 'primary',
           clientId: raw.mcp.googleCalendar?.clientId || '',
           enabled: raw.mcp.googleCalendar?.enabled ?? true,
         },
@@ -548,7 +395,7 @@ class SettingsService {
           botToken: maskSecret(raw.mcp.slack?.botToken),
           signingSecret: maskSecret(raw.mcp.slack?.signingSecret),
           appToken: maskSecret(raw.mcp.slack?.appToken),
-          defaultChannel: raw.mcp.slack?.defaultChannel || process.env.SLACK_DEFAULT_CHANNEL || '#general',
+          defaultChannel: raw.mcp.slack?.defaultChannel || '#general',
           teamId: raw.mcp.slack?.teamId || '',
           enabled: raw.mcp.slack?.enabled ?? true,
         },
@@ -564,6 +411,8 @@ class SettingsService {
 
   async updateSettings(incoming) {
     await this.initialize();
+    // Without the stored values a save would replace every masked secret with an empty one.
+    if (!this.initialized) throw new AppError('DEPENDENCY_UNAVAILABLE', 'Settings cannot be saved: the database is not reachable.');
     const current = this.cachedRawSettings;
 
     // Merge LLM Settings
@@ -630,7 +479,7 @@ class SettingsService {
       },
       googleCalendar: {
         apiKey: isMasked(incoming.mcp?.googleCalendar?.apiKey) ? current.mcp.googleCalendar?.apiKey : incoming.mcp?.googleCalendar?.apiKey ?? current.mcp.googleCalendar?.apiKey,
-        calendarId: incoming.mcp?.googleCalendar?.calendarId || current.mcp.googleCalendar?.calendarId || process.env.GOOGLE_CALENDAR_ID || 'primary',
+        calendarId: incoming.mcp?.googleCalendar?.calendarId || current.mcp.googleCalendar?.calendarId || 'primary',
         clientId: incoming.mcp?.googleCalendar?.clientId ?? current.mcp.googleCalendar?.clientId ?? '',
         enabled: incoming.mcp?.googleCalendar?.enabled ?? current.mcp.googleCalendar?.enabled ?? true,
       },
@@ -638,7 +487,7 @@ class SettingsService {
         botToken: isMasked(incoming.mcp?.slack?.botToken) ? current.mcp.slack?.botToken : incoming.mcp?.slack?.botToken ?? current.mcp.slack?.botToken,
         signingSecret: isMasked(incoming.mcp?.slack?.signingSecret) ? current.mcp.slack?.signingSecret : incoming.mcp?.slack?.signingSecret ?? current.mcp.slack?.signingSecret,
         appToken: isMasked(incoming.mcp?.slack?.appToken) ? current.mcp.slack?.appToken : incoming.mcp?.slack?.appToken ?? current.mcp.slack?.appToken,
-        defaultChannel: incoming.mcp?.slack?.defaultChannel || current.mcp.slack?.defaultChannel || process.env.SLACK_DEFAULT_CHANNEL || '#general',
+        defaultChannel: incoming.mcp?.slack?.defaultChannel || current.mcp.slack?.defaultChannel || '#general',
         teamId: incoming.mcp?.slack?.teamId || current.mcp.slack?.teamId || '',
         enabled: incoming.mcp?.slack?.enabled ?? current.mcp.slack?.enabled ?? true,
       },
@@ -654,7 +503,10 @@ class SettingsService {
       },
     };
     this.sanitizeSettings(combined);
-    this.cachedRawSettings = combined;
+    const googleClient = incoming.mcp?.googleCalendar?.oauth;
+    if (googleClient?.clientId && googleClient.clientSecret && !isMasked(googleClient.clientSecret)) {
+      await saveGoogleOAuthClient(googleClient);
+    }
 
     // Save to Database
     const { llm: llmRec, mcp: mcpRec } = await databaseService.setAppSettings([
@@ -662,7 +514,7 @@ class SettingsService {
       { key: 'mcp', value: updatedMcp, source: 'database' },
     ]);
 
-    this.cachedRawSettings = {
+    this.setCurrent({
       llm: updatedLlm,
       mcp: updatedMcp,
       metadata: {
@@ -671,11 +523,7 @@ class SettingsService {
         llmUpdatedAt: llmRec?.updated_at || new Date().toISOString(),
         mcpUpdatedAt: mcpRec?.updated_at || new Date().toISOString(),
       },
-    };
-
-    // Hot reload runtime config and reset active LLM model singleton
-    this.applyToRuntimeConfig(this.cachedRawSettings);
-    this.saveBackupToDisk(this.cachedRawSettings);
+    });
     resetChatModel();
 
     // Reset MCP cached clients so the next call picks up the new credentials
@@ -692,16 +540,19 @@ class SettingsService {
     return this.getMaskedSettings();
   }
 
+  /** Restore the LLM defaults. Tool credentials live only in the database and are kept. */
   async resetToEnvDefaults() {
-    this.cachedRawSettings = this.getDefaultEnvSettings();
-    await databaseService.setAppSettings([
-      { key: 'llm', value: this.cachedRawSettings.llm, source: 'env_default' },
-      { key: 'mcp', value: this.cachedRawSettings.mcp, source: 'env_default' },
-    ]);
-    this.applyToRuntimeConfig(this.cachedRawSettings);
+    await this.initialize();
+    const { llm, metadata } = this.getDefaultEnvSettings();
+    await databaseService.setAppSettings([{ key: 'llm', value: llm, source: 'env_default' }]);
+    this.setCurrent({
+      llm,
+      mcp: this.cachedRawSettings.mcp,
+      metadata: { ...this.cachedRawSettings.metadata, llmSource: metadata.llmSource, llmUpdatedAt: metadata.llmUpdatedAt },
+    });
     resetChatModel();
     cacheInvalidator.invalidateAll().catch(swallow('services.settingsService.resetToEnvDefaults'));
-    info('🔄 Restored settings to .env defaults');
+    info('🔄 Restored LLM settings to .env defaults');
     return this.getMaskedSettings();
   }
 
@@ -794,7 +645,7 @@ class SettingsService {
       if (type === 'jira') {
         const { jiraClient } = await import('../integrations/clients/JiraClient.js');
         const token = isMasked(credentials.apiToken)
-          ? (raw.mcp.jira?.apiToken || process.env.JIRA_API_TOKEN)
+          ? raw.mcp.jira?.apiToken
           : credentials.apiToken;
         const res = await jiraClient.testConnection({ ...credentials, apiToken: token });
         return {
@@ -808,7 +659,7 @@ class SettingsService {
       if (type === 'github') {
         const { githubClient } = await import('../integrations/clients/GitHubClient.js');
         const token = isMasked(credentials.token)
-          ? (raw.mcp.github?.token || process.env.GITHUB_TOKEN)
+          ? raw.mcp.github?.token
           : credentials.token;
         const res = await githubClient.testConnection({ ...credentials, token });
         return {
@@ -822,7 +673,7 @@ class SettingsService {
       if (type === 'notion') {
         const { notionClient } = await import('../integrations/clients/NotionClient.js');
         const apiKey = isMasked(credentials.apiKey)
-          ? (raw.mcp.notion?.apiKey || process.env.NOTION_API_KEY)
+          ? raw.mcp.notion?.apiKey
           : credentials.apiKey;
         const res = await notionClient.testConnection({ ...credentials, apiKey });
         return {
@@ -836,7 +687,7 @@ class SettingsService {
       if (type === 'googleCalendar' || type === 'google_calendar') {
         const { googleCalendarClient } = await import('../integrations/clients/GoogleCalendarClient.js');
         const apiKey = isMasked(credentials.apiKey)
-          ? (raw.mcp.googleCalendar?.apiKey || process.env.GOOGLE_CALENDAR_API_KEY || process.env.GOOGLE_API_KEY)
+          ? raw.mcp.googleCalendar?.apiKey
           : credentials.apiKey;
         const res = await googleCalendarClient.testConnection({ ...credentials, apiKey });
         return {
@@ -850,7 +701,7 @@ class SettingsService {
       if (type === 'slack') {
         const { slackClient } = await import('../integrations/clients/SlackClient.js');
         const botToken = isMasked(credentials.botToken)
-          ? (raw.mcp.slack?.botToken || process.env.SLACK_BOT_TOKEN)
+          ? raw.mcp.slack?.botToken
           : credentials.botToken;
         const res = await slackClient.testConnection({ ...credentials, botToken });
         return {
