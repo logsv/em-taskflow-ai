@@ -76,10 +76,8 @@ async def extract_text_activity(params: Dict[str, Any]) -> Dict[str, Any]:
 
     if not extracted_text or not extracted_text.strip():
         err_msg = (
-            f"PDF '{filename}' is a scanned or image document with 0 extractable text characters. "
-            f"Ollama qwen3-vl OCR was attempted. "
-            f"Ensure Ollama is running with 'qwen3-vl' pulled (run: ollama pull qwen3-vl), "
-            f"or upload a text-readable PDF."
+            f"No text was found in '{filename}'. If it is a scan or an image, reading it needs the "
+            f"'qwen3-vl' model in Ollama (run: ollama pull qwen3-vl)."
         )
         logger.error(f"❌ [Temporal Activity] {err_msg}")
         log_rag_activity_telemetry(

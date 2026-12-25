@@ -89,7 +89,7 @@ This document records the foundational architectural decisions, rationale, and t
   3. With no live answer and no cached result, a source reports "unavailable". `dbCacheFallback` may only return local app state (team roster, saved SBI feedback, built-in baseline) or that marker, never a snapshot table.
   4. No app code writes or reads the snapshot tables. GitHub issue sync is turned off, and `/api/v1/em/{dora,sprints,okrs}` answer "not stored". The tables stay in place (no `DROP`); removing them is a separate, agreed migration.
   5. PostgreSQL keeps app state only: settings, sessions and threads, team roster, SBI records, action items, audit runs, OAuth connections.
-- **Consequences**: No stale figures are presented as current. If Redis is down, a failed live call means no data. OKR key results, sprint velocity history and audit DORA/sprint figures show "not measured" until they are read live from Notion / Jira.
+- **Consequences**: No stale figures are presented as current. If Redis is down, a failed live call means no data. The audit reads DORA figures, pull requests, tickets and 1-on-1s live, and sprint velocity is read live from Jira boards. OKR key results and audit sprint figures show "not measured" until they are read live.
 
 ---
 

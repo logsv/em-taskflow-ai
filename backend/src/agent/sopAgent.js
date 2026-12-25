@@ -25,17 +25,16 @@ export const sopComplianceTool = createDeterministicToolHarness({
     rag: async (inputArgs) => {
       const q = inputArgs.query || inputArgs.topic || inputArgs.task_context || 'engineering standard operating procedures';
       try {
-        const { baselineRetrieve } = await import('../rag/retriever.js');
-        const ragRes = await Promise.race([
-          baselineRetrieve(q, { topK: 3 }),
-          new Promise((_, reject) => setTimeout(() => reject(new Error('RAG retrieval timed out')), 2500)),
-        ]).catch(swallow('agent.sopAgent.rag', null));
+        const { default: ragService, RELATED_PASSAGE_SIMILARITY } = await import('../rag/index.js');
+        // Search only: the passages are the evidence, so no answer is written here.
+        const found = await ragService.searchRelevantChunks(q, 3).catch(swallow('agent.sopAgent.rag', []));
+        const passages = found.filter((s) => s.metadata?.similarity >= RELATED_PASSAGE_SIMILARITY);
 
-        if (ragRes && ragRes.sources && ragRes.sources.length > 0) {
+        if (passages.length > 0) {
           return {
             rag_hit: true,
-            retrieved_chunks_count: ragRes.sources.length,
-            top_sources: ragRes.sources.map((s) => ({
+            retrieved_chunks_count: passages.length,
+            top_sources: passages.map((s) => ({
               title: s.metadata?.title || s.metadata?.document_name || s.metadata?.filename || 'Uploaded document',
               citation: `[Doc: ${s.metadata?.filename || s.metadata?.title || 'uploaded document'}${Number.isFinite(s.metadata?.chunkIndex) ? `, chunk ${s.metadata.chunkIndex}` : ''}]`,
               content_snippet: (s.pageContent || s.text || '').slice(0, 200),

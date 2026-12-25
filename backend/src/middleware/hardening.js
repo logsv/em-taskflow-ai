@@ -1,7 +1,10 @@
 import crypto from 'crypto';
+import { authenticateRequest } from './auth.js';
 
 const REQUEST_WINDOW_MS = 60_000;
 const MAX_REQUESTS_PER_WINDOW = 120;
+// The signed-in owner: several open pages that refresh themselves must not lock the app.
+const MAX_OWNER_REQUESTS_PER_WINDOW = 600;
 const requestBuckets = new Map();
 
 function clientKey(req) {
@@ -22,7 +25,10 @@ export function attachRequestContext(req, res, next) {
 export function createRateLimiter() {
   return (req, res, next) => {
     const now = Date.now();
-    const key = clientKey(req);
+    const isOwner = Boolean(authenticateRequest(req));
+    // The owner has a bucket of their own, so unauthenticated requests cannot use it up.
+    const key = isOwner ? 'owner' : `client:${clientKey(req)}`;
+    const limit = isOwner ? MAX_OWNER_REQUESTS_PER_WINDOW : MAX_REQUESTS_PER_WINDOW;
     const existing = requestBuckets.get(key);
 
     if (!existing || now > existing.resetAt) {
@@ -33,7 +39,7 @@ export function createRateLimiter() {
       return next();
     }
 
-    if (existing.count >= MAX_REQUESTS_PER_WINDOW) {
+    if (existing.count >= limit) {
       const retryAfterSeconds = Math.ceil((existing.resetAt - now) / 1000);
       res.setHeader('retry-after', String(Math.max(1, retryAfterSeconds)));
       return res.status(429).json({

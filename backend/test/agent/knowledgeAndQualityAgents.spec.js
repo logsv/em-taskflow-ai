@@ -1,4 +1,6 @@
 import { sopComplianceTool, createSopAgent } from '../../src/agent/sopAgent.js';
+import pythonAIServiceClient from '../../src/pythonAi/client.js';
+import { resolveDomains } from '../../src/capabilities/registry.js';
 import { auditReportTool, createCriticAgent } from '../../src/agent/criticAgent.js';
 
 describe('Phase 6 Knowledge & Quality Agents Specs: SOP RAG & Reflective Critic Harnesses', () => {
@@ -72,6 +74,20 @@ describe('Phase 6 Knowledge & Quality Agents Specs: SOP RAG & Reflective Critic 
       expect(res.data.mode).toBe('DRILL_DOWN');
       expect(res.data.violations_count).toBeGreaterThanOrEqual(1);
       expect(res.data.summary).toContain('Non-Compliance Violations');
+    });
+
+    it('searches uploaded documents for the question, and uses only closely related passages', async () => {
+      const passage = (filename, similarity) => ({ pageContent: `Text of ${filename}`, metadata: { filename, chunkIndex: 0, similarity } });
+      const search = spyOn(pythonAIServiceClient, 'searchRAG').and.callFake(async () => {
+        await new Promise((resolve) => { setTimeout(resolve, 2700); }); // a local model needs longer than the old 2.5 s limit
+        return [passage('review-policy.md', 0.7), passage('menu.md', 0.45)];
+      });
+      const question = `Do we follow our code review SOP? ${Date.now()}`;
+      const [run] = resolveDomains(['sop']);
+      const { data } = await run.tool.invoke({ ...run.input(question), sources: ['rag'] });
+      expect(search.calls.mostRecent().args[0]).toBe(question);
+      expect(data.summary).toContain('review-policy.md');
+      expect(data.summary).not.toContain('menu.md');
     });
 
     it('should create sopAgent safely with low temperature', () => {

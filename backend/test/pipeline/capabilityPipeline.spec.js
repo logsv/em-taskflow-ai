@@ -23,6 +23,8 @@ describe('Capability registry', () => {
 
   it('derives the tool view from the query', () => {
     expect(detectTarget('which pull requests are stuck')).toBe('PRS');
+    expect(detectTarget('Which PRs are blocked?')).toBe('BLOCKED_PRS');
+    expect(detectTarget('Which PRs and Jira tickets are blocked?')).toBe('BLOCKERS');
     expect(detectTarget('how are we doing')).toBe('ALL');
     expect(isListQuery('list all blockers')).toBeTrue();
   });

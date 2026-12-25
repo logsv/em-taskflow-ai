@@ -117,7 +117,10 @@ export async function getWorkflowStatus(workflowId) {
       try {
         await handle.result();
       } catch (e) {
-        failureError = e.message || 'Workflow execution failed';
+        // The outer errors only say that the workflow and activity failed; the innermost says why.
+        let cause = e;
+        while (cause.cause) cause = cause.cause;
+        failureError = cause.message || 'Workflow execution failed';
       }
     }
 

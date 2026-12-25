@@ -400,24 +400,13 @@ async function readTicketsNeedingAttention() {
   const none = { measured: false, complete: false, tickets: [] };
   try {
     if (!(await jiraClient.isReadable())) return none;
-    const [open, flagged] = await Promise.all([
-      jiraClient.searchJql('statusCategory != Done ORDER BY priority DESC', { maxResults: 100 }),
-      // Sites without the Flagged field reject this query (400): then nothing can be flagged.
-      jiraClient.searchJql('statusCategory != Done AND Flagged is not EMPTY', { maxResults: 100 })
-        .catch((err) => {
-          recordHandledError('temporal.activities.readTicketsNeedingAttention.flagged', err);
-          return { issues: [], failed: err.response?.status !== 400 };
-        }),
-    ]);
-    const seenAll = open.isLast !== false && (open.total ?? 0) <= open.issues.length;
-    const overdue = seenAll ? { issues: [] } : await jiraClient.searchJql('statusCategory != Done AND duedate < startOfDay()', { maxResults: 100 });
-    const flaggedKeys = new Set(flagged.issues.map((i) => i.key));
-    const issues = new Map([...open.issues, ...overdue.issues, ...flagged.issues].map((i) => [i.key, i]));
-    const siteUrl = jiraClient.getCredentials().url;
+    const { issues, flaggedKeys, siteUrl, more, flagsRead } = await jiraClient.searchOpenIssues();
+    const overdue = more ? (await jiraClient.searchJql('statusCategory != Done AND duedate < startOfDay()', { maxResults: 100 })).issues : [];
+    const all = new Map([...issues, ...overdue].map((i) => [i.key, i]));
     return {
       measured: true,
-      complete: seenAll && !flagged.failed,
-      tickets: [...issues.values()].map((i) => ticketSignal(i, { flaggedKeys, siteUrl })).filter(Boolean),
+      complete: !more && flagsRead,
+      tickets: [...all.values()].map((i) => ticketSignal(i, { flaggedKeys, siteUrl })).filter(Boolean),
     };
   } catch (err) {
     recordHandledError('temporal.activities.readTicketsNeedingAttention', err);
