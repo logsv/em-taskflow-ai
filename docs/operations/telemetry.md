@@ -16,6 +16,23 @@ Observability in EM TaskFlow AI is powered by self-hosted **Langfuse**, **OpenTe
 
 ---
 
+## 📜 Logs in Axiom (optional)
+
+The backend, the worker and the Python AI service always log JSON to stdout. When `AXIOM_TOKEN` and `AXIOM_DATASET` are both set, they also send each log line to that Axiom dataset.
+
+| Variable | Purpose |
+|---|---|
+| `AXIOM_TOKEN` | API token with ingest permission for the dataset |
+| `AXIOM_DATASET` | Dataset name |
+| `AXIOM_EDGE` | Optional region domain, e.g. `eu-central-1.aws.edge.axiom.co` |
+
+- Set them in the root `.env` for Docker Compose, and in `backend/.env` for `npm start`.
+- Client IP fields, credential fields (such as `Authorization`) and URL query strings are removed before a line is sent. Other log text is sent as is.
+- Filter by service with the `service` field: `em-taskflow-backend` (API and worker) or `em-taskflow-python-ai`.
+- If Axiom is unreachable, those lines are missing in Axiom but remain on stdout. Requests are not affected.
+
+---
+
 ## 🛡️ Rule of Zero-Downtime Telemetry
 
 All tracing callbacks in `backend/src/utils/tracer.js` and `services/python-ai-service/app/telemetry/tracer.py` are wrapped in non-blocking handlers. If the Langfuse server or analytics database is temporarily unreachable:

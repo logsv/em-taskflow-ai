@@ -1,11 +1,85 @@
 import pino from 'pino';
+import { loadDotenv } from '../core/dotenvLoad.js';
+
+// This module is evaluated before the entry points call loadDotenv(), so AXIOM_* must be read here.
+loadDotenv();
+
+// Fields that must not leave the machine: client IPs and credentials.
+const PRIVATE_KEYS = /^(ip|remoteAddress|auth|(access|refresh|id|bot)?[-_]?token)$|authorization|cookie|password|secret|api[-_]?key/i;
+
+/** Drop the query string of every URL or path in a text (it can carry OAuth codes and search text). */
+function stripQueryStrings(text) {
+  return text.replace(/[^\s"'<>]+/g, (token) => {
+    const slash = token.indexOf('/');
+    const query = slash === -1 ? -1 : token.indexOf('?', slash);
+    return query === -1 ? token : token.slice(0, query);
+  });
+}
+
+/** Copy of a serialized log line that may leave the machine: no client IPs, credentials or query strings. */
+export function redactLogLine(line) {
+  const redacted = JSON.parse(line, (key, value) => {
+    if (PRIVATE_KEYS.test(key)) return undefined;
+    // Axios errors carry the whole request, including its headers and body.
+    if (key === 'config' && value?.headers) return { method: value.method, url: value.url };
+    return typeof value === 'string' ? stripQueryStrings(value) : value;
+  });
+  return `${JSON.stringify(redacted)}\n`;
+}
+
+/**
+ * Stream that ships redacted log lines to Axiom from a worker thread, or null when AXIOM_TOKEN and
+ * AXIOM_DATASET are not both set. Failures go to stderr and never reach the code that is logging.
+ */
+export function createAxiomStream(env = process.env, createTransport = pino.transport) {
+  if (env.NODE_ENV === 'test' && createTransport === pino.transport) return null;
+  if (!env.AXIOM_TOKEN || !env.AXIOM_DATASET) return null;
+
+  let stopped = false;
+  const stop = (err) => {
+    if (stopped) return;
+    stopped = true;
+    process.stderr.write(`${JSON.stringify({ level: 40, module: 'logger', msg: 'Axiom log shipping stopped', err: err.message })}\n`);
+  };
+
+  try {
+    const transport = createTransport({
+      target: '@axiomhq/pino',
+      options: {
+        token: env.AXIOM_TOKEN,
+        dataset: env.AXIOM_DATASET,
+        ...(env.AXIOM_EDGE ? { edge: env.AXIOM_EDGE } : {}),
+      },
+    });
+    transport.on('error', stop);
+    return {
+      write(line) {
+        if (stopped) return;
+        try {
+          transport.write(redactLogLine(line));
+        } catch (err) {
+          stop(err);
+        }
+      },
+    };
+  } catch (err) {
+    stop(err);
+    return null;
+  }
+}
+
+const level = process.env.LOG_LEVEL || 'info';
+const axiomStream = createAxiomStream();
 
 const pinoLogger = pino(
   {
-    level: process.env.LOG_LEVEL || 'info',
+    level,
     timestamp: pino.stdTimeFunctions.isoTime,
     base: { service: 'em-taskflow-backend' },
   },
+  axiomStream
+    ? pino.multistream([{ level, stream: pino.destination(1) }, { level, stream: axiomStream }])
+    : pino.destination(1),
 );
 
 function normalizeArgs(first, second) {
