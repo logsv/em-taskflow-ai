@@ -3,7 +3,15 @@ services:
   python-ai-service:
     build: ./services/python-ai-service
     container_name: em-taskflow-python-ai
+    # Langfuse and Axiom keys. Do not repeat them under `environment`: an empty value there wins.
+    env_file:
+      - path: ./backend/.env
+        required: false
     environment:
+      # Backend-only secrets, kept out of this container.
+      AUTH_TOKEN: ""
+      CREDENTIALS_ENC_KEY: ""
+      GOOGLE_OAUTH_CLIENT_SECRET: ""
       REST_PORT: 8000
       POSTGRES_HOST: postgres
       POSTGRES_PORT: 5432
@@ -14,12 +22,7 @@ services:
       RAG_EMBEDDING_MODEL: ${RAG_EMBEDDING_MODEL:-nomic-embed-text}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       TEMPORAL_HOST: ${TEMPORAL_HOST:-em-taskflow-temporal:7233}
-      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
-      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
       LANGFUSE_HOST: ${LANGFUSE_HOST:-http://langfuse:3000}
-      AXIOM_TOKEN: ${AXIOM_TOKEN:-}
-      AXIOM_DATASET: ${AXIOM_DATASET:-}
-      AXIOM_EDGE: ${AXIOM_EDGE:-}
       # OpenTelemetry export is off unless a collector runs at OTEL_EXPORTER_OTLP_ENDPOINT.
       OTEL_ENABLED: ${OTEL_ENABLED:-false}
       ENVIRONMENT: ${ENVIRONMENT:-development}
@@ -76,9 +79,6 @@ services:
       LANGCHAIN_TRACING_V2: ${LANGCHAIN_TRACING_V2:-false}
       LANGCHAIN_PROJECT: ${LANGCHAIN_PROJECT:-emtaskflow}
       LANGFUSE_HOST: ${LANGFUSE_HOST:-http://langfuse:3000}
-      AXIOM_TOKEN: ${AXIOM_TOKEN:-}
-      AXIOM_DATASET: ${AXIOM_DATASET:-}
-      AXIOM_EDGE: ${AXIOM_EDGE:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -128,9 +128,6 @@ services:
       # The worker deletes traces older than this every day (trace-retention-schedule).
       LANGFUSE_DATABASE_URL: ${LANGFUSE_DATABASE_URL:-postgresql://langfuse:langfuse@analytics-db:5432/langfuse_db}
       LANGFUSE_RETENTION_DAYS: ${LANGFUSE_RETENTION_DAYS:-5}
-      AXIOM_TOKEN: ${AXIOM_TOKEN:-}
-      AXIOM_DATASET: ${AXIOM_DATASET:-}
-      AXIOM_EDGE: ${AXIOM_EDGE:-}
     depends_on:
       postgres:
         condition: service_healthy
