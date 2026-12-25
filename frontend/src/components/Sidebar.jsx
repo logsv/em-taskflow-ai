@@ -144,6 +144,7 @@ function Sidebar({
   setIsOpen, 
   onOpenAdmin, 
   onOpenActionHub,
+  onOpenToday,
   onOpenDevSettings,
   onOpenQuickActions,
   onNewChat 
@@ -217,6 +218,11 @@ function Sidebar({
               >
                 <span className="nav-item-icon">💬</span>
                 <span className="nav-item-text">Overview</span>
+              </button>
+
+              <button type="button" className="sidebar-nav-link" onClick={onOpenToday} title="What needs you today">
+                <span className="nav-item-icon">☀️</span>
+                <span className="nav-item-text">My Day</span>
               </button>
 
               <button

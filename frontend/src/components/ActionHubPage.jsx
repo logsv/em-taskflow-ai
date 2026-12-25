@@ -7,6 +7,7 @@ import ActionCard from './actions/ActionCard.jsx';
 import ActionDetailsDrawer from './actions/ActionDetailsDrawer.jsx';
 import BulkActionBar from './actions/BulkActionBar.jsx';
 import WeeklyBriefModal from './actions/WeeklyBriefModal.jsx';
+import { Button } from './ui';
 import { apiUrl } from '../services/apiClient.js';
 import logger from '../utils/logger.js';
 import './ActionHubPage.css';
@@ -37,7 +38,7 @@ export function auditAreas(run) {
   ];
 }
 
-export default function ActionHubPage({ onBackToChat, onOpenAdmin }) {
+export default function ActionHubPage({ onBackToChat, onOpenAdmin, onOpenPerson }) {
   const [activeTab, setActiveTab] = useState('actions'); // 'actions' | 'sop' | 'people' | 'performance' | 'history'
   const [viewMode, setViewMode] = useState('kanban'); // 'kanban' | 'table' | 'grid'
   
@@ -809,6 +810,7 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin }) {
                       </td>
                       <td>{m.tenureMonths ? `${m.tenureMonths} months` : 'not recorded'}</td>
                       <td style={{ textAlign: 'right' }}>
+                        <Button size="sm" onClick={() => onOpenPerson(m.id)} ariaLabel={`Open work and 1:1 prep for ${m.displayName}`}>1:1 prep</Button>{' '}
                         <button
                           type="button"
                           className="btn-schedule-sync"

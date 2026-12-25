@@ -41,6 +41,24 @@ export function validateActionItemUpdate(input = {}, now = new Date()) {
   return u;
 }
 
+const CreateSchema = z.object({
+  title: z.string().trim().min(3, 'Write a title (at least 3 characters)').max(200),
+  description: z.string().trim().max(2000).default(''),
+  category: z.enum(['DELIVERY', 'PEOPLE', 'OKR_VELOCITY', 'SOP_COMPLIANCE']).default('DELIVERY'),
+  severity: z.enum(['CRITICAL', 'WARNING', 'INFO']).default('WARNING'),
+  assigneeName: z.string().trim().max(200).nullable().default(null),
+  assigneeEmail: z.string().email().nullable().default(null),
+  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'dueDate must be YYYY-MM-DD').refine((d) => !Number.isNaN(Date.parse(d)), 'dueDate is not a real date').nullable().default(null),
+  source: z.enum(['chat', 'manual']).default('manual'),
+}).strict();
+
+/** Validate an action item the owner creates. Throws AppError('VALIDATION'). */
+export function validateNewActionItem(input = {}) {
+  const parsed = CreateSchema.safeParse(input);
+  if (parsed.success) return parsed.data;
+  throw new AppError('VALIDATION', parsed.error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; '));
+}
+
 /** Items the owner has set aside: excluded from the health score while that holds. */
 export function isSuppressed(item, now = new Date()) {
   if (!item) return false;

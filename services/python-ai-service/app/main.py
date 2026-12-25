@@ -13,7 +13,9 @@ sys.path.insert(0, os.path.abspath(os.path.dirname(__file__)))
 
 import asyncio
 import logging
-from fastapi import FastAPI
+import psycopg
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
 from app.telemetry.json_logger import setup_json_logging
 
@@ -56,6 +58,13 @@ if os.environ.get("OTEL_ENABLED") != "false":
         logger.warning(f"OpenTelemetry FastAPI attachment warning: {e}")
 
 app.include_router(api_router)
+
+
+@app.exception_handler(psycopg.Error)
+async def document_store_unavailable(request: Request, exc: psycopg.Error):
+    """Report a database failure as one, never as "saved" or "no documents"."""
+    logger.error(f"Document store error on {request.method} {request.url.path}: {exc}")
+    return JSONResponse(status_code=503, content={"detail": "The document store is unavailable."})
 
 
 @app.on_event("startup")

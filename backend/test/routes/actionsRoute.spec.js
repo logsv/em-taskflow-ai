@@ -70,6 +70,30 @@ describe('EM Action Hub & Audit REST API Routes', () => {
     });
   });
 
+  describe('POST /api/actions', () => {
+    it('creates one pending item with the confirmed owner and due date', async () => {
+      const res = await request.post('/api/actions').send({ title: '  Unblock PR #131 ', assigneeName: 'Priya', dueDate: '2026-12-24', severity: 'CRITICAL', source: 'chat' });
+      expect(res.status).toBe(201);
+      expect(res.body.item).toEqual(jasmine.objectContaining({ title: 'Unblock PR #131', status: 'PENDING', assigneeName: 'Priya', dueDate: '2026-12-24', severity: 'CRITICAL', externalReference: { source: 'chat' } }));
+      const listed = (await request.get('/api/actions')).body.items.find((i) => i.id === res.body.item.id);
+      expect(listed.dueDate).toBe('2026-12-24');
+    });
+
+    it('rejects a missing title, a wrong date and unknown fields, and saves nothing', async () => {
+      for (const body of [{}, { title: 'ok title', dueDate: '24/12/2026' }, { title: 'ok title', dueDate: '2026-13-45' }, { title: 'ok title', status: 'COMPLETED' }]) {
+        expect((await request.post('/api/actions').send(body)).status).withContext(JSON.stringify(body)).toBe(400);
+      }
+      expect((await request.get('/api/actions')).body.items.length).toBe(3);
+    });
+
+    it('does not claim success when the database cannot save', async () => {
+      spyOn(databaseService, 'withTransaction').and.rejectWith(new Error('connection lost'));
+      const res = await request.post('/api/actions').send({ title: 'Lost item' });
+      expect(res.status).toBeGreaterThanOrEqual(500);
+      expect((await request.get('/api/actions')).body.items.length).toBe(3);
+    });
+  });
+
   describe('GET /api/actions', () => {
     it('should list all action items', async () => {
       const res = await request.get('/api/actions');

@@ -74,6 +74,14 @@ export function computeMeetingHours(events = []) {
   return counted > 0 ? Number((totalMs / 3_600_000).toFixed(1)) : null;
 }
 
+const eventTime = (e) => e?.start_time || e?.start?.dateTime || e?.start?.date || (typeof e?.start === 'string' ? e.start : null) || 'unknown time';
+
+/** Everyone in an event except the owner. Attendees arrive as emails or names (toEventSummary). */
+function otherAttendees(event, ownerEmails) {
+  const names = (event?.attendees || []).map((a) => (typeof a === 'string' ? a : a?.email || a?.displayName)).filter(Boolean);
+  return names.filter((name) => !ownerEmails.includes(name.toLowerCase()));
+}
+
 function hasRatings(ratings) {
   return !!ratings && typeof ratings === 'object' && Object.values(ratings).some((v) => typeof v === 'number' && Number.isFinite(v));
 }
@@ -112,19 +120,20 @@ export const peopleGrowthTool = createDeterministicToolHarness({
   mcpExecutors: {
     googleCalendar: async (inputArgs) => {
       try {
-        const { executeMCPTool } = await import('../mcp/index.js');
         const member = await resolveRequestedMember(inputArgs?.engineer_id);
         const gcalUser = member?.gcalEmail || (inputArgs?.engineer_id ? await identityService.getToolUsernameForMember(inputArgs.engineer_id, 'gcal') : null);
 
         let timer;
         const res = await Promise.race([
-          executeMCPTool('get_calendar_events', { user: gcalUser || 'primary', time_window: '7d' }),
+          safeExecuteMCPTool('get_calendar_events', { user: gcalUser || 'primary', time_window: '7d', max_results: 100 }),
           new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('MCP GCal timed out')), 2500); }),
         ]).catch(swallow('agent.peopleAgent.googleCalendar', null)).finally(() => clearTimeout(timer));
 
         if (Array.isArray(res) && res.length > 0) {
+          const owner = await identityService.getOwnerMember();
+          const ownerEmails = [owner?.email, owner?.gcalEmail, owner?.jiraEmail].filter(Boolean).map((e) => e.toLowerCase());
           return {
-            today_events: res,
+            today_events: res.map((e) => ({ ...e, with: otherAttendees(e, ownerEmails) })),
             weekly_meeting_hours: computeMeetingHours(res),
             source: 'mcp_google_calendar',
             synced_at: new Date().toISOString(),
@@ -230,7 +239,7 @@ export const peopleGrowthTool = createDeterministicToolHarness({
     const events = Array.isArray(calendar.today_events) ? calendar.today_events : [];
 
     if (mode === 'LIST_RAW') {
-      const rows = events.map((e) => `| **${e.summary || 'Untitled event'}** | \`${e.start_time || e.start?.dateTime || e.start?.date || 'unknown time'}\` | \`${e.attendee || e.attendees?.[0]?.email || 'unknown'}\` |`);
+      const rows = events.map((e) => `| **${e.summary || 'Untitled event'}** | \`${eventTime(e)}\` | ${e.with?.length ? e.with.map((name) => `\`${name}\``).join(', ') : 'no other attendee'} |`);
       const summary = `### 📅 Scheduled 1-on-1 & Growth Check-ins (${events.length} Events)\n\n` +
         (rows.length > 0
           ? `| Meeting / Event | Time | Attendee |\n| :--- | :---: | :--- |\n${rows.join('\n')}`
@@ -372,7 +381,7 @@ export const peopleGrowthTool = createDeterministicToolHarness({
 
     const radarRows = competencyRadar.map((r) => `| **${r.dimension}** | ${r.current === null ? '—' : `${r.current} / 5`} | ${r.target === null ? '—' : `${r.target} / 5`} | ${r.status === 'MET' ? '✅ Met' : r.status === 'MINOR_GAP' ? '⚠️ Minor Gap' : r.status === 'MAJOR_GAP' ? '❌ Major Gap' : '— Not assessed'} | ${r.gap === null ? '—' : r.gap > 0 ? `-${r.gap}` : '0.0'} |`);
     const eventLines = events.length > 0
-      ? events.map((ev) => `  * 📅 **${ev.start_time || ev.start?.dateTime || 'unknown time'}**: ${ev.summary || 'Untitled event'}`).join('\n')
+      ? events.map((ev) => `  * 📅 **${eventTime(ev)}**: ${ev.summary || 'Untitled event'}`).join('\n')
       : '  * No calendar data available (connect Google Calendar).';
 
     const summaryText = `### 🎯 Promotion Readiness Scorecard: ${subject} (${currentLevel} ➔ ${targetLevel})
