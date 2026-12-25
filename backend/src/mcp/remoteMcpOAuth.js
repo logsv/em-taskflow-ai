@@ -24,6 +24,7 @@ import {
   refreshAuthorization,
 } from '@modelcontextprotocol/sdk/client/auth.js';
 import db from '../db/index.js';
+import settingsService from '../services/settingsService.js';
 import oauthStore from './oauthStore.js';
 import { encryptSecret, decryptSecret } from './oauthCrypto.js';
 import {
@@ -48,12 +49,12 @@ const CLIENT_NAME = 'EM TaskFlow AI';
 export const REMOTE_MCP_SERVERS = {
   jira: {
     label: 'Jira',
-    serverUrl: () => process.env.JIRA_MCP_URL || 'https://mcp.atlassian.com/v1/mcp/authv2',
+    serverUrl: () => settingsService.getCachedSettings()?.mcp?.jira?.mcpUrl || 'https://mcp.atlassian.com/v1/mcp/authv2',
     scope: 'read:me read:jira-work offline_access',
   },
   notion: {
     label: 'Notion',
-    serverUrl: () => process.env.NOTION_MCP_URL || 'https://mcp.notion.com/mcp',
+    serverUrl: () => settingsService.getCachedSettings()?.mcp?.notion?.mcpUrl || 'https://mcp.notion.com/mcp',
     scope: undefined,
   },
 };

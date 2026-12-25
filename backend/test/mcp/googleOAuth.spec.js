@@ -3,7 +3,7 @@ import sinon from 'sinon';
 import settingsService from '../../src/services/settingsService.js';
 import { stubOAuthStoreDb } from '../mocks/oauthStoreDb.js';
 import { startGoogleOAuthFlow, completeGoogleOAuthFlow, getGoogleOAuthStatus, disconnectGoogleOAuth } from '../../src/mcp/googleOAuth.js';
-import { getGoogleOAuthAccess } from '../../src/mcp/googleOAuthProvider.js';
+import { getGoogleOAuthAccess, importGoogleOAuthClientFromEnv, saveGoogleOAuthClient } from '../../src/mcp/googleOAuthProvider.js';
 import { generateCodeChallenge } from '../../src/mcp/oauthShared.js';
 import { googleCalendarClient } from '../../src/integrations/clients/GoogleCalendarClient.js';
 
@@ -15,12 +15,14 @@ describe('Google Calendar OAuth', () => {
   let savedEnv;
   let settings;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     savedEnv = { ...process.env };
-    for (const k of ['GOOGLE_CALENDAR_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_OAUTH_SCOPE', 'GOOGLE_OAUTH_REDIRECT_URL']) delete process.env[k];
-    process.env.GOOGLE_OAUTH_CLIENT_ID = 'g-id.apps.googleusercontent.com';
-    process.env.GOOGLE_OAUTH_CLIENT_SECRET = 'g-secret';
+    for (const k of ['GOOGLE_OAUTH_SCOPE', 'GOOGLE_OAUTH_REDIRECT_URL']) delete process.env[k];
+    // Never used at runtime: only importGoogleOAuthClientFromEnv may read them.
+    process.env.GOOGLE_OAUTH_CLIENT_ID = 'env-id';
+    process.env.GOOGLE_OAUTH_CLIENT_SECRET = 'env-secret';
     db = stubOAuthStoreDb(sinon);
+    await saveGoogleOAuthClient({ clientId: 'g-id.apps.googleusercontent.com', clientSecret: 'g-secret' });
     settings = { mcp: { googleCalendar: { calendarId: 'primary' } } };
     sinon.stub(settingsService, 'getCachedSettings').callsFake(() => settings);
   });
@@ -42,9 +44,18 @@ describe('Google Calendar OAuth', () => {
     expect(url.searchParams.get('redirect_uri')).toBe('http://localhost:4000/api/v1/mcp/google/oauth/callback');
   });
 
-  it('fails with a setup message when the Google OAuth client is not set', async () => {
-    delete process.env.GOOGLE_OAUTH_CLIENT_ID;
+  it('fails with a setup message when no Google OAuth client is stored, even with one in .env', async () => {
+    db.credentials.clear();
     await expectAsync(startGoogleOAuthFlow()).toBeRejectedWithError(/GOOGLE_OAUTH_CLIENT_ID/);
+  });
+
+  it('imports the client from .env once, encrypted, and never over a stored one', async () => {
+    expect(await importGoogleOAuthClientFromEnv()).toBeFalse();
+    expect(db.tokens('google_client').client_id).toBe('g-id.apps.googleusercontent.com');
+    db.credentials.clear();
+    expect(await importGoogleOAuthClientFromEnv()).toBeTrue();
+    expect(db.tokens('google_client')).toEqual(jasmine.objectContaining({ client_id: 'env-id', access_token: 'env-secret' }));
+    expect(JSON.stringify(db.credentials.get('google_client'))).not.toContain('env-secret');
   });
 
   it('exchanges the code with the verifier and stores tokens without the id_token', async () => {
@@ -55,6 +66,7 @@ describe('Google Calendar OAuth', () => {
     const body = form(post.firstCall.args[1]);
     expect(post.firstCall.args[0]).toBe('https://oauth2.googleapis.com/token');
     expect(body.code).toBe('code-1');
+    expect(body.client_secret).toBe('g-secret');
     expect(generateCodeChallenge(body.code_verifier)).toBe(new URL(start.authorizationUrl).searchParams.get('code_challenge'));
     expect(db.tokens('google').access_token).toBe('ya29.live');
     expect(db.tokens('google').id_token).toBeUndefined();

@@ -27,9 +27,9 @@ export class GithubOAuthProvider {
   get oauthConfig() {
     const cached = settingsService.getCachedSettings()?.mcp?.github?.oauth || {};
     return {
-      clientId: cached.clientId || process.env.GITHUB_OAUTH_CLIENT_ID || '',
-      clientSecret: cached.clientSecret || process.env.GITHUB_OAUTH_CLIENT_SECRET || '',
-      redirectUrl: cached.redirectUrl || process.env.GITHUB_OAUTH_REDIRECT_URL || DEFAULT_REDIRECT_URL,
+      clientId: cached.clientId || '',
+      clientSecret: cached.clientSecret || '',
+      redirectUrl: cached.redirectUrl || DEFAULT_REDIRECT_URL,
       scope: cached.scope || process.env.GITHUB_OAUTH_SCOPE || DEFAULT_SCOPE,
     };
   }

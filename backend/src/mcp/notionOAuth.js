@@ -79,7 +79,7 @@ export async function getNotionOAuthStatus() {
   const { status: oauthStatus, tokens } = await provider.resolveTokens();
   const pending = await getPendingOAuthState('notion');
   const cachedNotion = settingsService.getCachedSettings()?.mcp?.notion || {};
-  const hasStaticToken = !!(cachedNotion.apiKey || process.env.NOTION_API_KEY);
+  const hasStaticToken = !!(cachedNotion.apiKey);
   const oauthConnected = oauthStatus === 'connected';
   const remote = await getRemoteMcpStatus('notion').catch((e) => { recordHandledError('mcp.notionOAuth.remoteStatus', e); return null; });
   const remoteConnected = remote?.status === 'connected';

@@ -1,5 +1,7 @@
 import settingsService, { maskSecret, isMasked } from '../../src/services/settingsService.js';
 import databaseService from '../../src/db/postgres.js';
+import { githubClient } from '../../src/integrations/clients/GitHubClient.js';
+import { slackClient } from '../../src/integrations/clients/SlackClient.js';
 
 describe('SettingsService & Admin Settings Management', () => {
   let savedEnv;
@@ -157,15 +159,56 @@ describe('SettingsService & Admin Settings Management', () => {
       expect(raw.notion.oauth.clientSecret).toBe('nt-oauth-secret-123456');
     });
 
-    it('should reset settings to .env defaults', async () => {
+    it('should reset LLM settings to .env defaults and keep the tool credentials', async () => {
       // Customize first
       await settingsService.updateSettings({
         llm: { defaultModel: 'custom-model:3b' },
+        mcp: { github: { token: 'ghp_KeepThisSecret9999' } },
       });
 
       // Reset
       const reset = await settingsService.resetToEnvDefaults();
       expect(reset.metadata.llmSource).toBe('migrated_env');
+      expect(settingsService.getCachedSettings().mcp.github.token).toBe('ghp_KeepThisSecret9999');
+    });
+  });
+
+  describe('Tool credentials come only from the database', () => {
+    const stored = (mcp) => {
+      databaseService.inMemoryAppSettings = { llm: { value: {}, source: 'database' }, mcp: { value: mcp, source: 'database' } };
+    };
+
+    it('ignores .env values once settings are stored, and does not copy stored ones into process.env', async () => {
+      process.env.GITHUB_TOKEN = 'env-token';
+      process.env.SLACK_BOT_TOKEN = 'env-slack';
+      stored({ github: { token: 'db-token' }, slack: { botToken: '' } });
+      await settingsService.initialize();
+      expect(githubClient.getCredentials().token).toBe('db-token');
+      expect(slackClient.getCredentials().token).toBe('');
+      expect(process.env.GITHUB_TOKEN).not.toBe('db-token');
+    });
+
+    it('reads the database once and shares one read-only copy', async () => {
+      stored({ github: { token: 'db-token' } });
+      await settingsService.initialize();
+      await settingsService.initialize();
+      expect(databaseService.getAllAppSettings).toHaveBeenCalledTimes(1);
+      expect(settingsService.getCachedSettings().mcp).toBe(settingsService.getCachedSettings().mcp);
+      expect(() => { settingsService.getCachedSettings().mcp.github.token = 'x'; }).toThrowError(TypeError);
+    });
+
+    it('has no credentials and refuses to save while the database is unreachable, then recovers', async () => {
+      process.env.GITHUB_TOKEN = 'env-token';
+      const save = spyOn(databaseService, 'setAppSettings').and.callThrough();
+      databaseService.getAllAppSettings.and.rejectWith(new Error('connection refused'));
+      await settingsService.initialize();
+      expect(githubClient.getCredentials().token).toBe('');
+      await expectAsync(settingsService.updateSettings({ mcp: { github: { token: '******' } } })).toBeRejectedWithError(/not reachable/);
+      expect(save).not.toHaveBeenCalled();
+
+      databaseService.getAllAppSettings.and.resolveTo({ llm: { value: {} }, mcp: { value: { github: { token: 'db-token' } } } });
+      await settingsService.initialize();
+      expect(githubClient.getCredentials().token).toBe('db-token');
     });
   });
 

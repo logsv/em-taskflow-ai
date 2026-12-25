@@ -22,9 +22,9 @@ export class NotionOAuthProvider {
   get oauthConfig() {
     const cached = settingsService.getCachedSettings()?.mcp?.notion?.oauth || {};
     return {
-      clientId: cached.clientId || process.env.NOTION_OAUTH_CLIENT_ID || '',
-      clientSecret: cached.clientSecret || process.env.NOTION_OAUTH_CLIENT_SECRET || '',
-      redirectUrl: cached.redirectUrl || process.env.NOTION_OAUTH_REDIRECT_URL || DEFAULT_REDIRECT_URL,
+      clientId: cached.clientId || '',
+      clientSecret: cached.clientSecret || '',
+      redirectUrl: cached.redirectUrl || DEFAULT_REDIRECT_URL,
     };
   }
 
