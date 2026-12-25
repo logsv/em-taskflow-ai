@@ -1,3 +1,4 @@
+import fs from 'fs';
 import express from 'express';
 import supertest from 'supertest';
 import { buildDoraResponse } from '../../src/routes/v1/em.js';
@@ -59,5 +60,14 @@ describe('Developer evaluation routes', () => {
     config.features.devEvalRoutes = true;
     const res = await app().get('/api/admin/eval/metrics');
     expect(res.status).not.toBe(404);
+  });
+
+  it('report null, not a default score, when nothing was measured', async () => {
+    config.features.devEvalRoutes = true;
+    spyOn(fs, 'existsSync').and.returnValue(false);
+    const { body } = await app().get('/api/admin/eval/metrics').expect(200);
+    for (const name of ['domainAccuracyPct', 'toolGroundedPct', 'unwantedRagPct', 'ragasFaithfulness', 'ragasAnswerRelevancy', 'ragasContextPrecision', 'ragasContextRecall', 'fastPathAvgLatencyMs']) {
+      expect(body.metrics[name]).withContext(name).toBeNull();
+    }
   });
 });

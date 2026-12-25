@@ -4,6 +4,7 @@ import { MultiAgentTrajectoryStrategy } from '../evaluation/evaluators/multi-age
 import { RAGPipelineStrategy } from '../evaluation/evaluators/rag-eval.js';
 import { PreLLMProcessorChain } from '../evaluation/evaluators/pre-llm-eval.js';
 import { ContextualResolutionStrategy } from '../evaluation/evaluators/context-eval.js';
+import { syncDatasetsToLangfuse } from '../evaluation/sync-datasets-to-langfuse.js';
 
 describe('Enterprise Evaluation Framework Strategies', () => {
   describe('Golden Dataset Schema Validation', () => {
@@ -18,6 +19,48 @@ describe('Enterprise Evaluation Framework Strategies', () => {
       expect(valid).toBeTrue();
       expect(dataset.length).toBeGreaterThan(0);
       expect(new Set(dataset.map((item) => item.eval_id)).size).toBe(dataset.length);
+    });
+  });
+
+  describe('Langfuse dataset sync', () => {
+    /** Keeps items like Langfuse does: createDatasetItem upserts by id. */
+    const fakeLangfuse = () => {
+      const items = new Map();
+      return {
+        items,
+        createDataset: async () => {},
+        getDataset: async (datasetName) => ({ items: [...items.values()].filter((i) => i.datasetName === datasetName) }),
+        createDatasetItem: async (item) => { items.set(item.id, { ...items.get(item.id), ...item }); },
+      };
+    };
+    const golden = (id, query) => ({ eval_id: id, user_query: query, domain_category: 'multi_agent', expected_domains: ['dora'], is_rag_appropriate: false });
+    const sync = (langfuse, cases) => syncDatasetsToLangfuse({ langfuse, datasets: { 'golden-dataset': cases, 'prompt-matrix-cases': [] } });
+
+    it('adds, updates in place, archives removed cases and leaves the rest alone', async () => {
+      const langfuse = fakeLangfuse();
+      await sync(langfuse, [golden('EVAL-A-001', 'first'), golden('EVAL-A-002', 'second'), golden('EVAL-A-003', 'third')]);
+      const result = await sync(langfuse, [golden('EVAL-A-001', 'first'), golden('EVAL-A-002', 'edited')]);
+
+      expect(result.success).toBeTrue();
+      expect(result.datasets['golden-dataset']).toEqual({ added: 0, updated: 1, unchanged: 1, archived: 1 });
+      expect(langfuse.items.size).toBe(3);
+      expect(langfuse.items.get('golden-dataset:EVAL-A-002').input.query).toBe('edited');
+      expect(langfuse.items.get('golden-dataset:EVAL-A-003').status).toBe('ARCHIVED');
+    });
+
+    it('reuses items an older sync created and archives their duplicates', async () => {
+      const langfuse = fakeLangfuse();
+      for (const id of ['old-1', 'old-2']) langfuse.items.set(id, { id, datasetName: 'golden-dataset', status: 'ACTIVE', metadata: { eval_id: 'EVAL-A-001' } });
+      const result = await sync(langfuse, [golden('EVAL-A-001', 'first')]);
+      expect(result.datasets['golden-dataset']).toEqual({ added: 0, updated: 1, unchanged: 0, archived: 1 });
+      expect(langfuse.items.size).toBe(2);
+    });
+
+    it('reports a failure instead of claiming success', async () => {
+      const langfuse = { ...fakeLangfuse(), getDataset: async () => { throw new Error('Langfuse is down'); } };
+      const result = await sync(langfuse, []);
+      expect(result.success).toBeFalse();
+      expect(result.message).toContain('Langfuse is down');
     });
   });
 
@@ -170,7 +213,7 @@ describe('Enterprise Evaluation Framework Strategies', () => {
       const result = await strategy.evaluate(testCase, response);
       expect(result.isStructurallyValid).toBeTrue();
       expect(result.contextRecallScore).toBe(1.0);
-      expect(result.faithfulnessScore).toBe(0.95);
+      expect(result.faithfulnessScore).toBeUndefined(); // formatting says nothing about faithfulness
     });
 
     it('should flag incomplete markdown structural responses', async () => {
@@ -179,7 +222,7 @@ describe('Enterprise Evaluation Framework Strategies', () => {
 
       const result = await strategy.evaluate(testCase, response);
       expect(result.isStructurallyValid).toBeFalse();
-      expect(result.faithfulnessScore).toBe(0.60);
+      expect(result.faithfulnessScore).toBeUndefined();
     });
   });
 

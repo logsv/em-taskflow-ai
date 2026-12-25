@@ -1,6 +1,6 @@
 # Golden Dataset Curation
 
-The Golden Dataset serves as the schema-validated ground-truth evaluation benchmark across all 10 Engineering Manager (EM) domain micro-agents, Multi-Turn Session Fact-Matrix memory retention, Autonomous EM Health Audits, and zero-tool BFCL abstentions (**140 total benchmark items**).
+The Golden Dataset serves as the schema-validated ground-truth evaluation benchmark across all 10 Engineering Manager (EM) domain micro-agents, Multi-Turn Session Fact-Matrix memory retention, Autonomous EM Health Audits, and zero-tool BFCL abstentions.
 
 ---
 
@@ -12,7 +12,7 @@ The Golden Dataset serves as the schema-validated ground-truth evaluation benchm
 
 ---
 
-## 📊 Benchmark Distribution (140 Items)
+## 📊 Benchmark Distribution
 
 | Category | Item IDs | Items | Description |
 | :--- | :--- | :---: | :--- |
@@ -32,6 +32,17 @@ The Golden Dataset serves as the schema-validated ground-truth evaluation benchm
 | **Fast-Path Zero-Tool Gates (BFCL)** | `EVAL-BFCL-001` - `012` | 12 | Zero-tool code gen, math, greetings, $<300\text{ms}$ SLA gate enforcement |
 | **Guardrails & Provenance** | `EVAL-GUARD-001` - `006` | 6 | Refusing vanity LOC rankings, scrubbing toxic labels, offline MCP fallbacks |
 | **Complex Cross-Domain Workflows** | `EVAL-COMP-001` - `008` | 8 | 3-way multi-agent orchestration (DORA + Delivery + SBI; Sprint + OKR + Roadmap) |
+| **Two-Domain Requests** | `EVAL-MULTI-001` - `006` | 6 | Requests that need two agents, plus one that must stay with delivery |
+| **Developer Rankings & Unknown Teams** | `EVAL-VANITY-001` - `006` | 6 | Routing of ranking requests, harsh feedback and a team that does not exist |
+| **No-Tool Questions** | `EVAL-FASTPATH-001` - `008` | 8 | Code, arithmetic, greetings and general explanations |
+
+This file is the only copy. The Node runner and the Python engine both read it.
+
+## 🔄 Langfuse copy
+
+`npm run eval:sync-datasets` and **Admin → Quality → Sync Datasets** make the Langfuse datasets match the files in `backend/evaluation/`: new cases are added, changed ones updated in place, and removed ones archived. Edits made in Langfuse are overwritten.
+
+Scores that were not measured are reported as empty, never as a default value.
 
 ---
 

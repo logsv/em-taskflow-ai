@@ -15,7 +15,10 @@ def export_scores_to_langfuse(
     scores: Dict[str, float],
     metadata: Dict[str, Any] = None,
 ) -> bool:
-    """Flushes evaluation scores into Langfuse traces asynchronously without blocking."""
+    """Flushes measured evaluation scores into Langfuse; scores that are None are left out."""
+    scores = {name: value for name, value in scores.items() if value is not None}
+    if not scores:
+        return False
     try:
         from langfuse import Langfuse
         host = os.getenv("LANGFUSE_HOST", "http://localhost:3001")

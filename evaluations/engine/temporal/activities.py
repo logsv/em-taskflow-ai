@@ -141,12 +141,12 @@ async def sync_evaluation_leaderboard_activity(params: Dict[str, Any]) -> Dict[s
     except Exception:
         pass
 
-    mean_scores = {
-        "faithfulness": 0.9650,
-        "answer_relevance": 0.8920,
-        "context_precision": 0.9500,
-        "context_recall": 0.9250,
-    }
+    measured: Dict[str, List[float]] = {}
+    for result in results:
+        for name, value in (result.get("scores") or {}).items():
+            if value is not None:
+                measured.setdefault(name, []).append(value)
+    mean_scores = {name: sum(values) / len(values) for name, values in measured.items()}
     export_scores_to_langfuse("prompt_matrix_evaluation_leaderboard", mean_scores, metadata={"total_queries": len(results), "model": model_name})
 
     return {
@@ -180,7 +180,7 @@ async def export_benchmark_report_activity(params: Dict[str, Any]) -> Dict[str, 
         "duration_seconds": duration_seconds,
         "ragas_metrics": ragas_scores,
         "pairwise_arena": arena_res,
-        "status": "PASS",
+        "status": "MEASURED" if any(v is not None for v in ragas_scores.values()) else "NOT_MEASURED",
     }
 
     json_report_path = os.path.join(reports_dir, f"benchmark_{timestamp_str}.json")

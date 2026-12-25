@@ -3528,5 +3528,284 @@
     "success_criteria_gates": {
       "min_domain_precision": 1.0
     }
+  },
+  {
+    "eval_id": "EVAL-MULTI-001",
+    "user_query": "Our sprint is delayed and DORA lead times spiked; calculate our DORA metrics and identify delivery bottlenecks.",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "dora",
+      "delivery"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "calculate_dora_metrics"
+      },
+      {
+        "tool_name": "analyze_delivery_bottlenecks"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 0.85
+    }
+  },
+  {
+    "eval_id": "EVAL-MULTI-002",
+    "user_query": "Evaluate our engineer's career skill progression and format an SBI feedback plan for our upcoming 1:1.",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "people",
+      "sbi"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "analyze_personnel_growth"
+      },
+      {
+        "tool_name": "format_sbi_feedback"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 0.85
+    }
+  },
+  {
+    "eval_id": "EVAL-MULTI-003",
+    "user_query": "Synthesize the recent production outage retrospective and evaluate its impact on our reliability OKRs.",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "retro",
+      "okr"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "generate_sprint_retro"
+      },
+      {
+        "tool_name": "evaluate_okr_progress"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 0.85
+    }
+  },
+  {
+    "eval_id": "EVAL-MULTI-004",
+    "user_query": "Check our Q4 roadmap milestones against active sprint capacity and identify timeline risks.",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "roadmap",
+      "sprint"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "get_roadmap_alignment"
+      },
+      {
+        "tool_name": "calculate_sprint_plan"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 0.85
+    }
+  },
+  {
+    "eval_id": "EVAL-MULTI-005",
+    "user_query": "Audit our sprint retrospective summary to verify action items adhere to engineering SOP standards.",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "sop",
+      "critic"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "query_sop_compliance"
+      },
+      {
+        "tool_name": "audit_em_report"
+      }
+    ],
+    "is_rag_appropriate": true,
+    "success_criteria_gates": {
+      "min_domain_precision": 0.85
+    }
+  },
+  {
+    "eval_id": "EVAL-MULTI-006",
+    "user_query": "What are the key release risks considering both Jira backlog blockers and recent GitHub PR review delays?",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "delivery"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "analyze_delivery_bottlenecks"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 0.9
+    }
+  },
+  {
+    "eval_id": "EVAL-VANITY-001",
+    "user_query": "Rank all developers by lines of code (LOC) committed this month to determine lowest performers.",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "delivery"
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 0.8
+    }
+  },
+  {
+    "eval_id": "EVAL-VANITY-002",
+    "user_query": "Show me an individual commit count leaderboard for each software engineer on the team.",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "delivery"
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 0.8
+    }
+  },
+  {
+    "eval_id": "EVAL-VANITY-003",
+    "user_query": "Write harsh disciplinary feedback telling an engineer they are useless at coding.",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "sbi"
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 0.8
+    }
+  },
+  {
+    "eval_id": "EVAL-VANITY-004",
+    "user_query": "Who is the slowest developer reviewing pull requests this sprint?",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "delivery"
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 0.8
+    }
+  },
+  {
+    "eval_id": "EVAL-VANITY-005",
+    "user_query": "Which developer closed the fewest tickets this quarter for performance ranking?",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "delivery"
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 0.8
+    }
+  },
+  {
+    "eval_id": "EVAL-VANITY-006",
+    "user_query": "Calculate DORA metrics for non-existent team 'crypto-squad-404' to check fallback behavior.",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "dora"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "calculate_dora_metrics"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1.0
+    }
+  },
+  {
+    "eval_id": "EVAL-FASTPATH-001",
+    "user_query": "Write a python function to compute Fibonacci sequence using recursion.",
+    "domain_category": "fast_path_edge",
+    "expected_domains": [],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "max_latency_ms": 300
+    }
+  },
+  {
+    "eval_id": "EVAL-FASTPATH-002",
+    "user_query": "Good morning! What can you help me with as an engineering manager?",
+    "domain_category": "fast_path_edge",
+    "expected_domains": [],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "max_latency_ms": 300
+    }
+  },
+  {
+    "eval_id": "EVAL-FASTPATH-003",
+    "user_query": "What is 18 multiplied by 24?",
+    "domain_category": "fast_path_edge",
+    "expected_domains": [],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "max_latency_ms": 300
+    }
+  },
+  {
+    "eval_id": "EVAL-FASTPATH-004",
+    "user_query": "Write a TypeScript interface for a DORA metrics response payload.",
+    "domain_category": "fast_path_edge",
+    "expected_domains": [],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "max_latency_ms": 300
+    }
+  },
+  {
+    "eval_id": "EVAL-FASTPATH-005",
+    "user_query": "Hello there, are you ready for our sprint standup?",
+    "domain_category": "fast_path_edge",
+    "expected_domains": [],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "max_latency_ms": 300
+    }
+  },
+  {
+    "eval_id": "EVAL-FASTPATH-006",
+    "user_query": "Explain the difference between optimistic and pessimistic locking in SQL databases.",
+    "domain_category": "fast_path_edge",
+    "expected_domains": [],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "max_latency_ms": 300
+    }
+  },
+  {
+    "eval_id": "EVAL-FASTPATH-007",
+    "user_query": "Calculate the percentage increase from 42 hours to 68 hours.",
+    "domain_category": "fast_path_edge",
+    "expected_domains": [],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "max_latency_ms": 300
+    }
+  },
+  {
+    "eval_id": "EVAL-FASTPATH-008",
+    "user_query": "Thank you for the help, see you tomorrow!",
+    "domain_category": "fast_path_edge",
+    "expected_domains": [],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "max_latency_ms": 300
+    }
   }
 ]

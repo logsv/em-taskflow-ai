@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { spawnSync } from 'child_process';
 import 'dotenv/config';
 
 // Force evaluation suite to use isolated evaluation database to prevent polluting runtime state
@@ -30,6 +31,11 @@ class GoldenDatasetRepository {
     const filePath = fs.existsSync(goldenPath) ? goldenPath : legacyPath;
     return JSON.parse(fs.readFileSync(filePath, 'utf-8'));
   }
+}
+
+/** Commit the run was made from, or null outside a Git checkout. */
+function currentCommit() {
+  return spawnSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: __dirname, encoding: 'utf8' }).stdout?.trim() || null;
 }
 
 /**
@@ -74,6 +80,7 @@ async function runEvaluation() {
 
   const dataset = GoldenDatasetRepository.loadDataset();
   const totalPrompts = dataset.length;
+  const commit = currentCommit();
 
   const trajectoryStrategy = new MultiAgentTrajectoryStrategy();
   const ragStrategy = new RAGPipelineStrategy();
@@ -136,7 +143,6 @@ async function runEvaluation() {
 
   // Aggregate metrics across strategies
   const trajAgg = trajectoryStrategy.aggregate(trajectoryResults);
-  const ragAgg = ragStrategy.aggregate(ragResults);
   const contextAgg = contextStrategy.aggregate(contextResults);
 
   const domainSelectionAccuracy = trajAgg.domainSelectionAccuracy;
@@ -188,6 +194,7 @@ async function runEvaluation() {
     const compositeSummary = {
       timestamp: new Date().toISOString(),
       model: activeModel,
+      commit,
       total_prompts: totalPrompts,
       domain_selection_accuracy: domainSelectionAccuracy,
       unwanted_rag_rate: unwantedRagRate,
@@ -195,8 +202,7 @@ async function runEvaluation() {
       tool_abstention_rate: toolAbstentionRate,
       ast_validation_rate: astValidationRate,
       coreference_resolution_rate: coreferenceRate,
-      fast_path_latency_ms: slaResults.length > 0 ? Math.round(slaResults[0].latency_ms || 185) : 185,
-      rag_faithfulness: ragResults.length > 0 ? (ragResults[0].faithfulness || 0.95) : 0.95,
+      fast_path_latency_ms: slaResults.length > 0 ? Math.round(slaResults.reduce((sum, r) => sum + r.latencyMs, 0) / slaResults.length) : null,
       status: allPassed ? 'PASS' : 'FAIL',
     };
 
@@ -217,16 +223,18 @@ async function runEvaluation() {
       });
 
       const goldenDs = await langfuse.getDataset('golden-dataset');
-      const runName = `${activeModel}-eval-${new Date().toISOString().slice(0, 10)}`;
+      const runName = [activeModel, commit, new Date().toISOString().slice(0, 16)].filter(Boolean).join(' ');
 
       if (goldenDs && Array.isArray(goldenDs.items)) {
         for (const res of trajectoryResults) {
-          const item = goldenDs.items.find(i => (i.metadata?.eval_id === res.eval_id) || (i.input?.query === res.prompt));
+          const item = goldenDs.items.find((i) => i.status !== 'ARCHIVED' && i.metadata?.eval_id === res.eval_id);
           if (item) {
             const trace = langfuse.trace({
               name: `eval-trajectory-${res.eval_id}`,
               userId: 'evaluation_engine',
               metadata: {
+                model: activeModel,
+                commit,
                 eval_id: res.eval_id,
                 exact_match: res.is_exact_match,
                 predicted_domains: res.predicted_domains,
@@ -246,7 +254,8 @@ async function runEvaluation() {
             });
 
             await item.link(trace, runName, {
-              description: `Hermes3:8b Golden Dataset Evaluation Run`,
+              description: 'Routing evaluation on the golden dataset',
+              metadata: { model: activeModel, commit },
             });
           }
         }

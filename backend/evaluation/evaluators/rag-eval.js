@@ -55,7 +55,6 @@ export class RAGPipelineStrategy {
       hasCitations,
       contextRecallScore,
       pythonServicePassed,
-      faithfulnessScore: isStructurallyValid ? 0.95 : 0.60,
     };
   }
 
@@ -67,17 +66,15 @@ export class RAGPipelineStrategy {
   aggregate(results) {
     const total = results.length;
     // Nothing evaluated: report no scores rather than a perfect success rate.
-    if (total === 0) return { structuralComplianceRate: null, avgFaithfulness: null, avgContextRecall: null, pythonServiceSuccessRate: null };
+    if (total === 0) return { structuralComplianceRate: null, avgContextRecall: null, pythonServiceSuccessRate: null };
 
     const validStruct = results.filter((r) => r.isStructurallyValid).length;
     const pythonServiceSuccess = results.filter((r) => r.pythonServicePassed).length;
-    const sumFaithfulness = results.reduce((acc, r) => acc + r.faithfulnessScore, 0);
     const sumRecall = results.reduce((acc, r) => acc + r.contextRecallScore, 0);
 
     return {
       structuralComplianceRate: validStruct / total,
       pythonServiceSuccessRate: pythonServiceSuccess / total,
-      avgFaithfulness: sumFaithfulness / total,
       avgContextRecall: sumRecall / total,
     };
   }

@@ -1,6 +1,6 @@
 # 3-Phase Evaluation Framework
 
-EM TaskFlow AI implements an enterprise evaluation framework to continuously benchmark multi-agent routing precision, RAG retrieval faithfulness, and LLM output quality against local `hermes3:8b` across **140 schema-validated Golden Dataset test cases** and **5 EM Tau-Bench user personas**.
+EM TaskFlow AI implements an enterprise evaluation framework to continuously benchmark multi-agent routing precision, RAG retrieval faithfulness, and LLM output quality against local `hermes3:8b` across **schema-validated Golden Dataset test cases** and **5 EM Tau-Bench user personas**.
 
 ---
 
@@ -8,7 +8,7 @@ EM TaskFlow AI implements an enterprise evaluation framework to continuously ben
 
 ```
                            [ Golden Dataset Repository ]
-                         (140 items in golden-dataset.json)
+                              (golden-dataset.json)     
                                         │
              ┌──────────────────────────┼──────────────────────────┐
              ▼                          ▼                          ▼
@@ -41,7 +41,7 @@ EM TaskFlow AI implements an enterprise evaluation framework to continuously ben
 # Run full enterprise evaluation suite
 npm run eval:enterprise
 
-# Run Node.js composite evaluators (140 golden dataset items)
+# Run Node.js composite evaluators (golden dataset)
 cd backend && npm run evaluate
 
 # Run DeepEval agent trajectory benchmarks (12 GEval specs)

@@ -178,84 +178,13 @@ router.get('/eval/prompt-matrix/status', async (req, res) => {
   }
 });
 
-// POST /eval/sync-datasets - Sync Golden & Prompt Matrix datasets into Langfuse Datasets
+// POST /eval/sync-datasets - Make the Langfuse datasets match the files in Git
 router.post('/eval/sync-datasets', async (req, res) => {
   try {
-    const { Langfuse } = await import('langfuse');
-    const path = await import('path');
-    const fs = await import('fs');
-
-    const host = process.env.LANGFUSE_HOST || 'http://localhost:3001';
-    const publicKey = process.env.LANGFUSE_PUBLIC_KEY;
-    const secretKey = process.env.LANGFUSE_SECRET_KEY;
-
-    if (!publicKey || !secretKey) {
-      return res.status(400).json({ error: 'Langfuse credentials missing in environment' });
-    }
-
-    const langfuse = new Langfuse({ publicKey, secretKey, baseUrl: host, flushAt: 1 });
-    const datasetsDir = path.resolve('../evaluations/datasets');
-
-    let goldenCount = 0;
-    const goldenPath = path.join(datasetsDir, 'golden-dataset.json');
-    if (fs.existsSync(goldenPath)) {
-      const items = JSON.parse(fs.readFileSync(goldenPath, 'utf8'));
-      try {
-        await langfuse.createDataset({
-          name: 'golden-dataset',
-          description: 'EM TaskFlow AI Golden Evaluation Benchmark Dataset across 10 Domain Micro-Agents, RAG, and Fast-Path.',
-          metadata: { version: '1.0.0', total_cases: items.length, system: 'EM TaskFlow AI' },
-        });
-      } catch (_) { recordHandledError('routes.admin.post /eval/sync-datasets', _); }
-
-      for (const item of items) {
-        try {
-          await langfuse.createDatasetItem({
-            datasetName: 'golden-dataset',
-            input: { query: item.user_query || item.prompt || '', conversation_history: item.conversation_history || [] },
-            expectedOutput: { expected_domains: item.expected_domains || [], ground_truth_context: item.ground_truth_context || [] },
-            metadata: { eval_id: item.eval_id || '', domain_category: item.domain_category || '', is_rag_appropriate: item.is_rag_appropriate || false },
-          });
-          goldenCount++;
-        } catch (_) { recordHandledError('routes.admin.post /eval/sync-datasets', _); }
-      }
-    }
-
-    let matrixCount = 0;
-    const matrixPath = path.join(datasetsDir, 'prompt-matrix-cases.json');
-    if (fs.existsSync(matrixPath)) {
-      const cases = JSON.parse(fs.readFileSync(matrixPath, 'utf8'));
-      try {
-        await langfuse.createDataset({
-          name: 'prompt-matrix-cases',
-          description: 'Multi-Turn Prompt Matrix Benchmark Cases for Durable Temporal Batch Evaluations.',
-          metadata: { version: '1.0.0', total_cases: cases.length, system: 'EM TaskFlow AI' },
-        });
-      } catch (_) { recordHandledError('routes.admin.post /eval/sync-datasets', _); }
-
-      for (const item of cases) {
-        try {
-          await langfuse.createDatasetItem({
-            datasetName: 'prompt-matrix-cases',
-            input: { prompt: item.prompt || '' },
-            expectedOutput: { domain: item.domain || '', expected_tool: item.expected_tool || '' },
-            metadata: { case_id: item.id || '', domain: item.domain || '' },
-          });
-          matrixCount++;
-        } catch (_) { recordHandledError('routes.admin.post /eval/sync-datasets', _); }
-      }
-    }
-
-    await langfuse.flushAsync();
-
-    res.json({
-      success: true,
-      message: `Successfully synchronized ${goldenCount} golden items and ${matrixCount} prompt matrix items to Langfuse Datasets!`,
-      goldenCount,
-      matrixCount,
-      host,
-      requestId: req.requestId,
-    });
+    const { syncDatasetsToLangfuse } = await import('../../../evaluation/sync-datasets-to-langfuse.js');
+    const result = await syncDatasetsToLangfuse();
+    if (result.error) return res.status(400).json({ error: result.error, requestId: req.requestId });
+    res.json({ ...result, ...(result.success ? {} : { error: result.message }), requestId: req.requestId });
   } catch (error) {
     return sendError(req, res, error, 'Failed to sync datasets to Langfuse');
   }
@@ -586,25 +515,21 @@ router.get('/eval/metrics', async (req, res) => {
     const composite = loadLatestCompositeReport();
     const ragas = latest?.ragas_metrics || {};
 
-    const domainAccuracy = composite?.domain_selection_accuracy != null ? Math.round(composite.domain_selection_accuracy * 100) : 100;
-    const toolGrounded = composite?.tool_grounded_rate != null ? Math.round(composite.tool_grounded_rate * 100) : 100;
-    const unwantedRag = composite?.unwanted_rag_rate != null ? Math.round(composite.unwanted_rag_rate * 100) : 0;
-    const fastPathLatency = composite?.fast_path_latency_ms != null ? composite.fast_path_latency_ms : 185;
+    // A value nobody measured is null, never a default.
+    const pct = (rate) => (rate == null ? null : Math.round(rate * 100));
 
     res.json({
       success: true,
       model: config.llm?.defaultModel || process.env.LLM_DEFAULT_MODEL || DEFAULT_CHAT_MODEL,
       metrics: {
-        domainAccuracyPct: domainAccuracy,
-        toolGroundedPct: toolGrounded,
-        unwantedRagPct: unwantedRag,
-        ragasFaithfulness: ragas.faithfulness ?? (composite?.rag_faithfulness ?? 0.965),
-        ragasAnswerRelevancy: ragas.answer_relevancy ?? 0.892,
-        ragasContextPrecision: ragas.context_precision ?? 0.950,
-        ragasContextRecall: ragas.context_recall ?? 0.925,
-        deepevalSbiQualityScore: 0.95,
-        deepevalToolAdherenceScore: 1.0,
-        fastPathAvgLatencyMs: fastPathLatency,
+        domainAccuracyPct: pct(composite?.domain_selection_accuracy),
+        toolGroundedPct: pct(composite?.tool_grounded_rate),
+        unwantedRagPct: pct(composite?.unwanted_rag_rate),
+        ragasFaithfulness: ragas.faithfulness ?? null,
+        ragasAnswerRelevancy: ragas.answer_relevancy ?? null,
+        ragasContextPrecision: ragas.context_precision ?? null,
+        ragasContextRecall: ragas.context_recall ?? null,
+        fastPathAvgLatencyMs: composite?.fast_path_latency_ms ?? null,
         shadowSamplingRatePct: 5,
         lastBenchmarkTimestamp: latest?.timestamp || composite?.timestamp || null,
         lastBenchmarkDuration: latest?.duration_seconds || null,

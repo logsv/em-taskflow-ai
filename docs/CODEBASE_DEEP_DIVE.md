@@ -673,7 +673,7 @@ There are no down-migrations and no versioning, and renames or type changes are 
 | Backend e2e | `backend/test/e2e/full-system.e2e.spec.js` | Jasmine (matched by the same glob) | Needs live services **(inferred)** |
 | Python | `services/python-ai-service/tests/test_*.py` (12 files) | pytest + pytest-asyncio | Some (DeepEval trajectories, LLM judge) need Ollama |
 | Eval engine | `evaluations/engine/tests/test_eval_engine.py` | pytest | |
-| LLM evals | `backend/evaluation/*`, `evaluations/datasets/*`, promptfoo config | node scripts, promptfoo | Golden dataset gating in CI |
+| LLM evals | `backend/evaluation/*`, promptfoo config | node scripts, promptfoo | Golden dataset gating in CI |
 | Frontend | `frontend/src/*.test.js` | **None configured** | Tests cannot run |
 
 Notable gaps:
