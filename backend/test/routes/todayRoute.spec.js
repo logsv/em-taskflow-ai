@@ -25,6 +25,16 @@ describe('GET /api/v1/today/:source', () => {
     expect(JSON.stringify(body)).not.toMatch(/meet\.google|@x\.io/);
   });
 
+  it('reads the calendar chosen in settings, on every page Google sends', async () => {
+    spyOn(googleCalendarClient, 'resolveCredentials').and.resolveTo({ apiKey: 'k', calendarId: 'team@x.io' });
+    const event = (id) => ({ id, summary: id, start: { dateTime: '2026-12-22T09:00:00Z' }, attendees: [] });
+    const http = { get: jasmine.createSpy('get').and.callFake(async (_url, { params }) => ({ data: params.pageToken ? { items: [event('e2')] } : { items: [event('e1')], nextPageToken: 'p2' } })) };
+    spyOn(googleCalendarClient, 'createAxiosInstance').and.returnValue(http);
+    const { body } = await get(DAY);
+    expect(body.items.map((e) => e.id)).toEqual(['e1', 'e2']);
+    expect(http.get.calls.allArgs().every(([url]) => url.includes('/calendars/team%40x.io/events'))).toBeTrue();
+  });
+
   it('rejects a missing day, a span longer than a day, and an unknown source', async () => {
     expect((await get('meetings')).status).toBe(400);
     expect((await get('meetings?start=2026-12-01T00:00:00Z&end=2026-12-22T00:00:00Z')).status).toBe(400);
@@ -70,9 +80,31 @@ describe('GET /api/v1/today/:source', () => {
     spyOn(notionClient, 'search').and.resolveTo({ results: [result('p1', 'cred', '2026-12-20'), result('p2', 'Todo', '2026-09-01')] });
     const read = spyOn(notionClient, 'getPageContent').and.resolveTo({ blocks: ['- [ ] Plan Q1', '- [x] Old'].map((t) => ({ type: 'paragraph', paragraph: { rich_text: [{ plain_text: t }] } })) });
     const { body } = await get('todos');
-    expect(read.calls.allArgs()).toEqual([['p2']]);
+    expect(read.calls.allArgs()).toEqual([['p2', { allBlocks: true }]]);
     expect(body).toEqual(jasmine.objectContaining({ items: [{ text: 'Plan Q1', done: false }], done: 1 }));
     expect(body.page.title).toBe('Todo');
+  });
+
+  describe('with a todo page read over the Notion API', () => {
+    let blocks;
+    beforeEach(() => {
+      spyOn(notionClient, 'isReadable').and.resolveTo(true);
+      spyOn(notionClient, 'resolveCredentials').and.resolveTo({ authHeader: 'Bearer t' });
+      spyOn(notionClient, 'search').and.resolveTo({ results: [{ id: 'p2', object: 'page', title: [{ plain_text: 'Todo' }], last_edited_time: '2026-09-01' }] });
+      blocks = jasmine.createSpy('blocks');
+      spyOn(notionClient, 'createAxiosInstance').and.returnValue({ get: async (url) => (url.includes('/blocks/') ? blocks(url) : { data: { id: 'p2', properties: {} } }) });
+    });
+
+    it('says "unavailable" when the todos could not be read', async () => {
+      blocks.and.rejectWith(new Error('429'));
+      expect((await get('todos')).body.status).toBe('unavailable');
+    });
+
+    it('reads todos past the first page of blocks', async () => {
+      const todo = (text) => ({ type: 'to_do', to_do: { checked: false, rich_text: [{ plain_text: text }] } });
+      blocks.and.callFake(async (url) => ({ data: url.includes('start_cursor=c2') ? { results: [todo('Last')], has_more: false } : { results: [todo('First')], has_more: true, next_cursor: 'c2' } }));
+      expect((await get('todos')).body.items.map((t) => t.text)).toEqual(['First', 'Last']);
+    });
   });
 
   it('shows the most severe open action items', async () => {

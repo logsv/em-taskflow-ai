@@ -26,6 +26,14 @@ describe('Phase 6 Knowledge & Quality Agents Specs: SOP RAG & Reflective Critic 
       expect(res.data.summary).toContain('Source Citations');
     });
 
+    it('cites a keyword match that has no similarity, but not an unrelated passage', async () => {
+      const passage = (filename, similarity) => ({ pageContent: 'Two approvals are required.', metadata: { filename, chunkIndex: 0, similarity } });
+      spyOn(pythonAIServiceClient, 'searchRAG').and.resolveTo([passage('review.md', null), passage('lunch.md', 0.45)]);
+      const res = await sopComplianceTool.invoke({ topic: 'code_review', query: 'How many approvals do we need?', sources: ['rag'] });
+      expect(JSON.stringify(res)).toContain('review.md');
+      expect(JSON.stringify(res)).not.toContain('lunch.md');
+    });
+
     it('reports NOT_EVALUATED (not COMPLIANT) when no evidence is provided, and labels built-in guidance', async () => {
       const res = await sopComplianceTool.invoke({
         topic: 'database_isolation',

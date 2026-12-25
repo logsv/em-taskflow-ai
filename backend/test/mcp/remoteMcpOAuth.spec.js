@@ -153,6 +153,8 @@ describe('Zero-setup remote MCP OAuth (ADR-013)', () => {
       const res = await jiraClient.searchJql('status = Blocked');
       expect(res.issues[0].key).toBe('ENG-1');
       expect(res.total).toBe(1);
+      expect(res.isLast).toBeNull(); // Atlassian sent neither a total nor isLast
+      expect(await jiraClient.searchOpenIssues()).toEqual(jasmine.objectContaining({ more: false, complete: false }));
       const search = toolCalls.find((c) => c.tool === 'searchJiraIssuesUsingJql');
       expect(search).toEqual(jasmine.objectContaining({ token: 'mcp-jira', args: jasmine.objectContaining({ cloudId: 'cloud-9', jql: 'status = Blocked' }) }));
       expect((await jiraClient.getIssue('ENG-1')).key).toBe('ENG-1');

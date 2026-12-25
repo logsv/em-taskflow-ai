@@ -392,22 +392,41 @@ export async function postSlackMessageActivity(params = {}) {
   }
 }
 
+/** Below the 45 s activity timeout, which would fail the whole audit and not just this read. */
+const OPTIONAL_READ_MS = 25000;
+
+/** Reject when an optional read takes too long, so that it is reported as not measured. */
+async function withDeadline(name, promise) {
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${name} took longer than ${OPTIONAL_READ_MS / 1000} s`)), OPTIONAL_READ_MS);
+  });
+  try {
+    return await Promise.race([promise, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Open Jira tickets that need attention. `measured` is true only when Jira answered; `complete`
  * only when every open ticket was seen, so an audit may close findings it no longer makes.
  */
 async function readTicketsNeedingAttention() {
   const none = { measured: false, complete: false, tickets: [] };
-  try {
+  const read = async () => {
     if (!(await jiraClient.isReadable())) return none;
-    const { issues, flaggedKeys, siteUrl, more, flagsRead } = await jiraClient.searchOpenIssues();
-    const overdue = more ? (await jiraClient.searchJql('statusCategory != Done AND duedate < startOfDay()', { maxResults: 100 })).issues : [];
+    const { issues, flaggedKeys, siteUrl, complete, flagsRead } = await jiraClient.searchOpenIssues();
+    const overdue = !complete ? (await jiraClient.searchJql('statusCategory != Done AND duedate < startOfDay()', { maxResults: 100 })).issues : [];
     const all = new Map([...issues, ...overdue].map((i) => [i.key, i]));
     return {
       measured: true,
-      complete: !more && flagsRead,
+      complete: complete && flagsRead,
       tickets: [...all.values()].map((i) => ticketSignal(i, { flaggedKeys, siteUrl })).filter(Boolean),
     };
+  };
+  try {
+    return await withDeadline('Reading Jira', read());
   } catch (err) {
     recordHandledError('temporal.activities.readTicketsNeedingAttention', err);
     return none;
@@ -420,7 +439,7 @@ const NO_DORA = { measured: false, tier: null, deploymentFrequency: null, leadTi
 async function readDoraSummary(overrides) {
   let snapshots = [];
   try {
-    const { pull_requests: pulls } = await githubClient.getDoraEvents({ ...overrides, time_window: '30d' });
+    const { pull_requests: pulls } = await withDeadline('Reading DORA events', githubClient.getDoraEvents({ ...overrides, time_window: '30d' }));
     const m = measureMergedPrs(pulls, 30);
     snapshots = [{ deployment_frequency: m.deploymentFrequencyPerWeek, lead_time_hours: m.leadTimeHours, change_failure_rate: m.changeFailureRatePct }];
   } catch (err) {
@@ -523,18 +542,22 @@ export async function harvestDoraAndDeliveryActivity(params = {}) {
   }
 }
 
-const CADENCE_WINDOW_DAYS = 45;
+const CADENCE_WINDOW_DAYS = 90;
 
-/** 1-on-1 cadence from the owner's calendar; empty (not measured) when it cannot be read. */
+/**
+ * 1-on-1 cadence from the owner's calendar; empty (not measured) when it cannot be read. Only
+ * members who have a 1-on-1 there are judged: the roster also holds people the owner does not manage.
+ */
 async function readOneOnOneCadence(members) {
   try {
     const { apiKey } = await googleCalendarClient.resolveCredentials();
     if (!apiKey || members.length === 0) return [];
     const at = (days) => new Date(Date.now() + days * 86400000).toISOString();
-    const limit = 2500; // the most Google returns in one page
-    const events = await googleCalendarClient.getEvents('primary', { timeMin: at(-CADENCE_WINDOW_DAYS), timeMax: at(14), maxResults: limit });
-    // No events at all, or a cut-off list, cannot show that a 1-on-1 is missing.
-    return events.length > 0 && events.length < limit ? oneOnOneCadence(events, members) : [];
+    const limit = 5000;
+    const events = await googleCalendarClient.getEvents(undefined, { timeMin: at(-CADENCE_WINDOW_DAYS), timeMax: at(14), maxResults: limit });
+    // A cut-off list cannot show that a 1-on-1 is missing.
+    if (events.length >= limit) return [];
+    return oneOnOneCadence(events, members).filter((c) => c.lastAt || c.nextAt);
   } catch (err) {
     recordHandledError('temporal.activities.readOneOnOneCadence', err);
     return [];
@@ -777,7 +800,7 @@ export async function synthesizeAuditAndActionItemsActivity(params = {}) {
       actionItems.push({
         id: `act_1on1_${rawMember}`,
         title: `Overdue 1-on-1 Sync: ${o.name || 'Team Member'}`,
-        description: Number.isFinite(o.daysSinceLast1on1) ? `Last 1-on-1 was ${o.daysSinceLast1on1} days ago (recommended cadence is <=14 days).` : `No 1-on-1 in your calendar in the last ${CADENCE_WINDOW_DAYS} days, and none booked (recommended cadence is <=14 days).`,
+        description: `Last 1-on-1 was ${o.daysSinceLast1on1} days ago (recommended cadence is <=14 days).`,
         category: 'PEOPLE',
         severity: Number(o.daysSinceLast1on1) > 20 ? 'CRITICAL' : 'WARNING',
         suggestedAction: `Schedule 30-minute 1-on-1 check-in via Google Calendar.`,

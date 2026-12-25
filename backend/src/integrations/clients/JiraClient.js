@@ -191,7 +191,8 @@ export class JiraClient extends BaseIntegrationClient {
 
   /**
    * Open issues matching `filter` (JQL without ORDER BY; '' for all), with the keys Jira has flagged.
-   * `more` is true when Jira holds more matches than were returned; `flagsRead` is false when the
+   * `more` is true when Jira holds more matches than were returned; `complete` only when Jira
+   * showed that these are all of them (it may say neither); `flagsRead` is false when the
    * flags could not be read.
    * @param {string} filter
    * @param {{ maxResults?: number }} options
@@ -208,12 +209,15 @@ export class JiraClient extends BaseIntegrationClient {
         }),
     ]);
     const issues = new Map([...flagged.issues, ...found.issues].map((i) => [i.key, i]));
+    const more = found.isLast === false || Boolean(found.nextPageToken) || (found.total ?? 0) > found.issues.length;
     return {
       issues: [...issues.values()],
       flaggedKeys: new Set(flagged.issues.map((i) => i.key)),
       flagsRead: !flagged.failed,
       siteUrl: this.getCredentials().url,
-      more: found.isLast === false || (found.total ?? 0) > found.issues.length,
+      more,
+      // Jira Server sends a total and no isLast; null means that the source did not say.
+      complete: !more && (found.isLast === true || (found.isLast === undefined && Number.isFinite(found.total))),
     };
   }
 

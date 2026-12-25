@@ -1,11 +1,13 @@
 import ragService from '../../rag/index.js';
-import { startRAGIngestWorkflow } from '../../temporal/client.js';
+import { startRAGIngestWorkflow, waitForWorkflowResult } from '../../temporal/client.js';
 import { warn } from '../../utils/logger.js';
-import { swallow } from '../../core/safe.js';
+import { background, swallow } from '../../core/safe.js';
 
 export class UploadPdfApplicationService {
-  constructor({ rag = ragService } = {}) {
+  constructor({ rag = ragService, startIngest = startRAGIngestWorkflow, waitForIngest = waitForWorkflowResult } = {}) {
     this.ragService = rag;
+    this.startIngest = startIngest;
+    this.waitForIngest = waitForIngest;
   }
 
   async processUpload({ file, requestId = null }) {
@@ -23,8 +25,13 @@ export class UploadPdfApplicationService {
 
     // Try Temporal Durable Workflow first
     try {
-      const temporalRes = await startRAGIngestWorkflow(file.path, filename);
+      const temporalRes = await this.startIngest(file.path, filename);
       if (temporalRes && temporalRes.workflowId) {
+        // Cached answers are dropped when the document is stored, whether or not anyone polls.
+        background('upload.documentChanged', async () => {
+          await this.waitForIngest(temporalRes.workflowId);
+          await this.ragService.documentChanged(filename);
+        });
         return {
           statusCode: 202,
           body: {

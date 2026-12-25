@@ -42,4 +42,21 @@ describe('UploadPdfApplicationService', () => {
     expect(result.body.filename).toBe('spec.pdf');
     expect(result.body.chunks).toBe(7);
   });
+
+  it('drops cached answers when a background upload completes, without anyone polling', async () => {
+    let finish;
+    const changed = new Promise((resolve) => { finish = resolve; });
+    const documentChanged = jasmine.createSpy('documentChanged').and.callFake(async (name) => finish(name));
+    let stored;
+    const waitForIngest = jasmine.createSpy('waitForIngest').and.returnValue(new Promise((resolve) => { stored = resolve; }));
+    const service = new UploadPdfApplicationService({ rag: { documentChanged }, startIngest: async () => ({ workflowId: 'wf1' }), waitForIngest });
+
+    const result = await service.processUpload({ file: { path: '/tmp/spec.pdf', originalname: 'spec.pdf' } });
+    expect(result.statusCode).toBe(202);
+    await new Promise((resolve) => { setImmediate(resolve); });
+    expect(waitForIngest).toHaveBeenCalledWith('wf1');
+    expect(documentChanged).not.toHaveBeenCalled();
+    stored();
+    expect(await changed).toBe('spec.pdf');
+  });
 });

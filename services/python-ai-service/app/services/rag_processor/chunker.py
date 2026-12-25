@@ -76,17 +76,21 @@ class RAGChunker:
         """Overlapping windows over one section, cut at a paragraph or sentence end."""
         raw_chunks = []
         start_idx = 0
+        prev_end = 0
 
         while start_idx < len(clean_text):
             end_idx = min(len(clean_text), start_idx + target_char_length)
 
             # Snap to paragraph or sentence break if available
             if end_idx < len(clean_text):
-                break_point = clean_text.rfind("\n\n", start_idx + 100, end_idx)
+                # Past the previous window's end, or the same break is found again and the
+                # window only repeats the overlap.
+                earliest = prev_end + 100
+                break_point = clean_text.rfind("\n\n", earliest, end_idx)
                 if break_point == -1:
-                    break_point = clean_text.rfind("\n", start_idx + 100, end_idx)
+                    break_point = clean_text.rfind("\n", earliest, end_idx)
                 if break_point == -1:
-                    break_point = clean_text.rfind(". ", start_idx + 100, end_idx)
+                    break_point = clean_text.rfind(". ", earliest, end_idx)
                 if break_point != -1:
                     end_idx = break_point + 1
 
@@ -96,6 +100,7 @@ class RAGChunker:
 
             if end_idx == len(clean_text):
                 break
+            prev_end = end_idx
             # Go on from where this window ended, so no text is skipped.
             start_idx = end_idx - overlap if end_idx - overlap > start_idx else end_idx
 

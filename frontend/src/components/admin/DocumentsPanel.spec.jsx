@@ -17,7 +17,7 @@ const choose = (name = 'policy.pdf') => fireEvent.change(screen.getByLabelText('
 
 describe('Documents panel', () => {
   it('says a background upload was added only when it completed', async () => {
-    const states = ['RUNNING', 'COMPLETED'];
+    const states = ['RUNNING', 'UNKNOWN', 'COMPLETED']; // UNKNOWN: one status check failed
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => (String(url).includes('/workflows/')
       ? reply(200, { status: states.shift() })
       : reply(202, { workflowId: 'wf1' })));
