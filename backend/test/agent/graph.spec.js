@@ -106,7 +106,7 @@ describe('Agent Graph', () => {
         return {
           // Stands in for the jira worker calling its one tool during the supervisor run.
           invoke: async () => {
-            await workerTool.invoke({ action: 'jira_search', jql: 'project = WEB' });
+            await workerTool.invoke({ action: 'jira_search', status: 'open' });
             return { messages: [{ role: 'assistant', name: 'jira_agent', content: 'There are 7 open issues in WEB.' }] };
           },
         };

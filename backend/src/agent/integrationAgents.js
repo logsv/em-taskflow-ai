@@ -13,16 +13,19 @@
  *   the summary agent.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { createMiddleware } from 'langchain';
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import { z } from 'zod';
 import { createMicroAgent } from './baseAgent.js';
 import { integrationAgentPromptTemplate } from './prompts.js';
+import { SEARCH_OPTIONS, withSelf } from './integrationOptions.js';
 import { recordHandledError } from '../core/safe.js';
 
 /**
  * Read-only tools each integration worker may call, in the order the model sees them. A call runs the
- * first read whose `when` fields it fills; a `fallback` read runs when it fills none. Search reads come
- * first: listed after the ID reads, the model filled a placeholder ID or a PR state for a search.
+ * first read whose `when` fields it fills; a `fallback` read runs when it fills none. A read with
+ * `options` shows the model those choices instead of the tool's own fields, and code builds the call
+ * from them (integrationOptions.js).
  * `use` describes the read to the model by its fields only, never by the tool's name. `fields` limits
  * which of the tool's own fields the model sees (default: all of them).
  */
@@ -33,16 +36,16 @@ export const INTEGRATION_READ_TOOLS = {
       { tool: 'jira_get_issue', when: ['issue_key'], use: 'issue_key to read one issue' },
       // `board_id` stays hidden: the model made one up for every sprint question.
       { tool: 'jira_get_sprint_report', when: ['sprint_id'], fields: ['sprint_id'], use: 'sprint_id for a sprint report' },
-      { tool: 'jira_search', when: ['jql'], use: 'jql to search issues' },
+      { tool: 'jira_search', options: SEARCH_OPTIONS.jira, use: 'the search fields that fit the request to find tickets' },
     ],
   },
   github: {
     label: 'GitHub',
     reads: [
-      { tool: 'search_issues', when: ['query'], use: 'query to search issues and pull requests (open issues: is:issue is:open; open pull requests: is:pr is:open; awaiting review: is:pr is:open review:required)' },
       { tool: 'issue_read', when: ['issue_number'], use: 'issue_number to read one issue' },
-      { tool: 'get_dora_events', when: ['time_window'], use: 'time_window for deployment and release events' },
-      // `state` stays hidden: for "open issues" the model filled state: open and got pull requests.
+      { tool: 'search_issues', options: SEARCH_OPTIONS.github, use: 'type and the other search fields that fit the request to find issues, pull requests, releases or deployments' },
+      // Reached through type: release or deployment. With its own time field, the model used that for searches.
+      { tool: 'get_dora_events', viaOptions: true },
       { tool: 'get_pull_requests', fallback: true, fields: [], use: 'lists open pull requests' },
     ],
     note: 'Owner and repo default to the repository configured in Admin → Settings: leave them empty unless the user names another repository.',
@@ -50,26 +53,24 @@ export const INTEGRATION_READ_TOOLS = {
   notion: {
     label: 'Notion',
     reads: [
-      { tool: 'notion_search', when: ['query'], use: 'query to search pages' },
       { tool: 'notion_get_page', when: ['page_id'], use: 'page_id to read one page' },
       { tool: 'notion_query_database', when: ['database_id'], use: 'database_id to query a database' },
+      { tool: 'notion_search', options: SEARCH_OPTIONS.notion, use: 'text to find pages or databases' },
     ],
   },
   calendar: {
     label: 'Google Calendar',
     reads: [
-      { tool: 'get_event_details', when: ['eventId'], use: 'eventId to read one event' },
-      // `user` stays hidden: it overrides calendarId, and the model filled it with "me" or a name from
-      // the chat, which Google answers with 404. calendarId already takes an engineer's email.
-      // `timeMin`/`timeMax` stay hidden: the model filled them with dates years in the past; the
-      // tool works the dates out from time_window.
-      { tool: 'get_calendar_events', fallback: true, fields: ['calendarId', 'time_window', 'max_results'], use: 'lists your upcoming events (time_window; calendarId only for another person\'s email)' },
+      { tool: 'get_event_details', when: ['eventId'], fields: ['eventId'], use: 'eventId to read one event' },
+      // The model never fills a calendar ID or dates: it wrote names Google answers with 404, and
+      // dates years in the past. It picks a period and a person; code looks both up.
+      { tool: 'get_calendar_events', fallback: true, options: SEARCH_OPTIONS.calendar, use: 'lists events for the chosen period (default the next 7 days)' },
     ],
   },
   slack: {
     label: 'Slack',
     reads: [
-      { tool: 'slack_search_messages', when: ['query'], use: 'query (and optionally channel) to search messages' },
+      { tool: 'slack_search_messages', options: SEARCH_OPTIONS.slack, use: 'text, channel or within_days to find messages' },
       { tool: 'slack_list_channels', fallback: true, use: 'lists channels' },
     ],
   },
@@ -84,18 +85,22 @@ const evidenceStore = new AsyncLocalStorage();
 
 /**
  * Run `fn` with a fresh evidence list; integration tool outputs produced inside it are collected,
- * with the names of the read tools that actually called the integration.
- * @returns {Promise<{ result: any, outputs: string[], toolsUsed: string[] }>}
+ * with the names of the read tools that actually called the integration. `question` is the user's.
+ * `asks` holds what the user must answer first, e.g. which person is meant.
+ * @returns {Promise<{ result: any, outputs: string[], toolsUsed: string[], asks: string[] }>}
  */
-export async function runWithIntegrationEvidence(fn) {
-  const store = { outputs: [], toolsUsed: [] };
+export async function runWithIntegrationEvidence(fn, question = '') {
+  const store = { outputs: [], toolsUsed: [], asks: [], question };
   const result = await evidenceStore.run(store, fn);
-  return { result, outputs: store.outputs, toolsUsed: store.toolsUsed };
+  return { result, outputs: store.outputs, toolsUsed: store.toolsUsed, asks: store.asks };
 }
 
 function shapeOf(tool) {
   return tool?.schema?.shape || tool?.schema?._def?.shape?.() || {};
 }
+
+/** Filling any of these fields selects the read. */
+const whenFields = (read) => read.when || Object.keys(read.options?.shape || {});
 
 const isSet = (v) => v !== undefined && v !== null && v !== '';
 
@@ -113,13 +118,13 @@ export function createIntegrationReadTool(integration, loadedTools = []) {
   if (reads.length === 0) return null;
 
   const fields = {};
-  for (const read of reads) {
-    for (const [key, fieldSchema] of Object.entries(shapeOf(loaded.get(read.tool)))) {
+  for (const read of reads.filter((r) => !r.viaOptions)) {
+    for (const [key, fieldSchema] of Object.entries(read.options?.shape || shapeOf(loaded.get(read.tool)))) {
       if (read.fields && !read.fields.includes(key)) continue;
       if (!fields[key]) fields[key] = fieldSchema.optional();
     }
   }
-  const keyed = reads.filter((read) => !read.fallback);
+  const keyed = reads.filter((read) => !read.fallback && !read.viaOptions);
   const fallback = reads.find((read) => read.fallback);
   const sentences = [`Read-only ${spec.label} access.`];
   if (keyed.length) sentences.push(`Fill ${keyed.map((read) => read.use).join(', or ')}.`);
@@ -130,22 +135,32 @@ export function createIntegrationReadTool(integration, loadedTools = []) {
     name: integrationToolName(integration),
     description: sentences.join(' '),
     schema: z.object(fields),
+    // The worker stops after its read: the summary agent writes the answer from the raw data, so the
+    // model retelling it first only cost time (about a minute for a list of tickets).
+    returnDirect: true,
     func: async (input) => {
-      const given = Object.fromEntries(Object.entries(input || {}).filter(([, v]) => isSet(v)));
-      const read = keyed.find((r) => r.when.some((k) => k in given)) || fallback;
       const store = evidenceStore.getStore();
+      const filled = Object.fromEntries(Object.entries(input || {}).filter(([, v]) => isSet(v)));
+      const given = 'person' in fields ? withSelf(filled, store?.question, integration) : filled;
+      const read = keyed.find((r) => whenFields(r).some((k) => k in given)) || fallback;
       let text;
       if (!read) {
-        const needed = keyed.flatMap((r) => r.when);
+        const needed = keyed.flatMap(whenFields);
         text = JSON.stringify({ status: 'INVALID_INPUT', service: integration, message: `Fill one of ${needed.join(', ')}. Ask the user for it; do not guess.` });
       } else {
-        const tool = loaded.get(read.tool);
-        const shape = shapeOf(tool);
-        const args = Object.fromEntries(Object.entries(given).filter(([k]) => k in shape));
-        store?.toolsUsed.push(integrationToolName(integration));
+        const shape = shapeOf(loaded.get(read.tool));
         try {
-          const out = await tool.invoke(args);
-          text = typeof out === 'string' ? out : JSON.stringify(out);
+          const built = read.options ? await read.options.build(given) : { args: Object.fromEntries(Object.entries(given).filter(([k]) => k in shape)) };
+          if (built.ask) {
+            store?.asks.push(built.ask);
+            text = JSON.stringify({ status: 'INVALID_INPUT', service: integration, message: built.ask });
+          } else {
+            store?.toolsUsed.push(integrationToolName(integration));
+            const target = built.tool ? reads.find((r) => r.tool === built.tool) : read;
+            if (!target) throw new Error(`${built.tool} is not available`);
+            const out = await loaded.get(target.tool).invoke(built.args);
+            text = typeof out === 'string' ? out : JSON.stringify(out);
+          }
         } catch (err) {
           recordHandledError(`agent.integrationAgents.${integration}.${read.tool}`, err);
           text = JSON.stringify({ status: 'FAILED', service: integration, action: read.tool, message: String(err?.message || err).slice(0, 300) });
@@ -155,6 +170,21 @@ export function createIntegrationReadTool(integration, loadedTools = []) {
       return text;
     },
   });
+}
+
+/**
+ * What a worker's model reads: the thread context block, the question, and this worker's own tool
+ * calls. The supervisor's routing instructions and handoffs are left out: with them in view the
+ * local model answered "I don't have access" instead of calling its tool.
+ */
+export function workerMessages(messages = [], toolName) {
+  const typeOf = (m) => m?._getType?.() || m?.role;
+  const isQuestion = (m) => ['human', 'user'].includes(typeOf(m));
+  const last = messages.map(isQuestion).lastIndexOf(true);
+  if (last < 0) return messages;
+  const context = messages.filter((m) => typeOf(m) === 'system' && String(m.content).startsWith('[Conversation so far]')).slice(0, 1);
+  const ownCalls = messages.slice(last + 1).filter((m) => m.name === toolName || m.tool_calls?.some((c) => c.name === toolName));
+  return [...context, messages[last], ...ownCalls];
 }
 
 /**
@@ -171,7 +201,13 @@ export function createIntegrationAgents(toolGroups = {}, options = {}) {
       name: integrationAgentName(integration),
       defaultTool: tool,
       promptTemplate: integrationAgentPromptTemplate(INTEGRATION_READ_TOOLS[integration].label, tool.name),
-      options,
+      options: {
+        ...options,
+        middleware: [createMiddleware({
+          name: `${integration}OwnMessages`,
+          wrapModelCall: (request, handler) => handler({ ...request, messages: workerMessages(request.messages, tool.name) }),
+        })],
+      },
     }));
   }
   return agents;

@@ -1,0 +1,194 @@
+/**
+ * The search options each integration agent chooses from, and the code that turns a choice into the
+ * search. The model decides what is wanted (issues or pull requests, open or merged, whose, how
+ * recent); it never writes GitHub, JQL or date syntax. People come from the team roster only.
+ *
+ * build(options) returns { args } for the read tool (or { tool, args } for another allowed read), or { ask } with what to ask the user.
+ * Keep an option only if `node evaluation/evaluators/integration-options-eval.js` shows the local
+ * model fills it correctly.
+ */
+import { z } from 'zod';
+import identityService from '../services/identityService.js';
+import { whichEngineerQuestion } from './baseAgent.js';
+
+const person = z.string().optional().describe('Whose work. Always "me" when the request says I, me or my ("What did I finish?"); otherwise the name as written, if it names one');
+const withinDays = z.number().int().positive().optional().describe('Only when the request gives a time span: number of days back, e.g. 7 for the last week');
+const text = z.string().optional().describe('Topic words to look for. Leave out words the other fields already cover');
+
+/** The account of a named roster member in one tool, or what to ask. Nothing outside the roster is searched. */
+async function accountOf(name, tool) {
+  if (/^(me|my|myself|mine|i)$/i.test(name.trim())) {
+    const owner = await identityService.getOwnerMember();
+    if (!owner) return { ask: 'Your own profile is not in the team roster. Add it in Admin → Team, or name the person.' };
+    return account(owner, tool);
+  }
+  const found = await identityService.findMemberCandidates(name);
+  if (found.length > 1) return { ask: `More than one person matches "${name}": ${found.map((m) => m.displayName).join(', ')}. Which one?` };
+  return found.length === 1 ? account(found[0], tool) : { ask: await whichEngineerQuestion(name) };
+}
+
+function account(member, tool) {
+  const id = {
+    github: member.githubUsername,
+    jira: member.jiraAccountId || member.jiraEmail || member.email,
+    calendar: member.gcalEmail || member.email,
+  }[tool];
+  return id ? { id } : { ask: `${member.displayName} has no ${tool} account in Admin → Team. Add it there first.` };
+}
+
+const ASKS_FOR_MY_REVIEW = /\bmy review\b|\breview(?:ed)? (?:from|by) me\b/i;
+const ASKS_ABOUT_SELF = /\b(?:did|have|had|am|was) I\b/i;
+
+/**
+ * "What did I merge?" is about the user. The model sometimes leaves the person out, which would show
+ * everyone's work as theirs, so the question itself decides. "Waiting for my review" is read here too:
+ * offered as a field, the model filled it with "me" for other people's reviews.
+ */
+export function withSelf(options, question, integration = 'github') {
+  if (integration === 'github' && options.type !== 'issue' && !options.issue_number && ASKS_FOR_MY_REVIEW.test(String(question || ''))) {
+    const { person: _author, ...rest } = options;
+    return { ...rest, reviewer: 'me' };
+  }
+  const isSearch = !options.issue_number && !options.issue_key;
+  return isSearch && !options.person && ASKS_ABOUT_SELF.test(String(question || '')) ? { ...options, person: 'me' } : options;
+}
+
+const daysAgo = (days, now) => new Date(now.getTime() - days * 86400000).toISOString().slice(0, 10);
+
+const github = {
+  // `person` comes first: further down, the model skipped it for "What did I merge?".
+  shape: {
+    person,
+    type: z.enum(['issue', 'pull_request', 'release', 'deployment']).optional().describe('What to search for'),
+    state: z.enum(['open', 'closed', 'merged', 'all']).optional().describe('merged is for pull requests only'),
+    review: z.enum(['required', 'approved', 'changes_requested']).optional().describe('Pull requests by review status; required = still waiting for a review'),
+    label: z.string().optional().describe('Only when the request names a label'),
+    text,
+    within_days: withinDays,
+  },
+  async build(o, now = new Date()) {
+    const type = o.type || (o.review || o.reviewer || o.state === 'merged' ? 'pull_request' : null);
+    if (!type) return { ask: 'type is required: issue, pull_request, release or deployment.' };
+    if (type === 'release' || type === 'deployment') {
+      const window = !o.within_days || (o.within_days > 7 && o.within_days <= 31) ? '30d' : o.within_days <= 7 ? '7d' : '90d';
+      return { tool: 'get_dora_events', args: { time_window: window } };
+    }
+    const isPr = type === 'pull_request';
+    const parts = [isPr ? 'is:pr' : 'is:issue'];
+    if (o.state === 'merged' && isPr) parts.push('is:merged');
+    else if (o.state === 'open') parts.push('is:open');
+    else if (o.state === 'closed' || o.state === 'merged') parts.push('is:closed');
+    if (o.review && isPr && !o.reviewer) parts.push(`review:${o.review}`);
+    if (o.label) parts.push(`label:"${o.label.replace(/"/g, '')}"`);
+    if (o.reviewer && isPr) {
+      const who = await accountOf(o.reviewer, 'github');
+      if (who.ask) return who;
+      parts.push(`review-requested:${who.id}`);
+    }
+    if (o.person) {
+      const who = await accountOf(o.person, 'github');
+      if (who.ask) return who;
+      parts.push(`${isPr ? 'author' : 'assignee'}:${who.id}`);
+    }
+    if (o.within_days) {
+      const date = o.state === 'merged' && isPr ? 'merged' : o.state === 'closed' ? 'closed' : 'updated';
+      parts.push(`${date}:>=${daysAgo(o.within_days, now)}`);
+    }
+    // Topic words only: a qualifier typed as text must not change what is searched.
+    if (o.text) parts.push(o.text.replace(/[":]/g, ' ').replace(/\s+/g, ' ').trim());
+    return { args: { query: parts.join(' ') } };
+  },
+};
+
+const JIRA_STATUS = {
+  open: 'statusCategory != Done',
+  to_do: 'statusCategory = "To Do"',
+  in_progress: 'statusCategory = "In Progress"',
+  blocked: 'status = Blocked',
+  done: 'statusCategory = Done',
+};
+const quoted = (value) => `"${String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+
+const jira = {
+  shape: {
+    status: z.enum(['open', 'to_do', 'in_progress', 'blocked', 'done']).optional().describe('open = anything not done; done = finished, completed or closed'),
+    issue_type: z.enum(['Bug', 'Task', 'Story', 'Epic', 'Incident']).optional().describe('Only when the request names a type; "tickets" or "issues" is not a type'),
+    priority: z.enum(['Highest', 'High', 'Medium', 'Low', 'Lowest']).optional().describe('The priority the request names: "high priority" is High, not Highest'),
+    overdue: z.boolean().optional().describe('true for tickets past their due date'),
+    due_within_days: z.number().int().positive().optional().describe('Only for tickets due soon: days ahead, e.g. 7 for due this week'),
+    current_sprint: z.boolean().optional().describe('true for tickets in the current sprint'),
+    person,
+    text,
+    within_days: withinDays,
+  },
+  async build(o) {
+    const parts = [];
+    if (o.status) parts.push(JIRA_STATUS[o.status]);
+    if (o.issue_type) parts.push(`issuetype = ${o.issue_type}`);
+    if (o.priority) parts.push(`priority = ${o.priority}`);
+    if (o.overdue) parts.push('duedate < now()', ...(o.status ? [] : [JIRA_STATUS.open]));
+    if (o.due_within_days) parts.push('duedate >= startOfDay()', `duedate <= ${o.due_within_days}d`);
+    if (o.current_sprint) parts.push('sprint in openSprints()');
+    if (o.person) {
+      const who = await accountOf(o.person, 'jira');
+      if (who.ask) return who;
+      parts.push(`assignee = ${quoted(who.id)}`);
+    }
+    if (o.text) parts.push(`text ~ ${quoted(o.text)}`);
+    if (o.within_days) parts.push(`${o.status === 'done' ? 'resolved' : 'updated'} >= -${o.within_days}d`);
+    if (parts.length === 0) return { ask: 'Say which tickets: a status, person, type or topic.' };
+    return { args: { jql: `${parts.join(' AND ')} ORDER BY updated DESC` } };
+  },
+};
+
+const notion = {
+  shape: {
+    text,
+    within_days: withinDays,
+  },
+  async build(o) {
+    if (!o.text && !o.within_days) return { ask: 'Say what to look for in Notion.' };
+    return { args: { ...(o.text ? { query: o.text } : {}), ...(o.within_days ? { edited_within_days: o.within_days } : {}) } };
+  },
+};
+
+/** Start and end of a calendar period. Days start at midnight in the server's time zone. */
+export function periodRange(period, now = new Date()) {
+  const day = (offset) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+  const monday = -((now.getDay() + 6) % 7);
+  const [from, to] = {
+    today: [day(0), day(1)],
+    tomorrow: [day(1), day(2)],
+    this_week: [day(monday), day(monday + 7)],
+    next_week: [day(monday + 7), day(monday + 14)],
+    last_week: [day(monday - 7), day(monday)],
+    next_30_days: [now, day(30)],
+  }[period] || [now, day(7)];
+  return { timeMin: from.toISOString(), timeMax: to.toISOString() };
+}
+
+const calendar = {
+  shape: {
+    period: z.enum(['today', 'tomorrow', 'this_week', 'next_week', 'last_week', 'next_7_days', 'next_30_days']).optional().describe('Which days to list (default next_7_days)'),
+    person: z.string().optional().describe("Only for someone else's calendar: their name as written. Leave out for the user's own"),
+  },
+  async build(o, now = new Date()) {
+    const args = { ...periodRange(o.period, now), max_results: 25 };
+    if (!o.person || /^(me|my|myself|mine|i)$/i.test(o.person.trim())) return { args };
+    const who = await accountOf(o.person, 'calendar');
+    return who.ask ? who : { args: { ...args, calendarId: who.id } };
+  },
+};
+
+const slack = {
+  shape: {
+    channel: z.string().optional().describe('Only when the request names a channel'),
+    text,
+    within_days: withinDays,
+  },
+  async build(o, now = new Date()) {
+    return { args: { ...(o.text ? { query: o.text } : {}), ...(o.channel ? { channel: o.channel } : {}), ...(o.within_days ? { oldest: String(Math.floor(now.getTime() / 1000) - o.within_days * 86400) } : {}) } };
+  },
+};
+
+export const SEARCH_OPTIONS = { github, jira, notion, calendar, slack };

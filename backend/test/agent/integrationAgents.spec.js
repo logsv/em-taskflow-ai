@@ -6,8 +6,12 @@ import {
   INTEGRATIONS,
   createIntegrationAgents,
   createIntegrationReadTool,
+  workerMessages,
   runWithIntegrationEvidence,
 } from '../../src/agent/integrationAgents.js';
+import identityService from '../../src/services/identityService.js';
+import { SystemMessage, AIMessage, ToolMessage } from '@langchain/core/messages';
+import { SEARCH_OPTIONS, periodRange, withSelf } from '../../src/agent/integrationOptions.js';
 import { getJiraTools } from '../../src/mcp/jira.js';
 import { getGithubTools } from '../../src/mcp/github.js';
 import { getNotionTools } from '../../src/mcp/notion.js';
@@ -65,7 +69,7 @@ describe('Integration worker agents (ADR-012)', () => {
 
     expect(JSON.parse(await read.invoke({ issue_key: 'SCRUM-5' })).source).toBe('jira_get_issue');
     expect(JSON.parse(await read.invoke({ sprint_id: 'active' })).source).toBe('jira_get_sprint_report');
-    expect(JSON.parse(await read.invoke({ jql: 'project = WEB' })).source).toBe('jira_search');
+    expect(JSON.parse(await read.invoke({ status: 'open' })).source).toBe('jira_search');
   });
 
   it('lists open pull requests when a GitHub call fills no search, issue or time field', async () => {
@@ -86,20 +90,20 @@ describe('Integration worker agents (ADR-012)', () => {
   });
 
   it('lists the signed-in user\'s calendar without a user field the model could fill with a name', async () => {
-    const events = fakeTool('get_calendar_events', { calendarId: z.string().default('primary'), user: z.string().optional(), time_window: z.string().default('7d') });
+    const events = fakeTool('get_calendar_events', { calendarId: z.string().optional(), user: z.string().optional(), timeMin: z.string(), timeMax: z.string(), max_results: z.number() });
     const read = createIntegrationReadTool('calendar', [events.tool]);
     expect(Object.keys(read.schema.shape)).not.toContain('user');
-    const out = JSON.parse(await read.invoke({ time_window: '1d', user: 'logsv' }));
-    expect(out.args).toEqual({ calendarId: 'primary', time_window: '1d' });
+    const out = JSON.parse(await read.invoke({ period: 'today', user: 'logsv' }));
+    expect(out.args).toEqual({ ...periodRange('today'), max_results: 25 });
   });
 
-  it('lists upcoming calendar events from time_window, without date fields the model could fill', async () => {
-    const events = fakeTool('get_calendar_events', { calendarId: z.string().default('primary'), time_window: z.string().default('7d'), timeMin: z.string().optional(), timeMax: z.string().optional() });
+  it('lists calendar events for the chosen period, without date fields the model could fill', async () => {
+    const events = fakeTool('get_calendar_events', { calendarId: z.string().optional(), timeMin: z.string().optional(), timeMax: z.string().optional(), max_results: z.number() });
     const read = createIntegrationReadTool('calendar', [events.tool]);
     expect(Object.keys(read.schema.shape)).not.toContain('timeMin');
     expect(Object.keys(read.schema.shape)).not.toContain('timeMax');
-    const out = JSON.parse(await read.invoke({ time_window: '14d', timeMin: '2023-01-01T00:00:00Z' }));
-    expect(out.args).toEqual({ calendarId: 'primary', time_window: '14d' });
+    const out = JSON.parse(await read.invoke({ period: 'next_week', timeMin: '2023-01-01T00:00:00Z' }));
+    expect(out.args).toEqual({ ...periodRange('next_week'), max_results: 25 });
   });
 
   it('reads a sprint report from sprint_id alone, without a board_id the model could fill', async () => {
@@ -115,10 +119,10 @@ describe('Integration worker agents (ADR-012)', () => {
     const issue = fakeTool('issue_read', { owner: z.string().optional(), repo: z.string().optional(), issue_number: z.number() });
     const read = createIntegrationReadTool('github', [search.tool, issue.tool]);
 
-    const out = JSON.parse(await read.invoke({ query: 'is:issue is:open', owner: 'acme', issue_number: 7 }));
-    expect(out.source).toBe('search_issues');
-    expect(out.args).toEqual({ query: 'is:issue is:open' });
-    expect(issue.spy).not.toHaveBeenCalled();
+    const out = JSON.parse(await read.invoke({ type: 'issue', state: 'open', issue_number: 7 }));
+    expect(out.source).toBe('issue_read');
+    expect(out.args).toEqual({ issue_number: 7 });
+    expect(search.spy).not.toHaveBeenCalled();
   });
 
   it('asks for a missing issue key instead of falling back to a default one', async () => {
@@ -143,17 +147,17 @@ describe('Integration worker agents (ADR-012)', () => {
     const read = createIntegrationReadTool('github', [search.tool]);
 
     const [a, b] = await Promise.all([
-      runWithIntegrationEvidence(async () => read.invoke({ query: 'is:open label:a' })),
-      runWithIntegrationEvidence(async () => read.invoke({ query: 'is:open label:b' })),
+      runWithIntegrationEvidence(async () => read.invoke({ type: 'issue', label: 'a' })),
+      runWithIntegrationEvidence(async () => read.invoke({ type: 'issue', label: 'b' })),
     ]);
     expect(a.outputs.length).toBe(1);
-    expect(a.outputs[0]).toContain('label:a');
+    expect(a.outputs[0]).toContain('label:\\"a');
     expect(b.outputs.length).toBe(1);
-    expect(b.outputs[0]).toContain('label:b');
+    expect(b.outputs[0]).toContain('label:\\"b');
     expect(a.result).toBe(a.outputs[0]);
 
     // Outside a request there is nothing to record into, and the read still works.
-    expect(await read.invoke({ query: 'x' })).toContain('"query":"x"');
+    expect(await read.invoke({ type: 'issue', text: 'x' })).toContain('"query":"is:issue x"');
   });
 
   it('records the read tool name only when the integration was actually called', async () => {
@@ -162,12 +166,12 @@ describe('Integration worker agents (ADR-012)', () => {
     const githubRead = createIntegrationReadTool('github', [search.tool]);
     const jiraRead = createIntegrationReadTool('jira', [issue.tool]);
 
-    const ran = await runWithIntegrationEvidence(async () => githubRead.invoke({ query: 'is:open' }));
+    const ran = await runWithIntegrationEvidence(async () => githubRead.invoke({ type: 'issue', state: 'open' }));
     expect(ran.toolsUsed).toEqual(['github_read']);
 
     const failed = await runWithIntegrationEvidence(async () => {
       const boom = fakeTool('search_issues', { query: z.string() }, async () => { throw new Error('socket hang up'); });
-      return createIntegrationReadTool('github', [boom.tool]).invoke({ query: 'x' });
+      return createIntegrationReadTool('github', [boom.tool]).invoke({ type: 'issue' });
     });
     expect(failed.toolsUsed).toEqual(['github_read']);
 
@@ -196,5 +200,86 @@ describe('Integration worker agents (ADR-012)', () => {
     expect(first.text).toContain('Never invent IDs');
     expect(first.text).toContain('Fill only the fields the request gives you a value for');
     expect(first.text).not.toContain('Pick the one action');
+  });
+});
+
+describe('Search built from the options an agent picks', () => {
+  const NOW = new Date(2026, 11, 25, 14, 0); // a Friday
+  beforeEach(() => spyOn(identityService, 'getAllMembers').and.resolveTo([
+    { id: 'm1', displayName: 'Priya Rao', githubUsername: 'priya-r', email: 'priya@x.io' },
+    { id: 'm2', displayName: 'Sam Lee', aliases: [] },
+  ]));
+  const query = async (o) => (await SEARCH_OPTIONS.github.build(o, NOW)).args.query;
+  const jql = async (o) => (await SEARCH_OPTIONS.jira.build(o)).args.jql.replace(' ORDER BY updated DESC', '');
+
+  it('builds the GitHub search', async () => {
+    expect(await query({ type: 'issue', state: 'open' })).toBe('is:issue is:open');
+    expect(await query({ type: 'pull_request', state: 'merged', within_days: 7 })).toBe('is:pr is:merged merged:>=2026-12-18');
+    expect(await query({ review: 'required', person: 'Priya' })).toBe('is:pr review:required author:priya-r');
+    expect(await query({ type: 'issue', person: 'Priya', label: 'bug' })).toBe('is:issue label:"bug" assignee:priya-r');
+    expect(await query({ type: 'issue', text: 'login repo:other/private' })).toBe('is:issue login repo other/private');
+    expect((await SEARCH_OPTIONS.github.build({ type: 'release', within_days: 90 })).args).toEqual({ time_window: '90d' });
+  });
+
+  it('tells the reviewer from the author', async () => {
+    expect(await query({ reviewer: 'Priya', review: 'required' })).toBe('is:pr review-requested:priya-r');
+  });
+
+  it('builds the Jira search', async () => {
+    expect(await jql({ due_within_days: 7 })).toBe('duedate >= startOfDay() AND duedate <= 7d');
+    expect(await jql({ status: 'open', person: 'Priya' })).toBe('statusCategory != Done AND assignee = "priya@x.io"');
+    expect(await jql({ status: 'done', issue_type: 'Bug', within_days: 14 })).toBe('statusCategory = Done AND issuetype = Bug AND resolved >= -14d');
+    expect(await jql({ overdue: true })).toBe('duedate < now() AND statusCategory != Done');
+    expect(await jql({ text: 'a" OR project = X' })).toBe('text ~ "a\\" OR project = X"');
+  });
+
+  it('asks instead of searching for someone unknown or without an account', async () => {
+    expect((await SEARCH_OPTIONS.github.build({ type: 'issue', person: 'Zed' })).ask).toContain('"Zed" is not in the team roster');
+    expect((await SEARCH_OPTIONS.github.build({ type: 'issue', person: 'Sam' })).ask).toContain('no github account');
+    spyOn(identityService, 'getOwnerMember').and.resolveTo(null);
+    expect((await SEARCH_OPTIONS.jira.build({ person: 'me' })).ask).toContain('not in the team roster');
+  });
+
+  it("reads the user's own work when the question says I, even if the model left the person out", () => {
+    expect(withSelf({ state: 'merged' }, 'What did I merge this month?').person).toBe('me');
+    expect(withSelf({ person: 'Priya' }, 'What did I ask Priya to do?').person).toBe('Priya');
+    expect(withSelf({ state: 'open' }, 'Show me open issues').person).toBeUndefined();
+    expect(withSelf({ type: 'pull_request', person: 'me' }, 'Which pull requests are waiting for my review?')).toEqual({ type: 'pull_request', reviewer: 'me' });
+    expect(withSelf({ issue_number: 4 }, 'What did I write in issue 4?').person).toBeUndefined();
+  });
+
+  it('turns a period into calendar days', () => {
+    const local = (y, m, d) => new Date(y, m, d).toISOString();
+    expect(periodRange('today', NOW)).toEqual({ timeMin: local(2026, 11, 25), timeMax: local(2026, 11, 26) });
+    expect(periodRange('this_week', NOW)).toEqual({ timeMin: local(2026, 11, 21), timeMax: local(2026, 11, 28) });
+    expect(periodRange('last_week', NOW).timeMin).toBe(local(2026, 11, 14));
+    expect(periodRange(undefined, NOW).timeMin).toBe(NOW.toISOString());
+  });
+
+  it("gives a worker the question, the thread context and its own calls, not the supervisor's messages", () => {
+    const context = new SystemMessage('[Conversation so far]\nUser: hi');
+    const question = new HumanMessage('Show my tickets');
+    const call = new AIMessage({ content: '', tool_calls: [{ id: '1', name: 'jira_read', args: {} }] });
+    const result = new ToolMessage({ content: '{}', name: 'jira_read', tool_call_id: '1' });
+    const all = [new SystemMessage('Active Routing Plan Policy: delegate'), context, new HumanMessage('older'), question,
+      new AIMessage({ content: '', tool_calls: [{ id: '0', name: 'transfer_to_jira_agent', args: {} }] }),
+      new ToolMessage({ content: 'Successfully transferred', name: 'transfer_to_jira_agent', tool_call_id: '0' }), call, result];
+    expect(workerMessages(all, 'jira_read')).toEqual([context, question, call, result]);
+  });
+
+  it('reports what the user must answer when a search could not run', async () => {
+    const search = fakeTool('search_issues', { query: z.string() });
+    const read = createIntegrationReadTool('github', [search.tool]);
+    const run = await runWithIntegrationEvidence(() => read.invoke({ type: 'issue', person: 'Zed' }));
+    expect(run.asks[0]).toContain('"Zed" is not in the team roster');
+    expect(run.toolsUsed).toEqual([]);
+  });
+
+  it('runs releases through the deployment read', async () => {
+    const search = fakeTool('search_issues', { query: z.string() });
+    const events = fakeTool('get_dora_events', { time_window: z.string() });
+    const read = createIntegrationReadTool('github', [search.tool, events.tool]);
+    expect(Object.keys(read.schema.shape)).not.toContain('time_window');
+    expect(JSON.parse(await read.invoke({ type: 'release' })).source).toBe('get_dora_events');
   });
 });

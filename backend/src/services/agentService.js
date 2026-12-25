@@ -480,6 +480,13 @@ export class LangGraphAgentService {
         maxIterations: 25,
       });
       decision.toolsUsed = toArray(supervisorResult.toolsUsed);
+      const asks = [...new Set(toArray(supervisorResult.asks))];
+      if (asks.length > 0 && !decision.toolsUsed.some((t) => String(t).endsWith("_read"))) {
+        // Nothing was read because the request left something open: ask, do not report a failure.
+        decision.selectedPath = "clarification";
+        decision.needsClarification = true;
+        return { answer: asks.join("\n\n"), sources: [] };
+      }
 
       const policy = this.validatePolicy(routingPlan, decision.toolsUsed, forceToolUse);
       decision.policy = policy;

@@ -531,13 +531,13 @@ export async function executeAgentQuery(query, options = {}) {
 
     // Integration workers' raw tool outputs do not reach the supervisor's messages (last_message
     // mode), so they are collected alongside the run and returned as evidence.
-    const { result, outputs: integrationOutputs, toolsUsed: integrationToolsUsed } = await runWithIntegrationEvidence(() => app.invoke(input, {
+    const { result, outputs: integrationOutputs, toolsUsed: integrationToolsUsed, asks } = await runWithIntegrationEvidence(() => app.invoke(input, {
       configurable: {
         thread_id: runId,
       },
       recursionLimit: maxIterations,
       callbacks,
-    }));
+    }), query);
 
     const messages = Array.isArray(result.messages) ? result.messages : [];
     const currentTurn = getCurrentTurnMessages(messages);
@@ -570,6 +570,7 @@ export async function executeAgentQuery(query, options = {}) {
     return {
       response: responseText,
       toolsUsed,
+      asks,
       toolOutputs: [...collectToolOutputs(messages), ...integrationOutputs],
       messageCount: messages.length,
       evidence: result.evidence || {},

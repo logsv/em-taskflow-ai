@@ -45,6 +45,7 @@ export function createMicroAgent({ name, defaultTool, promptTemplate, customTool
     name,
     // createAgent reads only systemPrompt; a `prompt` option is silently ignored.
     systemPrompt: systemPromptText(promptTemplate),
+    ...(options.middleware ? { middleware: options.middleware } : {}),
   });
 
   return agent.graph;

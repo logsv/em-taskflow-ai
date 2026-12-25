@@ -126,6 +126,7 @@ export class NotionClient extends BaseIntegrationClient {
       if (options.filter) {
         body.filter = options.filter;
       }
+      if (options.sort) body.sort = options.sort;
       const res = await http.post('https://api.notion.com/v1/search', body);
       return res.data;
     }, { query });

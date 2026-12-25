@@ -28,11 +28,12 @@ export async function getSlackTools() {
     name: 'slack_search_messages',
     description: 'Searches Slack workspace messages, retro feedback threads, standup notes, and engineering discussion channels.',
     schema: z.object({
-      query: z.string().describe('Search query string, keywords, or channel topic (e.g. "retro", "incident", "standup")'),
+      query: z.string().optional().describe('Search query string, keywords, or channel topic (e.g. "retro", "incident", "standup")'),
       channel: z.string().optional().describe('Channel name or ID to filter search within'),
+      oldest: z.string().optional().describe('Only messages after this Unix time in seconds'),
       limit: z.number().default(10).describe('Max number of messages to return'),
     }),
-    func: async ({ query, channel, limit = 10 }) => {
+    func: async ({ query, channel, oldest, limit = 10 }) => {
       const { token, defaultChannel } = slackClient.getCredentials();
       const targetChannel = channel || defaultChannel;
 
@@ -48,14 +49,15 @@ export async function getSlackTools() {
 
       try {
         debug({ module: 'slackMCP', action: 'slack_search_messages', query, channel: targetChannel }, `Executing slack_search_messages`);
-        const res = await slackClient.get(`https://slack.com/api/conversations.history?channel=${encodeURIComponent(targetChannel)}&limit=${limit}`, {
+        const res = await slackClient.get(`https://slack.com/api/conversations.history?channel=${encodeURIComponent(targetChannel)}&limit=${limit}${oldest ? `&oldest=${encodeURIComponent(oldest)}` : ''}`, {
           headers: { Authorization: `Bearer ${token}` },
           timeout: 4500,
         });
 
         if (res.data?.ok && Array.isArray(res.data.messages)) {
+          const words = (query || '').toLowerCase().split(/\s+/).filter(Boolean);
           const filtered = res.data.messages
-            .filter((m) => !query || (m.text && m.text.toLowerCase().includes(query.toLowerCase())))
+            .filter((m) => words.every((w) => (m.text || '').toLowerCase().includes(w)))
             .map((m) => ({
               user: m.user || 'Unknown User',
               text: m.text,
