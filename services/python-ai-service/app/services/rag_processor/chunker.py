@@ -4,6 +4,21 @@ Token-aware 512-token chunking with 64-token overlap and paragraph boundary casc
 """
 
 import math
+import re
+
+# A shorter section (usually a title) is joined to the next one.
+MIN_SECTION_CHARS = 80
+
+
+def split_sections(text: str) -> list:
+    """Split Markdown at its headings, so one passage covers one topic. Other text stays whole."""
+    sections = []
+    for part in re.split(r"\n(?=#{1,6} )", text):
+        if sections and len(sections[-1]) < MIN_SECTION_CHARS:
+            sections[-1] += "\n" + part
+        else:
+            sections.append(part)
+    return sections
 
 
 class RAGChunker:
@@ -24,33 +39,13 @@ class RAGChunker:
         # Target character counts (~4 chars per token)
         target_char_length = c_size * 4
         overlap_char_length = c_overlap * 4
-        step = max(50, target_char_length - overlap_char_length)
 
         if not text or len(text.strip()) == 0:
             return []
 
-        clean_text = text.strip()
         raw_chunks = []
-        start_idx = 0
-
-        while start_idx < len(clean_text):
-            end_idx = min(len(clean_text), start_idx + target_char_length)
-
-            # Snap to paragraph or sentence break if available
-            if end_idx < len(clean_text):
-                break_point = clean_text.rfind("\n\n", start_idx + 100, end_idx)
-                if break_point == -1:
-                    break_point = clean_text.rfind("\n", start_idx + 100, end_idx)
-                if break_point == -1:
-                    break_point = clean_text.rfind(". ", start_idx + 100, end_idx)
-                if break_point != -1:
-                    end_idx = break_point + 1
-
-            chunk_content = clean_text[start_idx:end_idx].strip()
-            if chunk_content:
-                raw_chunks.append(chunk_content)
-
-            start_idx += step
+        for section in split_sections(text.strip()):
+            raw_chunks.extend(self._window(section, target_char_length, overlap_char_length))
 
         # Build output chunk objects with windowed parent content
         chunks = []
@@ -75,3 +70,33 @@ class RAGChunker:
             chunks.append(chunk_dict)
 
         return chunks
+
+    @staticmethod
+    def _window(clean_text: str, target_char_length: int, overlap: int) -> list:
+        """Overlapping windows over one section, cut at a paragraph or sentence end."""
+        raw_chunks = []
+        start_idx = 0
+
+        while start_idx < len(clean_text):
+            end_idx = min(len(clean_text), start_idx + target_char_length)
+
+            # Snap to paragraph or sentence break if available
+            if end_idx < len(clean_text):
+                break_point = clean_text.rfind("\n\n", start_idx + 100, end_idx)
+                if break_point == -1:
+                    break_point = clean_text.rfind("\n", start_idx + 100, end_idx)
+                if break_point == -1:
+                    break_point = clean_text.rfind(". ", start_idx + 100, end_idx)
+                if break_point != -1:
+                    end_idx = break_point + 1
+
+            chunk_content = clean_text[start_idx:end_idx].strip()
+            if chunk_content:
+                raw_chunks.append(chunk_content)
+
+            if end_idx == len(clean_text):
+                break
+            # Go on from where this window ended, so no text is skipped.
+            start_idx = end_idx - overlap if end_idx - overlap > start_idx else end_idx
+
+        return raw_chunks

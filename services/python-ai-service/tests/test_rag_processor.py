@@ -112,3 +112,26 @@ def test_reranker_case_insensitivity():
     assert reranked[0]["id"] == "c1"
 
 
+def test_chunker_keeps_every_sentence():
+    """A window that ends early at a paragraph break must not skip the text after it."""
+    paragraphs = [f"Rule {i}. " + "words " * (20 if i % 2 else 300) + f"end{i}." for i in range(12)]
+    joined = " ".join(c["content"] for c in RAGChunker().chunk_text("\n\n".join(paragraphs), "rules.txt"))
+    for i in range(12):
+        assert f"Rule {i}." in joined and f"end{i}." in joined
+
+
+def test_chunker_gives_each_markdown_section_its_own_chunk():
+    text = "# Handbook\n\n## On-call\n" + "Answer a page in 15 minutes. " * 5 + "\n\n## Releases\n" + "No releases on Friday. " * 5
+    first, second = [c["content"] for c in RAGChunker().chunk_text(text, "h.md")]
+    assert "# Handbook" in first and "## On-call" in first and "Friday" not in first
+    assert "## Releases" in second
+
+
+def test_reranker_uses_its_model():
+    """FlashRank could not run with the pinned libraries, so every search silently used word overlap."""
+    ranked = CrossEncoderReranker().rerank("who approves refunds", [
+        {"id": "weather", "content": "Who approves of this weather?"},
+        {"id": "refunds", "content": "Refunds are approved by the duty manager."},
+    ])
+    assert ranked[0]["id"] == "refunds"
+    assert ranked[0]["rerank_score"] > 0.9
