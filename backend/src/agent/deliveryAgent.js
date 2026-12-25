@@ -4,9 +4,43 @@ import { createDeterministicToolHarness, cachedResultLabel } from '../mcp/baseTo
 import settingsService from '../services/settingsService.js';
 import { getDirectOrFormattedGithubUrl, getDirectOrFormattedJiraUrl, formatMarkdownLinkOrCode } from '../utils/urlHelper.js';
 import { info, warn, error } from '../utils/logger.js';
+import { githubClient } from '../integrations/clients/GitHubClient.js';
+import { jiraClient } from '../integrations/clients/JiraClient.js';
+import { prBlockers, ticketSignal } from '../domain/auditSignals.js';
+import { swallow } from '../core/safe.js';
 import { createMicroAgent, safeExecuteMCPTool, resolveGithubTarget, resolveMemberTarget } from './baseAgent.js';
 
 const hasFiniteMetric = (value) => typeof value === 'number' && Number.isFinite(value);
+
+const asksForBlockers = (args) => args?.target === 'BLOCKERS' || args?.filter === 'BLOCKERS';
+/** What stops a pull request from merging, as opposed to one that only waits its turn. */
+const MERGE_BLOCKERS = new Set(['conflict', 'checks', 'changes_requested']);
+
+/** Open pull requests that cannot merge, or null when GitHub did not return their states. */
+async function readStuckPrs(prs, { owner, repo }) {
+  const states = await githubClient.getOpenPrStates({ owner, repo }).catch(swallow('agent.delivery.openPrStates', null));
+  if (!states || !prs) return null;
+  return prs
+    .map((pr) => ({ ...pr, blockers: prBlockers(states.get(pr.number)).filter((b) => MERGE_BLOCKERS.has(b.key)) }))
+    .filter((pr) => pr.blockers.length > 0);
+}
+
+/** Tickets blocked by status, flag or a "blocked by" link: the same rules as the audit. */
+async function readBlockedTickets(assignee) {
+  if (!(await jiraClient.isReadable())) return null;
+  const { issues, flaggedKeys, siteUrl, more } = await jiraClient.searchOpenIssues(assignee ? `assignee = "${assignee}"` : '');
+  return {
+    wip_count: null,
+    wip_limit: null,
+    jira_issues: [],
+    blocked_tickets: issues.map((i) => ticketSignal(i, { flaggedKeys, siteUrl })).filter((t) => t?.kind === 'BLOCKED'),
+    missed_deadline_tickets: [],
+    checked_tickets: issues.length,
+    more_tickets: more,
+    source: 'jira_live_api',
+    synced_at: new Date().toISOString(),
+  };
+}
 
 export const deliveryBottlenecksTool = createDeterministicToolHarness({
   name: 'analyze_delivery_bottlenecks',
@@ -110,16 +144,20 @@ export const deliveryBottlenecksTool = createDeterministicToolHarness({
       return {
         ...(pullRequests || { open_prs: null, avg_pr_review_wait_hours: null, stalled_prs_count: null, blocked_prs: [] }),
         ...(openIssues || { github_open_issues: [], github_open_issues_count: null }),
+        ...(asksForBlockers(inputArgs) ? { stuck_prs: await readStuckPrs(pullRequests?.blocked_prs, { owner, repo }) } : {}),
         source: 'mcp_github',
         synced_at: new Date().toISOString(),
       };
     },
     jira: async (inputArgs) => {
       try {
+        if (asksForBlockers(inputArgs)) {
+          const who = inputArgs.assignee || inputArgs.author;
+          const { toolUsername } = who ? await resolveMemberTarget(who, 'jira') : {};
+          return await readBlockedTickets(toolUsername && toolUsername !== 'unassigned' ? toolUsername : null);
+        }
         let jql = 'status in ("To Do", "In Progress", "Blocked", "Backlog")';
-        if (inputArgs?.filter === 'BLOCKERS') {
-          jql = 'status in ("Blocked")';
-        } else if (inputArgs?.filter === 'WIP_ITEMS') {
+        if (inputArgs?.filter === 'WIP_ITEMS') {
           jql = 'status in ("In Progress")';
         }
         if (inputArgs?.assignee || inputArgs?.author) {
@@ -226,7 +264,7 @@ export const deliveryBottlenecksTool = createDeterministicToolHarness({
       summary: `### ⚠️ ${label} Unavailable\n\nThe live ${label === 'GitHub Pull Requests' ? 'GitHub' : 'Jira'} source did not answer and there is no cached result from the last 5 minutes, so this list is not shown. Check the integration in Admin → Settings, then ask again.`,
     });
 
-    if (mode === 'LIST_RAW' || target === 'PRS' || target === 'WIP_ITEMS' || target === 'BLOCKERS' || filter === 'PRS' || filter === 'WIP_ITEMS') {
+    if (mode === 'LIST_RAW' || target === 'PRS' || target === 'WIP_ITEMS' || target === 'BLOCKERS' || filter === 'PRS' || filter === 'WIP_ITEMS' || filter === 'BLOCKERS') {
       if (target === 'PRS' || filter === 'PRS' || filter === 'STALLED_REVIEW') {
         if (unavailable(gh)) return unavailableList('GitHub Pull Requests', 'PRS');
         const cachedGithub = settingsService.getCachedSettings()?.mcp?.github || {};
@@ -281,28 +319,34 @@ export const deliveryBottlenecksTool = createDeterministicToolHarness({
       }
 
       if (target === 'BLOCKERS' || filter === 'BLOCKERS') {
-        if (unavailable(jira)) return unavailableList('Jira Blockers', 'BLOCKERS');
+        const stuckPrs = Array.isArray(gh.stuck_prs) ? gh.stuck_prs : null;
+        if (unavailable(jira) && !stuckPrs?.length) return unavailableList('Jira Blockers', 'BLOCKERS');
         const blockers = jira.blocked_tickets || [];
-        const blockerRows = blockers.map((t) => {
-          const keyLink = formatMarkdownLinkOrCode(`**${t.key}**`, getDirectOrFormattedJiraUrl(t));
-          const blockedByLink = t.blocked_by ? formatMarkdownLinkOrCode(`**${t.blocked_by}**`, getDirectOrFormattedJiraUrl(t.blocked_by)) : '-';
-          return `| ${keyLink} | **${t.summary}** | ${blockedByLink} | \`@${t.assignee || 'unassigned'}\` | ${hasFiniteMetric(t.days_blocked) ? `${t.days_blocked} days` : 'not recorded'} |`;
+        const ticketLines = blockers.map((t) => {
+          const reason = t.reasons?.length ? t.reasons.join(' ') : t.blocked_by ? `Blocked: it waits on ${t.blocked_by}.` : 'Blocked.';
+          return `- ${formatMarkdownLinkOrCode(`**${t.key}**`, getDirectOrFormattedJiraUrl(t))}: ${t.summary}. ${reason} Owner: ${t.assignee || 'unassigned'}.`;
         });
+        const checked = hasFiniteMetric(jira.checked_tickets)
+          ? ` I checked ${jira.checked_tickets} open ticket(s)${jira.more_tickets ? ', and Jira has more that were not checked' : ''}.`
+          : '';
+        const ticketText = unavailable(jira)
+          ? 'Jira did not answer, so blocked tickets were not checked.'
+          : ticketLines.length > 0
+            ? `${ticketLines.join('\n')}${jira.more_tickets ? `\n\n${checked.trim()}` : ''}`
+            : `No ticket has a blocked status, a flag or an open "blocked by" link.${checked}`;
+        const prLines = (stuckPrs || []).map((p) => `- ${formatMarkdownLinkOrCode(`**${p.id}**`, p.html_url)}: ${p.title} ${p.blockers.map((b) => b.text).join(' and ')}. ${p.blockers[0].action}`);
+        const prText = stuckPrs === null
+          ? 'GitHub did not return merge and review states, so pull requests were not checked.'
+          : prLines.length > 0 ? prLines.join('\n') : 'No open pull request has conflicts, failing checks or requested changes.';
 
-        const blockerSummary = `### 🚫 Cross-Team Blocked Dependencies (${blockers.length} Tickets)
-
-| Blocked Ticket | Summary | Blocked By (Upstream) | Assignee | Blocked Duration |
-| :--- | :--- | :--- | :--- | :---: |
-${blockerRows.length > 0 ? blockerRows.join('\n') : '| *No active blocked tickets* | - | - | - | 🟢 Clear |'}
-
-> 💡 **Critical Path Action**: Upstream blocker resolution is required before affected tickets can transition to review.`;
+        const blockerSummary = `### 🚫 What is blocked\n\n**Jira tickets (${unavailable(jira) ? 'not checked' : blockers.length})**\n\n${ticketText}\n\n**Pull requests that cannot merge (${stuckPrs === null ? 'not checked' : stuckPrs.length})**\n\n${prText}`;
 
         return {
           mode: 'LIST_RAW',
           target: 'BLOCKERS',
           filter,
-          totalItems: blockers.length,
-          items: blockers,
+          totalItems: blockers.length + (stuckPrs?.length || 0),
+          items: [...blockers, ...(stuckPrs || [])],
           summary: blockerSummary,
         };
       }

@@ -1,5 +1,6 @@
 import { peopleGrowthTool, createPeopleAgent, COMPETENCY_DIMENSIONS, LEVEL_BENCHMARKS, computeMeetingHours } from '../../src/agent/peopleAgent.js';
 import identityService from '../../src/services/identityService.js';
+import { googleCalendarClient } from '../../src/integrations/clients/GoogleCalendarClient.js';
 
 describe('peopleAgent & analyze_personnel_growth Tool Harness', () => {
   it('should define 12 standardized competency dimensions', () => {
@@ -111,6 +112,18 @@ describe('peopleAgent & analyze_personnel_growth Tool Harness', () => {
     expect(unknown.data.status).toBe('NEEDS_ENGINEER');
     expect(unknown.data.summary).toContain('not in the team roster');
     expect(unknown.data.summary).not.toContain('Alex Williams');
+  });
+
+  it('names who each meeting is with, and when, from real calendar events', async () => {
+    spyOn(identityService, 'getOwnerMember').and.resolveTo({ email: 'Me@x.io' });
+    spyOn(googleCalendarClient, 'getEvents').and.resolveTo([
+      { id: 'e1', summary: '1:1', start: { dateTime: '2026-12-23T07:00:00Z' }, end: { dateTime: '2026-12-23T07:30:00Z' }, attendees: [{ email: 'me@x.io', self: true }, { email: 'ana@x.io' }] },
+      { id: 'e2', summary: 'Focus', start: { dateTime: '2026-12-23T09:00:00Z' } },
+    ]);
+    const { data } = await peopleGrowthTool.invoke({ sources: ['googleCalendar'], mode: 'LIST_RAW' });
+    expect(data.summary).toContain('| **1:1** | `2026-12-23T07:00:00Z` | `ana@x.io` |');
+    expect(data.summary).toContain('| **Focus** | `2026-12-23T09:00:00Z` | no other attendee |');
+    expect(data.summary).not.toMatch(/unknown|me@x\.io/i);
   });
 
   it('LIST_RAW returns no events (and says so) when no calendar is connected', async () => {

@@ -55,6 +55,20 @@ describe('LLM Router Fast-Path Classification', () => {
   });
 });
 
+describe('Questions about blocked work and todos', () => {
+  it('are never answered from the model without live data', () => {
+    for (const q of ["What's blocked?", 'What is blocked?', 'What is blocking us', 'Show me my todo list']) {
+      expect(classifyFastPath(q)).withContext(q).toBeNull();
+    }
+  });
+
+  it('go to delivery when the router model fails', () => {
+    for (const q of ["What's blocked?", 'Which work is blocked right now?']) {
+      expect(getDeterministicFallbackPlan(q).domains).withContext(q).toEqual(['delivery']);
+    }
+  });
+});
+
 describe('Deterministic Fallback Router (getDeterministicFallbackPlan)', () => {
   it('should route DORA queries accurately', () => {
     const plan = getDeterministicFallbackPlan('Calculate our team DORA deployment frequency and MTTR');
