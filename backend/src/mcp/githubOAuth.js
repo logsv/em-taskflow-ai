@@ -53,7 +53,7 @@ export async function getGithubOAuthStatus() {
   const { status: oauthStatus, tokens } = await provider.resolveTokens();
   const pending = await getPendingOAuthState('github');
   const cachedGithub = settingsService.getCachedSettings()?.mcp?.github || {};
-  const hasStaticToken = !!(cachedGithub.token || process.env.GITHUB_TOKEN);
+  const hasStaticToken = !!(cachedGithub.token);
   const oauthConnected = oauthStatus === 'connected';
 
   return {

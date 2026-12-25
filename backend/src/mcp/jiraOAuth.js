@@ -1,7 +1,6 @@
 import { JiraOAuthProvider, getJiraMcpUrl } from './jiraOAuthProvider.js';
 import { closeJiraMcp, getJiraTools } from './jira.js';
 import { consumeOAuthState, exchangeForPending, getPendingOAuthState, getOAuthConnectionDetails } from './oauthShared.js';
-import { getMcpConfig } from '../config.js';
 import settingsService from '../services/settingsService.js';
 import { warn } from '../utils/logger.js';
 import { recordHandledError } from '../core/safe.js';
@@ -78,9 +77,8 @@ export async function completeJiraOAuthFlow(code, state) {
 export async function getJiraOAuthStatus() {
   const provider = new JiraOAuthProvider();
   const { status: oauthStatus } = await provider.resolveTokens();
-  const jiraConfig = getMcpConfig().jira || {};
   const cachedJira = settingsService.getCachedSettings()?.mcp?.jira || {};
-  const hasStaticToken = !!(cachedJira.apiToken || jiraConfig.apiToken || process.env.JIRA_API_TOKEN);
+  const hasStaticToken = !!(cachedJira.apiToken);
   const resources = await provider.getAccessibleResources();
   const pending = await getPendingOAuthState('jira');
   // A token that reaches no Jira site cannot serve calls (see getJiraOAuthAccess).

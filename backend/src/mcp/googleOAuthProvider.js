@@ -10,6 +10,7 @@ import {
   describeOAuthError,
 } from './oauthShared.js';
 import { recordHandledError } from '../core/safe.js';
+import { info } from '../utils/logger.js';
 
 const PROVIDER = 'google';
 const AUTHORIZE_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -19,17 +20,37 @@ const DEFAULT_REDIRECT_URL = 'http://localhost:4000/api/v1/mcp/google/oauth/call
 // Read-only by default. Event creation (behind human approval) needs calendar.events: set GOOGLE_OAUTH_SCOPE.
 const DEFAULT_SCOPE = 'https://www.googleapis.com/auth/calendar.readonly';
 
+const CLIENT_KEY = 'google_client';
+
+/** @returns {Promise<{ clientId: string, clientSecret: string } | null>} the stored OAuth client */
+export async function getGoogleOAuthClient() {
+  const stored = await oauthStore.getTokens(CLIENT_KEY);
+  return stored?.client_id ? { clientId: stored.client_id, clientSecret: stored.access_token } : null;
+}
+
+export async function saveGoogleOAuthClient({ clientId, clientSecret }) {
+  await oauthStore.saveTokens(CLIENT_KEY, { access_token: clientSecret, client_id: clientId }, { status: 'registered' });
+}
+
+/** Copy the client from .env into the database when none is stored. It is never read from .env after that. */
+export async function importGoogleOAuthClientFromEnv() {
+  const clientId = process.env.GOOGLE_OAUTH_CLIENT_ID;
+  const clientSecret = process.env.GOOGLE_OAUTH_CLIENT_SECRET;
+  if (!clientId || !clientSecret || await oauthStore.getRecord(CLIENT_KEY)) return false;
+  await saveGoogleOAuthClient({ clientId, clientSecret });
+  info({ module: 'googleOAuth', action: 'importClient' }, 'Imported the Google OAuth client from .env into the database');
+  return true;
+}
+
 /**
  * Google OAuth 2.0 for a web server app (authorization code + PKCE, offline access).
- * The client comes from a one-time Google Cloud OAuth client (GOOGLE_OAUTH_CLIENT_ID / _SECRET in
- * backend/.env, see docs/mcp-integrations/auth-setup.md). GoogleCalendarClient uses the token
- * when no API key is set.
+ * The client comes from a one-time Google Cloud OAuth client (see docs/mcp-integrations/auth-setup.md),
+ * stored encrypted in integration_credentials under `google_client`. GoogleCalendarClient uses the
+ * token when no API key is set.
  */
 export class GoogleOAuthProvider {
   get oauthConfig() {
     return {
-      clientId: process.env.GOOGLE_OAUTH_CLIENT_ID || '',
-      clientSecret: process.env.GOOGLE_OAUTH_CLIENT_SECRET || '',
       redirectUrl: process.env.GOOGLE_OAUTH_REDIRECT_URL || DEFAULT_REDIRECT_URL,
       scope: process.env.GOOGLE_OAUTH_SCOPE || DEFAULT_SCOPE,
     };
@@ -39,17 +60,17 @@ export class GoogleOAuthProvider {
     return this.oauthConfig.redirectUrl;
   }
 
-  clientCredentials() {
-    const { clientId, clientSecret } = this.oauthConfig;
-    if (!clientId || !clientSecret) {
-      throw new AppError('VALIDATION', 'Missing Google OAuth client. Set GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET in backend/.env (see docs/mcp-integrations/auth-setup.md).');
+  async clientCredentials() {
+    const client = await getGoogleOAuthClient();
+    if (!client) {
+      throw new AppError('VALIDATION', 'No Google OAuth client is stored. Set GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET in backend/.env and restart once to import them (see docs/mcp-integrations/auth-setup.md).');
     }
-    return { clientId, clientSecret };
+    return client;
   }
 
   /** @param {{ returnTo?: 'admin'|'chat' }} [opts] */
   async createAuthorizationUrl({ returnTo = 'admin' } = {}) {
-    const { clientId } = this.clientCredentials();
+    const { clientId } = await this.clientCredentials();
     const codeVerifier = generateCodeVerifier();
     const { url } = await issueOAuthState(PROVIDER, (state) => {
       const authUrl = new URL(AUTHORIZE_URL);
@@ -70,7 +91,7 @@ export class GoogleOAuthProvider {
   }
 
   async requestToken(params) {
-    const { clientId, clientSecret } = this.clientCredentials();
+    const { clientId, clientSecret } = await this.clientCredentials();
     const res = await axios.post(TOKEN_URL, new URLSearchParams({
       client_id: clientId,
       client_secret: clientSecret,

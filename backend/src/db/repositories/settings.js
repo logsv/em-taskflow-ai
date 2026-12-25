@@ -79,31 +79,11 @@ export class SettingsRepository {
     }
   }
 
+  /** Every settings row. Throws when the database cannot be read: an empty result means "no rows". */
   async getAllAppSettings() {
-    try {
-      await this.ensureInitialized();
-      const res = await this.pool.query('SELECT key, value, source, updated_at FROM app_settings ORDER BY key ASC');
-      const settingsMap = {};
-      for (const row of res.rows) {
-        settingsMap[row.key] = {
-          value: row.value,
-          source: row.source,
-          updated_at: row.updated_at,
-        };
-      }
-      return settingsMap;
-    } catch (err) {
-      warn('PostgreSQL getAllAppSettings failed, using in-memory fallback', { err: err.message });
-      const settingsMap = {};
-      for (const [k, v] of Object.entries(this.inMemoryAppSettings)) {
-        settingsMap[k] = {
-          value: v.value,
-          source: v.source,
-          updated_at: v.updated_at,
-        };
-      }
-      return settingsMap;
-    }
+    await this.ensureInitialized();
+    const res = await this.pool.query('SELECT key, value, source, updated_at FROM app_settings ORDER BY key ASC');
+    return Object.fromEntries(res.rows.map(({ key, ...row }) => [key, row]));
   }
 
   async deleteAppSetting(key) {
