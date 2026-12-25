@@ -109,6 +109,11 @@ describe('PostgreSQL migrations and transactions (integration)', () => {
     expect(resynced.tenureMonths).toBe(30);
     expect(resynced.githubUsername).toBe('np');
 
+    const cleared = await db.upsertTeamMember({ id: 'mem_new', displayName: 'New Person', currentLevel: null, targetLevel: null }, { clear: ['current_level'] });
+    expect(cleared.currentLevel).toBeNull();
+    expect(cleared.targetLevel).toBe('L6_STAFF');
+    expect(cleared.tenureMonths).toBe(30);
+
     // Two members without email no longer collide on the UNIQUE email column.
     await db.upsertTeamMember({ id: 'mem_a', displayName: 'A' });
     const b = await db.upsertTeamMember({ id: 'mem_b', displayName: 'B' });

@@ -145,7 +145,8 @@ export class JiraClient extends BaseIntegrationClient {
   async searchJql(jql, options = {}) {
     const { url, authHeader, projectKey, rawUrl } = await this.resolveCredentials(options);
 
-    let effectiveJql = jql || 'order by created DESC';
+    // Jira Cloud refuses a search without any condition.
+    let effectiveJql = jql || (projectKey ? 'order by created DESC' : 'created is not EMPTY order by created DESC');
     if (projectKey && !effectiveJql.includes('project')) {
       // ORDER BY must stay outside the brackets, or Jira rejects the query.
       const [, where, order = ''] = effectiveJql.match(/^(.*?)(\s*\border\s+by\b.*)?$/is);
@@ -167,35 +168,32 @@ export class JiraClient extends BaseIntegrationClient {
     });
 
     return this.execute('searchJql', async () => {
-      let res;
+      const params = {
+        jql: effectiveJql,
+        maxResults: options.maxResults || 20,
+        fields: 'summary,status,assignee,priority,issuetype,created,updated,duedate,issuelinks,description',
+      };
+      let data;
       try {
-        res = await http.get(`${url}/rest/api/3/search`, {
-          params: {
-            jql: effectiveJql,
-            maxResults: options.maxResults || 20,
-            fields: 'summary,status,assignee,priority,issuetype,created,updated,duedate,issuelinks,description',
-          },
-        });
+        ({ data } = await http.get(`${url}/rest/api/3/search/jql`, { params }));
       } catch (err) {
-        if (err.response?.status && [404, 410].includes(err.response.status)) {
-          res = await http.get(`${url}/rest/api/2/search`, {
-            params: {
-              jql: effectiveJql,
-              maxResults: options.maxResults || 20,
-              fields: 'summary,status,assignee,priority,issuetype,created,updated,duedate,issuelinks,description',
-            },
-          });
-        } else {
-          throw err;
-        }
+        if (![404, 410].includes(err.response?.status)) throw err;
+        // Jira Server / Data Center only has the older search.
+        return (await http.get(`${url}/rest/api/2/search`, { params })).data;
       }
-      return res.data;
+      if (data?.isLast !== false) return data;
+      // Jira Cloud no longer returns a total: ask for it when there is more than this page.
+      const counted = await http.post(`${url}/rest/api/3/search/approximate-count`, { jql: effectiveJql.replace(/\s*\border\s+by\b.*$/is, '') })
+        .catch(swallow('integrations.clients.JiraClient.searchJql.count', null));
+      return Number.isFinite(counted?.data?.count) ? { ...data, total: counted.data.count } : data;
     }, { jql: effectiveJql });
   }
 
   /**
    * Open issues matching `filter` (JQL without ORDER BY; '' for all), with the keys Jira has flagged.
-   * `more` is true when Jira holds more matches than were returned.
+   * `more` is true when Jira holds more matches than were returned; `complete` only when Jira
+   * showed that these are all of them (it may say neither); `flagsRead` is false when the
+   * flags could not be read.
    * @param {string} filter
    * @param {{ maxResults?: number }} options
    */
@@ -205,14 +203,21 @@ export class JiraClient extends BaseIntegrationClient {
       this.searchJql(`${open} ORDER BY priority DESC, created DESC`, { maxResults }),
       // Sites without the Flagged field reject this query (400): then nothing can be flagged.
       this.searchJql(`${open} AND Flagged is not EMPTY`, { maxResults })
-        .catch((err) => { recordHandledError('integrations.clients.JiraClient.searchOpenIssues.flagged', err); return { issues: [] }; }),
+        .catch((err) => {
+          recordHandledError('integrations.clients.JiraClient.searchOpenIssues.flagged', err);
+          return { issues: [], failed: err.response?.status !== 400 };
+        }),
     ]);
     const issues = new Map([...flagged.issues, ...found.issues].map((i) => [i.key, i]));
+    const more = found.isLast === false || Boolean(found.nextPageToken) || (found.total ?? 0) > found.issues.length;
     return {
       issues: [...issues.values()],
       flaggedKeys: new Set(flagged.issues.map((i) => i.key)),
+      flagsRead: !flagged.failed,
       siteUrl: this.getCredentials().url,
-      more: found.isLast === false || (found.total ?? 0) > found.issues.length,
+      more,
+      // Jira Server sends a total and no isLast; null means that the source did not say.
+      complete: !more && (found.isLast === true || (found.isLast === undefined && Number.isFinite(found.total))),
     };
   }
 

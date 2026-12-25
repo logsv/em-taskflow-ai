@@ -64,6 +64,7 @@ router.get('/workflows/:workflowId', async (req, res) => {
         requestId: req.requestId,
       });
     }
+    if (status.status === 'COMPLETED') await ragService.documentChanged(status.result?.filename);
     return res.json({
       ...status,
       requestId: req.requestId,

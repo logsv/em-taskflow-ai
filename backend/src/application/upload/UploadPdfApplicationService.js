@@ -1,12 +1,13 @@
 import ragService from '../../rag/index.js';
-import { startRAGIngestWorkflow } from '../../temporal/client.js';
-import { cacheInvalidator } from '../../cache/cacheInvalidator.js';
+import { startRAGIngestWorkflow, waitForWorkflowResult } from '../../temporal/client.js';
 import { warn } from '../../utils/logger.js';
-import { swallow, recordHandledError } from '../../core/safe.js';
+import { background, swallow } from '../../core/safe.js';
 
 export class UploadPdfApplicationService {
-  constructor({ rag = ragService } = {}) {
+  constructor({ rag = ragService, startIngest = startRAGIngestWorkflow, waitForIngest = waitForWorkflowResult } = {}) {
     this.ragService = rag;
+    this.startIngest = startIngest;
+    this.waitForIngest = waitForIngest;
   }
 
   async processUpload({ file, requestId = null }) {
@@ -22,13 +23,15 @@ export class UploadPdfApplicationService {
 
     const filename = file.originalname || 'unknown.pdf';
 
-    // Trigger event-driven cache invalidation for this document
-    cacheInvalidator.invalidateDocument(filename).catch(swallow('application.upload.UploadPdfApplicationService.processUpload'));
-
     // Try Temporal Durable Workflow first
     try {
-      const temporalRes = await startRAGIngestWorkflow(file.path, filename);
+      const temporalRes = await this.startIngest(file.path, filename);
       if (temporalRes && temporalRes.workflowId) {
+        // Cached answers are dropped when the document is stored, whether or not anyone polls.
+        background('upload.documentChanged', async () => {
+          await this.waitForIngest(temporalRes.workflowId);
+          await this.ragService.documentChanged(filename);
+        });
         return {
           statusCode: 202,
           body: {
@@ -51,12 +54,14 @@ export class UploadPdfApplicationService {
       return {
         statusCode: 500,
         body: {
-          error: 'Failed to process PDF',
+          error: 'The document was not added',
           details: result.error,
           requestId,
         },
       };
     }
+
+    await this.ragService.documentChanged?.(filename)?.catch(swallow('application.upload.UploadPdfApplicationService.processUpload'));
 
     return {
       statusCode: 200,

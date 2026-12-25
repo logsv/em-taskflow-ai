@@ -12,7 +12,7 @@ import { createMicroAgent, safeExecuteMCPTool, resolveGithubTarget, resolveMembe
 
 const hasFiniteMetric = (value) => typeof value === 'number' && Number.isFinite(value);
 
-const asksForBlockers = (args) => args?.target === 'BLOCKERS' || args?.filter === 'BLOCKERS';
+const asksForBlockers = (args) => ['BLOCKERS', 'BLOCKED_PRS'].includes(args?.target) || args?.filter === 'BLOCKERS';
 /** What stops a pull request from merging, as opposed to one that only waits its turn. */
 const MERGE_BLOCKERS = new Set(['conflict', 'checks', 'changes_requested']);
 
@@ -50,7 +50,7 @@ export const deliveryBottlenecksTool = createDeterministicToolHarness({
     sources: z.array(z.enum(['github', 'jira', 'notion'])).default(['github', 'jira', 'notion']),
     mode: z.enum(['ANALYZE', 'LIST_RAW', 'CONCEPTUAL_ONLY']).default('ANALYZE'),
     filter: z.enum(['ALL', 'MISSED_DEADLINE', 'WIP_VIOLATION', 'STALLED_REVIEW', 'PRS', 'WIP_ITEMS', 'BLOCKERS']).default('ALL'),
-    target: z.enum(['ALL', 'PRS', 'WIP_ITEMS', 'BLOCKERS']).default('ALL'),
+    target: z.enum(['ALL', 'PRS', 'WIP_ITEMS', 'BLOCKERS', 'BLOCKED_PRS']).default('ALL'),
     sprint_id: z.string().default('active_sprint'),
     board_id: z.string().default('main_board'),
     time_window: z.enum(['7d', '30d', '90d']).default('30d'),
@@ -264,7 +264,7 @@ export const deliveryBottlenecksTool = createDeterministicToolHarness({
       summary: `### ⚠️ ${label} Unavailable\n\nThe live ${label === 'GitHub Pull Requests' ? 'GitHub' : 'Jira'} source did not answer and there is no cached result from the last 5 minutes, so this list is not shown. Check the integration in Admin → Settings, then ask again.`,
     });
 
-    if (mode === 'LIST_RAW' || target === 'PRS' || target === 'WIP_ITEMS' || target === 'BLOCKERS' || filter === 'PRS' || filter === 'WIP_ITEMS' || filter === 'BLOCKERS') {
+    if (mode === 'LIST_RAW' || target === 'PRS' || target === 'WIP_ITEMS' || target === 'BLOCKERS' || target === 'BLOCKED_PRS' || filter === 'PRS' || filter === 'WIP_ITEMS' || filter === 'BLOCKERS') {
       if (target === 'PRS' || filter === 'PRS' || filter === 'STALLED_REVIEW') {
         if (unavailable(gh)) return unavailableList('GitHub Pull Requests', 'PRS');
         const cachedGithub = settingsService.getCachedSettings()?.mcp?.github || {};
@@ -318,9 +318,9 @@ export const deliveryBottlenecksTool = createDeterministicToolHarness({
         };
       }
 
-      if (target === 'BLOCKERS' || filter === 'BLOCKERS') {
+      if (target === 'BLOCKERS' || target === 'BLOCKED_PRS' || filter === 'BLOCKERS') {
         const stuckPrs = Array.isArray(gh.stuck_prs) ? gh.stuck_prs : null;
-        if (unavailable(jira) && !stuckPrs?.length) return unavailableList('Jira Blockers', 'BLOCKERS');
+        if (target === 'BLOCKERS' && unavailable(jira) && !stuckPrs?.length) return unavailableList('Jira Blockers', 'BLOCKERS');
         const blockers = jira.blocked_tickets || [];
         const ticketLines = blockers.map((t) => {
           const reason = t.reasons?.length ? t.reasons.join(' ') : t.blocked_by ? `Blocked: it waits on ${t.blocked_by}.` : 'Blocked.';
@@ -338,6 +338,18 @@ export const deliveryBottlenecksTool = createDeterministicToolHarness({
         const prText = stuckPrs === null
           ? 'GitHub did not return merge and review states, so pull requests were not checked.'
           : prLines.length > 0 ? prLines.join('\n') : 'No open pull request has conflicts, failing checks or requested changes.';
+
+        if (target === 'BLOCKED_PRS') {
+          return {
+            mode: 'LIST_RAW',
+            target,
+            filter,
+            totalItems: stuckPrs?.length || 0,
+            items: stuckPrs || [],
+            ...(stuckPrs === null ? { data_availability: 'live_data_unavailable' } : {}),
+            summary: `### 🚫 Pull requests that cannot merge (${stuckPrs === null ? 'not checked' : stuckPrs.length})\n\n${prText}`,
+          };
+        }
 
         const blockerSummary = `### 🚫 What is blocked\n\n**Jira tickets (${unavailable(jira) ? 'not checked' : blockers.length})**\n\n${ticketText}\n\n**Pull requests that cannot merge (${stuckPrs === null ? 'not checked' : stuckPrs.length})**\n\n${prText}`;
 

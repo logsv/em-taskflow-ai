@@ -57,6 +57,31 @@ describe('Audit reads live delivery data', () => {
     expect(closablePrefixes({ delivery: res })).toEqual(['act_pr_']);
   });
 
+  it('closes no Jira finding when Jira does not say that the list is complete', async () => {
+    search.and.resolveTo({ issues: [], total: 0, isLast: null });
+    const res = await harvestDoraAndDeliveryActivity({});
+    expect(res.jiraMeasured).toBeTrue();
+    expect(closablePrefixes({ delivery: res })).toEqual(['act_pr_']);
+  });
+
+  it('gives up on a slow DORA or Jira read instead of the whole audit', async () => {
+    const never = new Promise(() => {});
+    githubClient.getDoraEvents.and.returnValue(never);
+    search.and.returnValue(never);
+    jasmine.clock().install();
+    try {
+      const harvest = harvestDoraAndDeliveryActivity({});
+      while (!githubClient.getDoraEvents.calls.any()) await new Promise((resolve) => { setImmediate(resolve); });
+      jasmine.clock().tick(25001);
+      const res = await harvest;
+      expect(res.openPrsCount).toBe(1);
+      expect(res.doraSummary.measured).toBeFalse();
+      expect(res.jiraMeasured).toBeFalse();
+    } finally {
+      jasmine.clock().uninstall();
+    }
+  });
+
   it('treats a site without the Flagged field as unflagged, but a failed flag query as unknown', async () => {
     const failWith = (status) => search.and.callFake(async (jql) => {
       if (/Flagged/.test(jql)) throw Object.assign(new Error('flag query'), { response: { status } });
@@ -98,12 +123,20 @@ describe('Audit reads 1-on-1s from the calendar', () => {
     expect(res.overdue1on1s).toEqual([jasmine.objectContaining({ memberId: 'mem_sam', daysSinceLast1on1: 20 })]);
   });
 
-  it('says that no 1-on-1 was found, not that it was 0 days ago', async () => {
-    events.and.resolveTo([pair('someone@else.io', 2)]);
+  it('does not judge a member who has no 1-on-1 with the owner', async () => {
+    const contributor = { id: 'mem_out', displayName: 'Outside contributor', email: 'out@else.io' };
+    databaseService.getTeamMembers.and.resolveTo([me, sam, contributor]);
+    const res = await harvestPeopleAndCadenceActivity({});
+    expect(res.measuredMembers).toBe(1);
+    expect(res.overdue1on1s.map((o) => o.memberId)).toEqual(['mem_sam']);
+  });
+
+  it('says how long ago the last 1-on-1 was', async () => {
+    events.and.resolveTo([pair(sam.email, 60)]);
     const record = spyOn(databaseService, 'recordAuditRun').and.callFake(async (run, items) => ({ auditRun: { id: 1, ...run }, actionItems: items }));
     spyOn(databaseService, 'getActionItemsByIds').and.resolveTo([]);
     await synthesizeAuditAndActionItemsActivity({ triggeredBy: 'TEST', harvestResults: { people: await harvestPeopleAndCadenceActivity({}) } });
-    expect(record.calls.mostRecent().args[1][0].description).toContain('No 1-on-1 in your calendar in the last 45 days');
+    expect(record.calls.mostRecent().args[1][0].description).toContain('Last 1-on-1 was 60 days ago');
   });
 
   it('measures nothing from a failed or empty calendar', async () => {

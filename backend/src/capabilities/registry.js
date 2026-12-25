@@ -81,7 +81,7 @@ export const CAPABILITIES = [
     description: 'SOP / ADR compliance and critique of draft reports. (Document Q&A runs through RAG.)',
     examples: ['Are we following the code review SOP?', 'Critique this status report draft'],
     tools: [
-      { domain: 'sop', integrations: ['notion'], tool: sopComplianceTool, input: () => ({ mode: 'ANALYZE' }) },
+      { domain: 'sop', integrations: ['notion'], tool: sopComplianceTool, input: (q) => ({ mode: 'ANALYZE', query: String(q || '') }) },
       { domain: 'critic', integrations: [], tool: auditReportTool, input: (q) => ({ mode: 'ANALYZE', draft_response: String(q || '') }) },
     ],
   },

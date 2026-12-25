@@ -11,7 +11,7 @@ Common issues, empirical diagnostics, and resolution steps for operators and dev
 - **Fix**:
   1. Confirm Ollama is running: `curl http://localhost:11434/api/tags`.
   2. If inside Docker, verify `OLLAMA_BASE_URL=http://host.docker.internal:11434` and `extra_hosts` is configured in `docker-compose.yml`.
-  3. Ensure required models are pulled: `ollama pull hermes3:8b && ollama pull nomic-embed-text`.
+  3. Ensure required models are pulled: `ollama pull qwen3:8b && ollama pull nomic-embed-text`.
 
 ### 2. Database Connection or Port Conflicts
 - **Symptom**: `database "taskflow_ai" does not exist` or `port 5432 already in use`.

@@ -22,11 +22,15 @@ EM TaskFlow AI features an enterprise-grade Hybrid RAG pipeline combining **100%
       │
       ├── 5. Maximal Marginal Relevance (MMR) Deduplication (Removes redundant chunks)
       │
-      └── 6. Single-Pass Structured Answer Generation (Formatter Bypass)
-            ├── ### 📄 Executive Summary
-            ├── ### 🔍 Key Document Analysis & Rubric Guidelines
-            └── ### 📌 Source Citations
+      └── 6. One answer that cites its passages as [1], [2]...
 ```
+
+## Behaviour to know
+
+- **Passages:** Markdown is split at its headings. Longer sections, and text without headings, use 512-token windows with a 64-token overlap.
+- **Documents first:** a question with no other source, or about your procedures, is checked against the documents before the model answers from memory. This needs a passage with a cosine similarity of at least 0.58 (`RELATED_PASSAGE_SIMILARITY` in `backend/src/rag/retriever.js`).
+- **Failures:** a failed upload or search is an error (HTTP 503 from the Python service). It is never reported as "saved" or "no documents".
+- **Cached answers** are dropped when a document is added or deleted.
 
 ---
 

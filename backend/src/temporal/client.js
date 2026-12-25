@@ -71,6 +71,13 @@ export async function startRAGIngestWorkflow(filePath, filename) {
   }
 }
 
+/** Wait until a workflow ends. Resolves to its result; rejects when it failed. */
+export async function waitForWorkflowResult(workflowId) {
+  const client = await getTemporalClient();
+  if (!client) throw new Error('Temporal is not available');
+  return client.workflow.getHandle(workflowId).result();
+}
+
 export async function startChatFileExtractWorkflow(filePath, filename, mimeType = '') {
   const client = await getTemporalClient();
   if (!client) {
@@ -117,7 +124,10 @@ export async function getWorkflowStatus(workflowId) {
       try {
         await handle.result();
       } catch (e) {
-        failureError = e.message || 'Workflow execution failed';
+        // The outer errors only say that the workflow and activity failed; the innermost says why.
+        let cause = e;
+        while (cause.cause) cause = cause.cause;
+        failureError = cause.message || 'Workflow execution failed';
       }
     }
 

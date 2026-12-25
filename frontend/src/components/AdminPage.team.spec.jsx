@@ -46,10 +46,23 @@ describe('People levels', () => {
     expect(await save(current)).toMatchObject({ currentLevel: null, targetLevel: null, tenureMonths: null });
   });
 
-  it('keeps saved values, and offers no "Not set" that the backend would ignore', async () => {
+  it('keeps saved values in an unrelated edit', async () => {
     const { current, target } = await edit('Lee Kim');
     expect([current.value, target.value]).toEqual(['M1_EM', 'M2_SENIOR_EM']);
-    expect([...current.options].some((o) => o.value === '')).toBe(false);
     expect(await save(current)).toMatchObject({ currentLevel: 'M1_EM', tenureMonths: 30 });
+  });
+
+  it('clears a saved level with "Not set"', async () => {
+    const { current } = await edit('Lee Kim');
+    fireEvent.change(current, { target: { value: '' } });
+    expect(await save(current)).toMatchObject({ currentLevel: null, targetLevel: 'M2_SENIOR_EM' });
+  });
+
+  it('keeps the form open and says why when saving fails', async () => {
+    const { current } = await edit('Lee Kim');
+    globalThis.fetch.mockImplementation(async () => ({ ok: false, status: 429, json: async () => ({ error: 'Too many requests' }) }));
+    fireEvent.submit(current.closest('form'));
+    expect((await screen.findByRole('alert')).textContent).toBe('Not saved: Too many requests');
+    expect(current.isConnected).toBe(true);
   });
 });

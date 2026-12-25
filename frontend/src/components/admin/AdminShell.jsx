@@ -7,16 +7,13 @@ import './AdminShell.css';
 
 export function AdminShell({
   activeTab = 'overview',
-  activeSubTab = null,
   onTabChange,
-  onSubTabChange,
   onBackToChat,
   systemStatus,
   doraMetrics,
   adminSettings,
   documentsCount = 0,
   teamCount = 0,
-  serviceCatalogCount = 0,
   onTestAllConnections,
   isTestingConnections = false,
   connTestStatus = {},
@@ -37,26 +34,15 @@ export function AdminShell({
 
   // Resolve main tab ID for nav highlighting
   const currentMainTab =
-    activeTab === 'team' || activeTab === 'people'
-      ? 'people'
-      : activeTab === 'settings' || activeTab === 'models' || activeTab === 'tools' || activeTab === 'ai-platform'
-      ? 'ai-platform'
-      : activeTab === 'services' || activeTab === 'storage' || activeTab === 'operations'
-      ? 'operations'
-      : activeTab === 'evaluation' || activeTab === 'quality'
-      ? 'quality'
-      : 'overview';
+    { team: 'people', settings: 'connections', storage: 'documents', services: 'operations', evaluation: 'quality' }[activeTab] || activeTab;
 
-  // Resolve subtab for nested sections
-  const currentSubTab =
-    activeSubTab ||
-    (activeTab === 'tools' ? 'tools' : activeTab === 'storage' ? 'storage' : activeTab === 'services' ? 'services' : 'models');
-
+  // Everyday settings first, then system pages.
   const mainNavTabs = [
-    { id: 'overview', label: 'Overview', icon: '📊' },
+    { id: 'connections', label: 'Connections', icon: '🔌' },
     { id: 'people', label: 'People', icon: '👥', badge: teamCount ? String(teamCount) : null },
-    { id: 'ai-platform', label: 'AI Platform', icon: '🤖' },
-    { id: 'operations', label: 'Operations', icon: '🚀', badge: serviceCatalogCount ? `${serviceCatalogCount} Services` : null },
+    { id: 'documents', label: 'Documents', icon: '📄', badge: documentsCount ? String(documentsCount) : null },
+    { id: 'overview', label: 'Overview', icon: '📊' },
+    { id: 'operations', label: 'Operations', icon: '🚀' },
     ...(showQuality ? [{ id: 'quality', label: 'Quality', icon: '🧪' }] : []),
   ];
 
@@ -185,45 +171,6 @@ export function AdminShell({
           })}
         </div>
       </nav>
-
-      {/* 📂 Sub-Navigation Bar (Progressive Sub-Tabs for AI Platform and Operations) */}
-      {currentMainTab === 'ai-platform' && (
-        <div className="admin-subnav-bar">
-          <button
-            type="button"
-            className={`admin-subnav-pill ${currentSubTab === 'models' || activeTab === 'settings' ? 'active' : ''}`}
-            onClick={() => onSubTabChange ? onSubTabChange('models') : onTabChange('settings')}
-          >
-            🤖 Inference Models
-          </button>
-          <button
-            type="button"
-            className={`admin-subnav-pill ${currentSubTab === 'tools' ? 'active' : ''}`}
-            onClick={() => onSubTabChange ? onSubTabChange('tools') : onTabChange('tools')}
-          >
-            🛠️ Tools & MCP Integrations
-          </button>
-        </div>
-      )}
-
-      {currentMainTab === 'operations' && (
-        <div className="admin-subnav-bar">
-          <button
-            type="button"
-            className={`admin-subnav-pill ${activeTab === 'services' || currentSubTab === 'services' ? 'active' : ''}`}
-            onClick={() => onSubTabChange ? onSubTabChange('services') : onTabChange('services')}
-          >
-            🚀 Service Catalog{serviceCatalogCount ? ` (${serviceCatalogCount})` : ''}
-          </button>
-          <button
-            type="button"
-            className={`admin-subnav-pill ${activeTab === 'storage' || currentSubTab === 'storage' ? 'active' : ''}`}
-            onClick={() => onSubTabChange ? onSubTabChange('storage') : onTabChange('storage')}
-          >
-            🗄️ Storage & RAG Management
-          </button>
-        </div>
-      )}
 
       {/* 📄 Main Content Body */}
       <main className="admin-shell-main">

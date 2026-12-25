@@ -67,7 +67,8 @@ export class TeamRepository {
     }
   }
 
-  async upsertTeamMember(memberData) {
+  /** Fields without a value keep the stored one, except those named in `clear` (current_level, target_level, tenure_months). */
+  async upsertTeamMember(memberData, { clear = [] } = {}) {
     const id = memberData.id || createOpaqueId('mem');
     const displayName = memberData.displayName || memberData.display_name || 'Team Member';
     const email = memberData.email || null; // '' would collide on the UNIQUE email column
@@ -103,10 +104,10 @@ export class TeamRepository {
           jira_account_id = COALESCE(EXCLUDED.jira_account_id, team_members.jira_account_id),
           gcal_email = COALESCE(EXCLUDED.gcal_email, team_members.gcal_email),
           notion_name = COALESCE(EXCLUDED.notion_name, team_members.notion_name),
-          current_level = COALESCE(EXCLUDED.current_level, team_members.current_level),
-          target_level = COALESCE(EXCLUDED.target_level, team_members.target_level),
+          current_level = CASE WHEN 'current_level' = ANY($15::text[]) THEN EXCLUDED.current_level ELSE COALESCE(EXCLUDED.current_level, team_members.current_level) END,
+          target_level = CASE WHEN 'target_level' = ANY($15::text[]) THEN EXCLUDED.target_level ELSE COALESCE(EXCLUDED.target_level, team_members.target_level) END,
           track = COALESCE(EXCLUDED.track, team_members.track),
-          tenure_months = COALESCE(EXCLUDED.tenure_months, team_members.tenure_months),
+          tenure_months = CASE WHEN 'tenure_months' = ANY($15::text[]) THEN EXCLUDED.tenure_months ELSE COALESCE(EXCLUDED.tenure_months, team_members.tenure_months) END,
           skills = COALESCE(EXCLUDED.skills, team_members.skills),
           updated_at = NOW()
         RETURNING *;
@@ -114,7 +115,7 @@ export class TeamRepository {
         [
           id, displayName, email, aliases, githubUsername, jiraEmail,
           jiraAccountId, gcalEmail, notionName, currentLevel, targetLevel,
-          track || 'INDIVIDUAL_CONTRIBUTOR', tenureMonths, skills ?? '{}'
+          track || 'INDIVIDUAL_CONTRIBUTOR', tenureMonths, skills ?? '{}', clear
         ]
       );
       const row = res.rows[0];

@@ -1,3 +1,4 @@
+import DocumentsPanel from './admin/DocumentsPanel.jsx';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { apiUrl } from '../services/apiClient.js';
 import logger from '../utils/logger.js';
@@ -171,12 +172,8 @@ export function OAuthConnectPanel({
  */
 export const SERVICE_CATALOG = [
   { key: 'langfuse', checked: true, cardClass: 'card-langfuse', icon: '📊', title: 'Langfuse AI Telemetry', url: 'http://127.0.0.1:3001', href: 'http://127.0.0.1:3001', cta: 'Launch Langfuse Dashboard ↗', desc: 'Multi-agent LangGraph traces, prompt execution latency, token cost metrics, and user feedback logs.' },
-  { key: 'promptfoo', checked: false, cardClass: 'card-promptfoo', icon: '🧪', title: 'Promptfoo Managed Cloud', url: 'https://www.promptfoo.app', href: 'https://www.promptfoo.app', cta: 'Open Cloud Workspace ↗', desc: 'Cloud prompt matrix comparison, LLM red-teaming vulnerabilities, and shared evaluation dashboard (emtaskflow-ai).' },
   { key: 'adminer', checked: true, cardClass: 'card-db', icon: '🗄️', title: 'Adminer (Postgres Explorer)', url: 'http://127.0.0.1:8080', href: 'http://127.0.0.1:8080/', cta: 'Launch Postgres Explorer ↗', desc: 'Browse PostgreSQL tables (`pdf_chunks`, `github_issues`). Sign in with the database credentials from your environment.' },
   { key: 'temporal', checked: true, cardClass: 'card-temporal', icon: '⏳', title: 'Temporal Web UI', url: 'http://127.0.0.1:8233', href: 'http://127.0.0.1:8233', cta: 'Launch Temporal UI ↗', desc: 'Durable workflow execution dashboard for tracking RAG document ingestion activities, retries, and execution DAGs.' },
-  { key: 'sentry', checked: false, cardClass: 'card-sentry', icon: '🛡️', title: 'Sentry Cloud (Error Tracking)', url: 'https://sentry.io', href: 'https://sentry.io', cta: 'Launch Sentry Portal ↗', desc: 'Cloud exception monitoring and error stack traces across both Node.js backend and Python AI microservices.' },
-  { key: 'newrelic', checked: false, cardClass: 'card-newrelic', icon: '⚡', title: 'New Relic APM (Cloud Telemetry)', url: 'https://one.newrelic.com', href: 'https://one.newrelic.com', cta: 'Launch New Relic One ↗', desc: 'Full-stack APM latency breakdown, route profiling, and event loop metrics for Node.js and Python services.' },
-  { key: 'axiom', checked: false, cardClass: 'card-axiom', icon: '📝', title: 'Axiom Cloud (Log Analytics)', url: 'https://app.axiom.co', href: 'https://app.axiom.co', cta: 'Launch Axiom Logs ↗', desc: 'Serverless log search, stream analytics, and Pino JSON log ingestion with 500 GB/mo free quota.' },
   { key: 'swagger', checked: false, cardClass: 'card-docs', icon: '⚡', title: 'Swagger API Explorer', url: 'http://127.0.0.1:4000/api/docs', href: '/api/docs', cta: 'Launch Swagger Explorer ↗', desc: 'Interactive OpenAPI 3.1 REST API test explorer for testing chat, sessions, DORA, and MCP integration endpoints.' },
 ];
 
@@ -197,8 +194,8 @@ export function ServiceCatalog({ services }) {
     <>
       <div className="section-header">
         <div>
-          <h2>🚀 Readymade External Service Hub</h2>
-          <p className="section-subdesc">One-click external observability, database, and telemetry services for EM TaskFlow AI.</p>
+          <h2>Services</h2>
+          <p className="section-subdesc">Local tools for logs, traces and the database.</p>
         </div>
         {probed.length > 0 && (
           <span className="section-badge">{onlineCount} of {probed.length} online</span>
@@ -251,6 +248,12 @@ export function levelText(level) {
   return level ? formLevel(level).replaceAll('_', ' ') : 'Not set';
 }
 
+/** The tab in the address. `models` and `tools` are old names of the Connections tab. */
+export function tabFromUrl(search = window.location.search) {
+  const tab = new URLSearchParams(search).get('tab') || 'settings';
+  return ['models', 'tools'].includes(tab) ? 'settings' : tab;
+}
+
 function AdminPage({ onBackToChat }) {
   const [systemStatus, setSystemStatus] = useState(null);
   const [documents, setDocuments] = useState([]);
@@ -267,8 +270,7 @@ function AdminPage({ onBackToChat }) {
   const [syncMessage, setSyncMessage] = useState('');
   const [loadingDocs, setLoadingDocs] = useState(true);
   const [evalActionMsg, setEvalActionMsg] = useState('');
-  const [isLaunchingPromptfoo, setIsLaunchingPromptfoo] = useState(false);
-  const [isSyncingDatasets, setIsSyncingDatasets] = useState(false);
+    const [isSyncingDatasets, setIsSyncingDatasets] = useState(false);
   const [auditStatus, setAuditStatus] = useState(null);
   const [isRunningAudit, setIsRunningAudit] = useState(false);
   const [auditActionMsg, setAuditActionMsg] = useState('');
@@ -298,8 +300,7 @@ function AdminPage({ onBackToChat }) {
 
   // Active Admin View Tab with URL Query Param Sync (?tab=overview|team|settings|services|evaluation|storage)
   const [activeTab, setActiveTab] = useState(() => {
-    const params = new URLSearchParams(window.location.search);
-    return params.get('tab') || 'overview';
+    return tabFromUrl();
   });
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -313,6 +314,7 @@ function AdminPage({ onBackToChat }) {
   const [teamViewMode, setTeamViewMode] = useState('grid');
   const [editingMember, setEditingMember] = useState(null);
   const [isSavingMember, setIsSavingMember] = useState(false);
+  const [memberError, setMemberError] = useState('');
   const [showAddMemberModal, setShowAddMemberModal] = useState(false);
   const [aliasTagInput, setAliasTagInput] = useState('');
   const [memberForm, setMemberForm] = useState({
@@ -329,10 +331,7 @@ function AdminPage({ onBackToChat }) {
     tenureMonths: null,
   });
 
-  // Admin PDF Ingestion State
-  const [isUploadingDoc, setIsUploadingDoc] = useState(false);
-  const [uploadDocStatus, setUploadDocStatus] = useState('');
-  const adminFileInputRef = useRef(null);
+  const [docsError, setDocsError] = useState('');
 
   // PDF & Document Viewer Modal state
   const [viewingFilename, setViewingFilename] = useState(null);
@@ -351,8 +350,7 @@ function AdminPage({ onBackToChat }) {
 
   useEffect(() => {
     const handlePopState = () => {
-      const params = new URLSearchParams(window.location.search);
-      setActiveTab(params.get('tab') || 'overview');
+      setActiveTab(tabFromUrl());
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
@@ -382,13 +380,14 @@ function AdminPage({ onBackToChat }) {
     fetchAuditStatus();
 
     const statusTimer = setInterval(() => {
+      if (document.hidden) return;
       fetchSystemStatus();
       fetchDocuments();
       fetchDoraMetrics();
       fetchAllOAuthStatuses();
       fetchTeamMembers();
       fetchAuditStatus();
-    }, 10000);
+    }, 30000);
 
     return () => clearInterval(statusTimer);
   }, []);
@@ -484,20 +483,6 @@ function AdminPage({ onBackToChat }) {
       }
     } catch (err) {
       logger.error('Failed to fetch eval metrics', { err: err.message });
-    }
-  };
-
-  const handleStartPromptfoo = async () => {
-    setIsLaunchingPromptfoo(true);
-    setEvalActionMsg('🚀 Opening Promptfoo Managed Cloud Dashboard (https://www.promptfoo.app)...');
-    try {
-      window.open('https://www.promptfoo.app', '_blank');
-      setEvalActionMsg('Promptfoo Managed Cloud workspace opened!');
-    } catch (err) {
-      setEvalActionMsg('Failed to open: ' + err.message);
-    } finally {
-      setIsLaunchingPromptfoo(false);
-      setTimeout(() => setEvalActionMsg(''), 4000);
     }
   };
 
@@ -648,8 +633,11 @@ function AdminPage({ onBackToChat }) {
     try {
       const res = await fetch(apiUrl('/admin/documents'));
       const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `the server answered ${res.status}`);
       setDocuments(data.documents || []);
+      setDocsError('');
     } catch (err) {
+      setDocsError(err.message);
       logger.error('Failed to fetch documents', { err: err.message });
     } finally {
       setLoadingDocs(false);
@@ -979,73 +967,6 @@ function AdminPage({ onBackToChat }) {
     }
   };
 
-  const handleAdminFileUpload = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setIsUploadingDoc(true);
-    setUploadDocStatus(`⏳ Ingesting & embedding "${file.name}"...`);
-    try {
-      const formData = new FormData();
-      formData.append('file', file);
-      formData.append('pdf', file);
-      const res = await fetch(apiUrl('/rag/upload'), {
-        method: 'POST',
-        body: formData,
-      });
-      const data = await res.json();
-
-      if (res.status === 202 && data.mode === 'temporal' && data.workflowId) {
-        setUploadDocStatus(`⏳ Ingesting "${file.name}" via Temporal Durable Workflow...`);
-        const workflowId = data.workflowId;
-        let attempts = 0;
-        const interval = setInterval(async () => {
-          attempts += 1;
-          try {
-            const pollRes = await fetch(apiUrl(`/rag/workflows/${workflowId}`));
-            if (pollRes.ok) {
-              const pollData = await pollRes.json();
-              if (pollData.status === 'COMPLETED') {
-                clearInterval(interval);
-                setUploadDocStatus(`✅ "${file.name}" successfully indexed into taskflow_ai DB!`);
-                await fetchDocuments();
-                setIsUploadingDoc(false);
-                setTimeout(() => setUploadDocStatus(''), 5000);
-              } else if (pollData.status === 'FAILED') {
-                clearInterval(interval);
-                setUploadDocStatus(`❌ Temporal ingestion failed for "${file.name}"`);
-                setIsUploadingDoc(false);
-                setTimeout(() => setUploadDocStatus(''), 5000);
-              }
-            }
-          } catch (err) {
-            logger.warn('Workflow polling warning', { err: err.message });
-          }
-          if (attempts > 30) {
-            clearInterval(interval);
-            setUploadDocStatus(`✅ "${file.name}" indexed into vector store!`);
-            await fetchDocuments();
-            setIsUploadingDoc(false);
-            setTimeout(() => setUploadDocStatus(''), 5000);
-          }
-        }, 1500);
-        return;
-      }
-
-      if (res.ok && (data.status === 'success' || data.success || (data.chunks && data.chunks > 0))) {
-        setUploadDocStatus(`✅ "${file.name}" successfully indexed into taskflow_ai DB (${data.chunks || 1} chunk(s))!`);
-        await fetchDocuments();
-      } else {
-        setUploadDocStatus(`❌ Upload failed: ${data.error || data.details || 'Unknown error'}`);
-      }
-    } catch (err) {
-      setUploadDocStatus(`❌ Upload error: ${err.message}`);
-    } finally {
-      setIsUploadingDoc(false);
-      if (adminFileInputRef.current) adminFileInputRef.current.value = '';
-      setTimeout(() => setUploadDocStatus(''), 6000);
-    }
-  };
-
   const handleViewChunks = async (filename) => {
     setViewingFilename(filename);
     setLoadingChunks(true);
@@ -1158,6 +1079,7 @@ function AdminPage({ onBackToChat }) {
     });
     setAliasTagInput('');
     setEditingMember(null);
+    setMemberError('');
     setShowAddMemberModal(true);
   };
 
@@ -1177,6 +1099,7 @@ function AdminPage({ onBackToChat }) {
       tenureMonths: member.tenureMonths ?? null,
     });
     setAliasTagInput('');
+    setMemberError('');
     setShowAddMemberModal(true);
   };
 
@@ -1202,6 +1125,7 @@ function AdminPage({ onBackToChat }) {
   const handleSaveMember = async (e) => {
     e.preventDefault();
     setIsSavingMember(true);
+    setMemberError('');
     try {
       const payload = {
         ...memberForm,
@@ -1219,12 +1143,12 @@ function AdminPage({ onBackToChat }) {
         body: JSON.stringify(payload),
       });
 
-      if (res.ok) {
-        setShowAddMemberModal(false);
-        fetchTeamMembers();
-      }
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `the server answered ${res.status}`);
+      setShowAddMemberModal(false);
+      fetchTeamMembers();
     } catch (err) {
       logger.error('Failed to save team member', { err: err.message });
+      setMemberError(`Not saved: ${err.message}`);
     } finally {
       setIsSavingMember(false);
     }
@@ -1260,28 +1184,23 @@ function AdminPage({ onBackToChat }) {
   const handleMainTabChange = (mainTabId) => {
     if (mainTabId === 'overview') switchTab('overview');
     else if (mainTabId === 'people') switchTab('team');
-    else if (mainTabId === 'ai-platform') switchTab('settings');
+    else if (mainTabId === 'connections') switchTab('settings');
+    else if (mainTabId === 'documents') switchTab('storage');
     else if (mainTabId === 'operations') switchTab('services');
     else if (mainTabId === 'quality') switchTab('evaluation');
     else switchTab(mainTabId);
-  };
-
-  const handleSubTabChange = (subTabId) => {
-    switchTab(subTabId);
   };
 
   return (
     <AdminShell
       activeTab={activeTab}
       onTabChange={handleMainTabChange}
-      onSubTabChange={handleSubTabChange}
       onBackToChat={onBackToChat}
       systemStatus={systemStatus}
       doraMetrics={doraMetrics}
       adminSettings={adminSettings}
       documentsCount={documents.length}
       teamCount={teamMembers.length}
-      serviceCatalogCount={SERVICE_CATALOG.length}
       onTestAllConnections={handleTestAllConnections}
       isTestingConnections={isTestingAll}
       connTestStatus={connTestStatus}
@@ -1829,9 +1748,9 @@ function AdminPage({ onBackToChat }) {
           )}
           <div className="section-header">
             <div>
-              <h2>⚙️ Model Selection & Tools / MCP Setup</h2>
+              <h2>Connections</h2>
               <p className="section-subdesc">
-                Configure local LLM inference models, Jira, GitHub, and Notion credentials with zero-downtime hot-reloading (Persisted to PostgreSQL).
+                Connect Jira, GitHub, Notion, Google Calendar and Slack, and choose the local AI model.
               </p>
             </div>
             <div className="section-header-actions">
@@ -1878,115 +1797,6 @@ function AdminPage({ onBackToChat }) {
             <p className="loading-text">Loading settings from database...</p>
           ) : (
             <div className="settings-grid">
-              {/* Card 1: LLM Inference & Model Selection */}
-              <div className="settings-card card-llm">
-                <div className="settings-card-header">
-                  <div className="settings-card-title">
-                    <span className="settings-icon">🤖</span>
-                    <h3>LLM Model & Inference Provider</h3>
-                  </div>
-                  <button
-                    className="test-conn-btn"
-                    onClick={() => handleTestConnection('ollama')}
-                    disabled={connTestStatus.ollama?.loading}
-                  >
-                    {connTestStatus.ollama?.loading ? 'Pinging...' : '🧪 Test Ollama'}
-                  </button>
-                </div>
-
-                <div className="settings-form">
-                  <div className="form-group">
-                    <label>Default Inference Provider</label>
-                    <div className="provider-toggle-group">
-                      {['ollama', 'openai', 'anthropic', 'google'].map((p) => (
-                        <button
-                          key={p}
-                          type="button"
-                          className={`provider-btn ${adminSettings?.llm?.defaultProvider === p ? 'active' : ''}`}
-                          onClick={() => updateLlmField('defaultProvider', p)}
-                        >
-                          {p === 'ollama' ? '🦙 Ollama (Local)' : p === 'openai' ? '🟢 OpenAI' : p === 'anthropic' ? '🟠 Anthropic' : '🔵 Google'}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="form-row">
-                    <div className="form-group flex-1">
-                      <label>Default Model Name</label>
-                      <input
-                        type="text"
-                        className="settings-input"
-                        value={adminSettings?.llm?.defaultModel || ''}
-                        onChange={(e) => updateLlmField('defaultModel', e.target.value)}
-                        placeholder={DEFAULT_CHAT_MODEL}
-                      />
-                      <div style={{ marginTop: '0.4rem', display: 'flex', flexWrap: 'wrap', gap: '0.35rem', alignItems: 'center' }}>
-                        <span style={{ fontSize: '0.75rem', color: 'var(--text-muted, #888)' }}>Presets:</span>
-                        {(adminSettings?.llm?.availableModels?.length
-                          ? adminSettings.llm.availableModels
-                          : [DEFAULT_CHAT_MODEL]
-                        ).map((m) => (
-                          <button
-                            key={m}
-                            type="button"
-                            onClick={() => updateLlmField('defaultModel', m)}
-                            style={{
-                              fontSize: '0.72rem',
-                              padding: '2px 8px',
-                              borderRadius: '12px',
-                              border: adminSettings?.llm?.defaultModel === m ? '1px solid #3b82f6' : '1px solid rgba(255,255,255,0.15)',
-                              background: adminSettings?.llm?.defaultModel === m ? 'rgba(59, 130, 246, 0.2)' : 'rgba(255,255,255,0.05)',
-                              color: adminSettings?.llm?.defaultModel === m ? '#60a5fa' : 'inherit',
-                              cursor: 'pointer',
-                            }}
-                          >
-                            {m}
-                          </button>
-                        ))}
-                      </div>
-                      <span className="input-hint" style={{ marginTop: '0.3rem', display: 'block', fontSize: '0.75rem' }}>
-                        Manual pull required before first use: <code>ollama pull {adminSettings?.llm?.defaultModel || DEFAULT_CHAT_MODEL}</code>
-                      </span>
-                    </div>
-                    <div className="form-group flex-1">
-                      <label>Inference Temperature</label>
-                      <input
-                        type="number"
-                        step="0.05"
-                        min="0"
-                        max="1"
-                        className="settings-input"
-                        value={adminSettings?.llm?.temperature ?? 0.2}
-                        onChange={(e) => updateLlmField('temperature', parseFloat(e.target.value))}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="form-group">
-                    <label>Ollama Base URL</label>
-                    <input
-                      type="text"
-                      className="settings-input"
-                      value={adminSettings?.llm?.ollama?.baseUrl || ''}
-                      onChange={(e) => updateNestedLlmField('ollama', 'baseUrl', e.target.value)}
-                      placeholder="http://localhost:11434"
-                    />
-                    <span className="input-hint">
-                      For Docker on macOS/Linux: <code style={{ cursor: 'pointer', textDecoration: 'underline' }} onClick={() => updateNestedLlmField('ollama', 'baseUrl', 'http://host.docker.internal:11434')} title="Click to apply">http://host.docker.internal:11434</code> (click to set)
-                    </span>
-                  </div>
-
-                  {connTestStatus.ollama && (
-                    <div className={`conn-status-badge ${connTestStatus.ollama.success ? 'badge-online' : 'badge-offline'}`}>
-                      {connTestStatus.ollama.success ? '✅ ' : '❌ '}
-                      {connTestStatus.ollama.message}
-                      {connTestStatus.ollama.latencyMs ? ` (${connTestStatus.ollama.latencyMs}ms)` : ''}
-                    </div>
-                  )}
-                </div>
-              </div>
-
               {/* Card 2: Tools & MCP Connectors (Jira, GitHub, Notion) */}
               <div className="settings-card card-tools">
                 <div className="settings-card-header">
@@ -2465,6 +2275,106 @@ function AdminPage({ onBackToChat }) {
                   </div>
                 </div>
               </div>
+
+              {/* Card 1: LLM Inference & Model Selection */}
+              <div className="settings-card card-llm">
+                <div className="settings-card-header">
+                  <div className="settings-card-title">
+                    <span className="settings-icon">🤖</span>
+                    <h3>Local AI model (Ollama)</h3>
+                  </div>
+                  <button
+                    className="test-conn-btn"
+                    onClick={() => handleTestConnection('ollama')}
+                    disabled={connTestStatus.ollama?.loading}
+                  >
+                    {connTestStatus.ollama?.loading ? 'Pinging...' : '🧪 Test Ollama'}
+                  </button>
+                </div>
+
+                <div className="settings-form">
+                  {adminSettings?.llm?.defaultProvider && adminSettings.llm.defaultProvider !== 'ollama' && (
+                    <div className="conn-status-badge badge-offline">
+                      The saved provider is {adminSettings.llm.defaultProvider}. This app runs on Ollama only.{' '}
+                      <button type="button" className="test-conn-btn" onClick={() => updateLlmField('defaultProvider', 'ollama')}>Use Ollama</button>
+                    </div>
+                  )}
+
+                  <div className="form-row">
+                    <div className="form-group flex-1">
+                      <label>Default Model Name</label>
+                      <input
+                        type="text"
+                        className="settings-input"
+                        value={adminSettings?.llm?.defaultModel || ''}
+                        onChange={(e) => updateLlmField('defaultModel', e.target.value)}
+                        placeholder={DEFAULT_CHAT_MODEL}
+                      />
+                      <div style={{ marginTop: '0.4rem', display: 'flex', flexWrap: 'wrap', gap: '0.35rem', alignItems: 'center' }}>
+                        <span style={{ fontSize: '0.75rem', color: 'var(--text-muted, #888)' }}>Presets:</span>
+                        {(adminSettings?.llm?.availableModels?.length
+                          ? adminSettings.llm.availableModels
+                          : [DEFAULT_CHAT_MODEL]
+                        ).map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => updateLlmField('defaultModel', m)}
+                            style={{
+                              fontSize: '0.72rem',
+                              padding: '2px 8px',
+                              borderRadius: '12px',
+                              border: adminSettings?.llm?.defaultModel === m ? '1px solid #3b82f6' : '1px solid rgba(255,255,255,0.15)',
+                              background: adminSettings?.llm?.defaultModel === m ? 'rgba(59, 130, 246, 0.2)' : 'rgba(255,255,255,0.05)',
+                              color: adminSettings?.llm?.defaultModel === m ? '#60a5fa' : 'inherit',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {m}
+                          </button>
+                        ))}
+                      </div>
+                      <span className="input-hint" style={{ marginTop: '0.3rem', display: 'block', fontSize: '0.75rem' }}>
+                        Manual pull required before first use: <code>ollama pull {adminSettings?.llm?.defaultModel || DEFAULT_CHAT_MODEL}</code>
+                      </span>
+                    </div>
+                    <div className="form-group flex-1">
+                      <label>Inference Temperature</label>
+                      <input
+                        type="number"
+                        step="0.05"
+                        min="0"
+                        max="1"
+                        className="settings-input"
+                        value={adminSettings?.llm?.temperature ?? 0.2}
+                        onChange={(e) => updateLlmField('temperature', parseFloat(e.target.value))}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="form-group">
+                    <label>Ollama Base URL</label>
+                    <input
+                      type="text"
+                      className="settings-input"
+                      value={adminSettings?.llm?.ollama?.baseUrl || ''}
+                      onChange={(e) => updateNestedLlmField('ollama', 'baseUrl', e.target.value)}
+                      placeholder="http://localhost:11434"
+                    />
+                    <span className="input-hint">
+                      For Docker on macOS/Linux: <code style={{ cursor: 'pointer', textDecoration: 'underline' }} onClick={() => updateNestedLlmField('ollama', 'baseUrl', 'http://host.docker.internal:11434')} title="Click to apply">http://host.docker.internal:11434</code> (click to set)
+                    </span>
+                  </div>
+
+                  {connTestStatus.ollama && (
+                    <div className={`conn-status-badge ${connTestStatus.ollama.success ? 'badge-online' : 'badge-offline'}`}>
+                      {connTestStatus.ollama.success ? '✅ ' : '❌ '}
+                      {connTestStatus.ollama.message}
+                      {connTestStatus.ollama.latencyMs ? ` (${connTestStatus.ollama.latencyMs}ms)` : ''}
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           )}
         </section>
@@ -2474,6 +2384,77 @@ function AdminPage({ onBackToChat }) {
         {activeTab === 'services' && (
           <section className="admin-section">
             <ServiceCatalog services={systemStatus?.services} />
+            <div className="native-grid">
+              {/* Module 2: GitHub Data Sync */}
+              <div className="native-card">
+                <div className="native-card-header">
+                  <h3>🔄 GitHub Sync & Cache</h3>
+                  <span className="pill-badge">
+                    {syncStatus?.postgresql?.count ?? 0} cached issues
+                  </span>
+                </div>
+                <div className="sync-control-body">
+                  <p className="sync-info">
+                    Repository: <strong>{[adminSettings?.mcp?.github?.owner, adminSettings?.mcp?.github?.repo].filter(Boolean).join('/') || 'Not set'}</strong>
+                  </p>
+                  {syncStatus?.postgresql?.lastSyncedAt && (
+                    <p className="sync-timestamp">
+                      Last Synced: {new Date(syncStatus.postgresql.lastSyncedAt).toLocaleString()}
+                    </p>
+                  )}
+                  {syncMessage && <div className="sync-status-banner">{syncMessage}</div>}
+                  <button
+                    className="trigger-sync-btn"
+                    onClick={handleManualSync}
+                    disabled={isSyncing}
+                  >
+                    {isSyncing ? '⏳ Syncing GitHub Issues...' : '🔄 Trigger Manual GitHub Sync'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Module 3: Infrastructure Uptime & Ollama */}
+              <div className="native-card">
+                <div className="native-card-header">
+                  <h3>⚡ Infrastructure & Ollama</h3>
+                  <span className="pill-badge status-healthy">100% LOCAL</span>
+                </div>
+                <div className="status-list">
+                  <div className="status-item">
+                    <span className="status-label">System Uptime</span>
+                    <span className="status-val">{formatUptime(systemStatus?.uptimeSeconds)}</span>
+                  </div>
+                  <div className="status-item">
+                    <span className="status-label">Ollama Provider</span>
+                    <span className="status-val">
+                      {systemStatus?.ollama?.defaultModel || DEFAULT_CHAT_MODEL} (Port 11434)
+                    </span>
+                  </div>
+                  <div className="status-item">
+                    <span className="status-label">Primary DB (5432)</span>
+                    <span className="status-val">
+                      {storageCheckText(systemStatus?.health?.details?.database, 'PostgreSQL 16')}
+                    </span>
+                  </div>
+                  <div className="status-item">
+                    <span className="status-label">Analytics DB (5433)</span>
+                    <span className="status-val">
+                      {storageCheckText(systemStatus?.health?.details?.analyticsDb, 'Langfuse DB')}
+                    </span>
+                  </div>
+                  <div className="status-item">
+                    <span className="status-label">Vector Store</span>
+                    <span className="status-val">
+                      {systemStatus?.rag?.ready === true
+                        ? 'taskflow_ai HNSW (Ready)'
+                        : systemStatus?.rag?.ready === false
+                          ? 'taskflow_ai HNSW (Not ready)'
+                          : 'taskflow_ai HNSW (Not checked)'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
           </section>
         )}
 
@@ -2588,28 +2569,6 @@ function AdminPage({ onBackToChat }) {
                   title="Open Central Langfuse Observability & Evaluation Hub"
                 >
                   📊 Langfuse Analytics ↗
-                </a>
-                <a
-                  href="https://www.promptfoo.app"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="promptfoo-cloud-btn"
-                  title="Open Promptfoo Managed Cloud & Security Hub"
-                  style={{
-                    padding: '8px 12px',
-                    backgroundColor: 'rgba(236, 72, 153, 0.15)',
-                    color: '#f472b6',
-                    border: '1px solid #ec4899',
-                    borderRadius: '6px',
-                    fontSize: '13px',
-                    fontWeight: '600',
-                    textDecoration: 'none',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                  }}
-                >
-                  🛡️ Promptfoo Cloud ↗
                 </a>
               </div>
             </div>
@@ -2780,230 +2739,14 @@ function AdminPage({ onBackToChat }) {
         {/* TAB 5: NATIVE STORAGE & RAG MANAGEMENT */}
         {activeTab === 'storage' && (
           <section className="admin-section">
-            <div className="section-header">
-              <div>
-                <h2>🛠️ Native Storage, Vector Store & Database Sync</h2>
-                <p className="section-subdesc">Inspect vector document chunks, trigger GitHub issue cache sync, and inspect PostgreSQL database health.</p>
-              </div>
-              <span className="section-badge">System Status</span>
-            </div>
-
-            <div className="native-grid">
-              {/* Module 1: RAG Document Management */}
-              <div className="native-card">
-                <div className="native-card-header">
-                  <div>
-                    <h3>📄 RAG Vector Store Management</h3>
-                    <span className="native-subdesc" style={{ fontSize: '12px', color: '#94a3b8', display: 'block', marginTop: '2px' }}>
-                      Ingest PDFs, Markdown (.md), Plain Text (.txt), CSV/Sheets, or Images (.png, .jpg) into PostgreSQL taskflow_ai vector store
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <button
-                      type="button"
-                      className="admin-refresh-docs-btn"
-                      onClick={() => fetchDocuments()}
-                      disabled={loadingDocs}
-                      title="Refresh Document List"
-                      style={{
-                        padding: '6px 12px',
-                        backgroundColor: '#1e293b',
-                        color: '#38bdf8',
-                        border: '1px solid #334155',
-                        borderRadius: '6px',
-                        fontSize: '12px',
-                        fontWeight: '600',
-                        cursor: loadingDocs ? 'not-allowed' : 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '4px',
-                        transition: 'all 0.15s ease',
-                      }}
-                    >
-                      {loadingDocs ? '⏳' : '🔄'} Refresh
-                    </button>
-                    <button
-                      type="button"
-                      className="admin-upload-pdf-btn"
-                      onClick={() => adminFileInputRef.current?.click()}
-                      disabled={isUploadingDoc}
-                      title="Upload PDF, Markdown, Text, CSV, or Image document into Vector DB"
-                      style={{
-                        padding: '6px 14px',
-                        backgroundColor: '#0284c7',
-                        color: '#ffffff',
-                        border: '1px solid #38bdf8',
-                        borderRadius: '6px',
-                        fontSize: '12px',
-                        fontWeight: '600',
-                        cursor: isUploadingDoc ? 'not-allowed' : 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        transition: 'all 0.15s ease',
-                      }}
-                    >
-                      {isUploadingDoc ? '⏳ Ingesting...' : '+ Upload Document'}
-                    </button>
-                    <input
-                      type="file"
-                      ref={adminFileInputRef}
-                      onChange={handleAdminFileUpload}
-                      accept="application/pdf,.pdf,.md,.markdown,.txt,.csv,.tsv,.json,.docx,.png,.jpg,.jpeg,.webp"
-                      style={{ display: 'none' }}
-                    />
-                    <span className="pill-badge">{documents.length} Document(s)</span>
-                  </div>
-                </div>
-
-                {uploadDocStatus && (
-                  <div
-                    className="admin-upload-toast"
-                    style={{
-                      margin: '10px 16px',
-                      padding: '8px 12px',
-                      borderRadius: '6px',
-                      fontSize: '12px',
-                      fontWeight: '500',
-                      backgroundColor: uploadDocStatus.startsWith('❌') ? 'rgba(239, 68, 68, 0.15)' : 'rgba(16, 185, 129, 0.15)',
-                      color: uploadDocStatus.startsWith('❌') ? '#fca5a5' : '#6ee7b7',
-                      border: `1px solid ${uploadDocStatus.startsWith('❌') ? '#ef4444' : '#10b981'}`,
-                    }}
-                  >
-                    {uploadDocStatus}
-                  </div>
-                )}
-                <div className="doc-list-container">
-                  {loadingDocs ? (
-                    <p className="loading-text">Loading vector documents...</p>
-                  ) : documents.length === 0 ? (
-                    <div className="empty-docs-box" style={{ padding: '24px', textAlign: 'center', color: '#94a3b8' }}>
-                      <p className="empty-text" style={{ margin: '0 0 10px 0', fontSize: '13px' }}>No documents found in taskflow_ai vector store.</p>
-                      <button
-                        type="button"
-                        onClick={() => fetchDocuments()}
-                        style={{
-                          padding: '6px 14px',
-                          backgroundColor: '#1e293b',
-                          color: '#38bdf8',
-                          border: '1px solid #334155',
-                          borderRadius: '6px',
-                          fontSize: '12px',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        🔄 Reload Vector Store
-                      </button>
-                    </div>
-                  ) : (
-                    documents.map((doc, idx) => (
-                      <div
-                        key={doc.id || idx}
-                        className="doc-list-item clickable-doc-item"
-                        onClick={() => handleViewChunks(doc.filename)}
-                        title="Click to view extracted document text & vector chunks"
-                      >
-                        <div className="doc-meta">
-                          <span className="doc-name">📄 {doc.filename}</span>
-                          <span className="doc-chunks">{doc.chunkCount || 1} chunk(s)</span>
-                        </div>
-                        <div className="doc-actions">
-                          <button
-                            type="button"
-                            className="view-chunks-btn"
-                            title="View Extracted Document Text & Chunks"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleViewChunks(doc.filename);
-                            }}
-                          >
-                            🔍 View
-                          </button>
-                          <button
-                            type="button"
-                            className="delete-doc-btn"
-                            onClick={(e) => handleDeleteDocument(e, doc.filename)}
-                            title="Delete Document Vector Chunks"
-                          >
-                            🗑️ Delete
-                          </button>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-
-              {/* Module 2: GitHub Data Sync */}
-              <div className="native-card">
-                <div className="native-card-header">
-                  <h3>🔄 GitHub Sync & Cache</h3>
-                  <span className="pill-badge">
-                    {syncStatus?.postgresql?.count ?? 0} cached issues
-                  </span>
-                </div>
-                <div className="sync-control-body">
-                  <p className="sync-info">
-                    Repository: <strong>logsv/em-taskflow-ai</strong>
-                  </p>
-                  {syncStatus?.postgresql?.lastSyncedAt && (
-                    <p className="sync-timestamp">
-                      Last Synced: {new Date(syncStatus.postgresql.lastSyncedAt).toLocaleString()}
-                    </p>
-                  )}
-                  {syncMessage && <div className="sync-status-banner">{syncMessage}</div>}
-                  <button
-                    className="trigger-sync-btn"
-                    onClick={handleManualSync}
-                    disabled={isSyncing}
-                  >
-                    {isSyncing ? '⏳ Syncing GitHub Issues...' : '🔄 Trigger Manual GitHub Sync'}
-                  </button>
-                </div>
-              </div>
-
-              {/* Module 3: Infrastructure Uptime & Ollama */}
-              <div className="native-card">
-                <div className="native-card-header">
-                  <h3>⚡ Infrastructure & Ollama</h3>
-                  <span className="pill-badge status-healthy">100% LOCAL</span>
-                </div>
-                <div className="status-list">
-                  <div className="status-item">
-                    <span className="status-label">System Uptime</span>
-                    <span className="status-val">{formatUptime(systemStatus?.uptimeSeconds)}</span>
-                  </div>
-                  <div className="status-item">
-                    <span className="status-label">Ollama Provider</span>
-                    <span className="status-val">
-                      {systemStatus?.ollama?.defaultModel || DEFAULT_CHAT_MODEL} (Port 11434)
-                    </span>
-                  </div>
-                  <div className="status-item">
-                    <span className="status-label">Primary DB (5432)</span>
-                    <span className="status-val">
-                      {storageCheckText(systemStatus?.health?.details?.database, 'PostgreSQL 16')}
-                    </span>
-                  </div>
-                  <div className="status-item">
-                    <span className="status-label">Analytics DB (5433)</span>
-                    <span className="status-val">
-                      {storageCheckText(systemStatus?.health?.details?.analyticsDb, 'Langfuse DB')}
-                    </span>
-                  </div>
-                  <div className="status-item">
-                    <span className="status-label">Vector Store</span>
-                    <span className="status-val">
-                      {systemStatus?.rag?.ready === true
-                        ? 'taskflow_ai HNSW (Ready)'
-                        : systemStatus?.rag?.ready === false
-                          ? 'taskflow_ai HNSW (Not ready)'
-                          : 'taskflow_ai HNSW (Not checked)'}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
+            <DocumentsPanel
+              documents={documents}
+              loading={loadingDocs}
+              error={docsError}
+              onRefresh={fetchDocuments}
+              onView={handleViewChunks}
+              onDelete={handleDeleteDocument}
+            />
           </section>
         )}
       </div>
@@ -3143,7 +2886,7 @@ function AdminPage({ onBackToChat }) {
 
       {/* Add / Edit Team Member Modal */}
       {showAddMemberModal && (
-        <div className="chunks-modal-overlay" onClick={() => setShowAddMemberModal(false)}>
+        <div className="modal-overlay" onClick={() => setShowAddMemberModal(false)}>
           <div className="chunks-modal-card team-edit-modal enterprise-modal" onClick={(e) => e.stopPropagation()}>
             <div className="chunks-modal-header">
               <div className="modal-title-group">
@@ -3228,7 +2971,7 @@ function AdminPage({ onBackToChat }) {
                     value={memberForm.currentLevel}
                     onChange={(e) => setMemberForm({ ...memberForm, currentLevel: e.target.value })}
                   >
-                    {!formLevel(editingMember?.currentLevel) && <option value="">Not set</option>}
+                    <option value="">Not set</option>
                     <option value="L3_JUNIOR">L3 Junior Engineer</option>
                     <option value="L4_MID">L4 Mid-Level Engineer</option>
                     <option value="L5_SENIOR">L5 Senior Engineer</option>
@@ -3246,7 +2989,7 @@ function AdminPage({ onBackToChat }) {
                     value={memberForm.targetLevel}
                     onChange={(e) => setMemberForm({ ...memberForm, targetLevel: e.target.value })}
                   >
-                    {!formLevel(editingMember?.targetLevel) && <option value="">Not set</option>}
+                    <option value="">Not set</option>
                     <option value="L4_MID">L4 Mid-Level Engineer</option>
                     <option value="L5_SENIOR">L5 Senior Engineer</option>
                     <option value="L6_STAFF">L6 Staff Engineer</option>
@@ -3346,6 +3089,7 @@ function AdminPage({ onBackToChat }) {
                 <small className="form-hint">The LangGraph multi-agent supervisor and DORA analyzer resolve any of these nicknames directly to this engineer.</small>
               </div>
 
+              {memberError && <div className="modal-error" role="alert">{memberError}</div>}
               <div className="modal-form-actions">
                 <button
                   type="button"
