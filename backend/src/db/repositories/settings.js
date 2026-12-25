@@ -3,6 +3,7 @@
  * Methods are mixed into DatabaseService (src/db/postgres.js); `this` is the service.
  */
 import { warn } from '../../utils/logger.js';
+import { notifyCredentialChange, SETTINGS_KEY } from './connectionChanges.js';
 
 export class SettingsRepository {
   async getAppSetting(key, defaultValue = null) {
@@ -50,6 +51,7 @@ export class SettingsRepository {
         );
         saved.push(res.rows[0]);
       }
+      await notifyCredentialChange(client, SETTINGS_KEY);
       return saved;
     });
     for (const row of rows) this.inMemoryAppSettings[row.key] = row;

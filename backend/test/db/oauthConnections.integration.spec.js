@@ -6,7 +6,8 @@
 import pg from 'pg';
 import sinon from 'sinon';
 import db from '../../src/db/postgres.js';
-import { config } from '../../src/config.js';
+import { config, getDatabaseConfig } from '../../src/config.js';
+import { listenForCredentialChanges, notifyCredentialChange } from '../../src/db/repositories/connectionChanges.js';
 import { runMigrations } from '../../src/db/migrator.js';
 import { oauthStore, resetOAuthStoreForTests } from '../../src/mcp/oauthStore.js';
 import { isTokenExpired } from '../../src/mcp/oauthShared.js';
@@ -66,6 +67,24 @@ describe('OAuth connection storage (integration)', () => {
     if (saved) {
       db.pool = saved.pool;
       db.initialized = saved.initialized;
+    }
+  });
+
+  it('reports changes made by another process, and only those', async () => {
+    const other = new pg.Client({ connectionString: getDatabaseConfig().url });
+    await other.connect();
+    const changes = [];
+    let stop;
+    try {
+      await new Promise((resolve) => { stop = listenForCredentialChanges({ onChange: (key) => changes.push(key), onConnect: resolve }); });
+      await notifyCredentialChange(other, 'own-change');
+      await notifyCredentialChange(other, 'github', 'another-process');
+      const deadline = Date.now() + 3000;
+      while (changes.length === 0 && Date.now() < deadline) await new Promise((r) => { setTimeout(r, 20); });
+      expect(changes).toEqual(['github']);
+    } finally {
+      await stop();
+      await other.end();
     }
   });
 
