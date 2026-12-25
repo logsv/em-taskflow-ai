@@ -81,6 +81,11 @@ export function AdminShell({
       href: 'http://127.0.0.1:3001',
     },
     {
+      label: 'Axiom Logs ↗',
+      icon: '📜',
+      href: 'https://app.axiom.co',
+    },
+    {
       label: 'Temporal Workflows ↗',
       icon: '⏳',
       href: 'http://127.0.0.1:8233',

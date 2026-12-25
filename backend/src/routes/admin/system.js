@@ -49,6 +49,19 @@ async function probeService(targetUrl, timeoutMs = 600) {
   });
 }
 
+/** Whether this process ships its logs to Axiom. Never includes the token; delivery is not checked. */
+function axiomService({ AXIOM_TOKEN, AXIOM_DATASET } = process.env) {
+  const configured = Boolean(AXIOM_TOKEN && AXIOM_DATASET);
+  return {
+    url: 'https://app.axiom.co',
+    name: 'Axiom Logs',
+    description: 'Backend, worker and Python AI service logs',
+    isCloud: true,
+    status: configured ? 'configured' : 'not_configured',
+    dataset: configured ? AXIOM_DATASET : null,
+  };
+}
+
 // System Status Overview with live service probing
 router.get('/system-status', async (req, res) => {
   try {
@@ -61,6 +74,7 @@ router.get('/system-status', async (req, res) => {
       promptfoo: { url: 'https://www.promptfoo.app', probeUrl: 'https://www.promptfoo.app', name: 'Promptfoo Managed Cloud', description: 'Promptfoo Managed Cloud & Evaluation Hub (emtaskflow-ai)', isCloud: true, status: 'not_checked' },
       temporal: { url: 'http://localhost:8233', probeUrl: 'http://temporal-ui:8080', name: 'Temporal Web UI', description: 'Durable Workflow Execution Dashboard' },
       adminer: { url: 'http://localhost:8080', probeUrl: 'http://adminer:8080', name: 'Adminer DB Manager', description: 'PostgreSQL Database Explorer' },
+      axiom: axiomService(),
     };
 
     // Probe status concurrently (trying internal container URL first, then external host URL)
@@ -68,7 +82,7 @@ router.get('/system-status', async (req, res) => {
       Object.keys(services).map(async (key) => {
         if (services[key].isCloud) {
           // External SaaS: not probed from here, so its status is not claimed.
-          services[key].status = 'not_checked';
+          services[key].status = services[key].status || 'not_checked';
           return;
         }
         let status = await probeService(services[key].probeUrl);

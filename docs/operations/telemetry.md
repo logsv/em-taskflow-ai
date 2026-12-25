@@ -41,6 +41,7 @@ The backend, the worker and the Python AI service always log JSON to stdout. Whe
 - Set them in the root `.env` for Docker Compose, and in `backend/.env` for `npm start`.
 - Client IP fields, credential fields (such as `Authorization`) and URL query strings are removed before a line is sent. Other log text is sent as is.
 - Filter by service with the `service` field: `em-taskflow-backend` (API and worker) or `em-taskflow-python-ai`.
+- **Admin → Operations** links to Axiom and shows whether the backend has both variables. It does not check that logs arrive.
 - If Axiom is unreachable, those lines are missing in Axiom but remain on stdout. Requests are not affected.
 
 ---

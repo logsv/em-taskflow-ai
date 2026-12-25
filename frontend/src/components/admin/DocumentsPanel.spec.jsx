@@ -66,7 +66,9 @@ describe('Admin navigation', () => {
     expect(tabFromUrl('?tab=storage')).toBe('storage');
   });
 
-  it('links only to local services', () => {
-    for (const { url } of SERVICE_CATALOG) expect(new URL(url).hostname).toBe('127.0.0.1');
+  it('links only to local services, except the Axiom log collector', () => {
+    for (const { key, url } of SERVICE_CATALOG) {
+      expect(new URL(url).hostname).toBe(key === 'axiom' ? 'app.axiom.co' : '127.0.0.1');
+    }
   });
 });

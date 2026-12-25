@@ -223,6 +223,15 @@ export function SystemStatusDrawer({
               <span className="portal-arrow">↗</span>
             </a>
             <a
+              href="https://app.axiom.co"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="drawer-portal-link"
+            >
+              <span>📜 Axiom Logs</span>
+              <span className="portal-arrow">↗</span>
+            </a>
+            <a
               href="http://127.0.0.1:8233"
               target="_blank"
               rel="noopener noreferrer"

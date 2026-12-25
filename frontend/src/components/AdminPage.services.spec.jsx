@@ -36,6 +36,19 @@ describe('ServiceCatalog', () => {
     expect(screen.getByText('2 of 3 online')).toBeInTheDocument();
   });
 
+  it('says whether Axiom log shipping is set up, without claiming it is online', () => {
+    const { rerender } = render(<ServiceCatalog services={{ langfuse: { status: 'online' }, axiom: { status: 'configured', dataset: 'my-logs' } }} />);
+    const card = within(screen.getByTestId('service-axiom'));
+    expect(card.getByText('Log shipping set up · dataset my-logs')).toBeInTheDocument();
+    expect(card.queryByRole('img')).toBeNull();
+    expect(screen.getByText('1 of 1 online')).toBeInTheDocument();
+
+    rerender(<ServiceCatalog services={{ axiom: { status: 'not_configured', dataset: null } }} />);
+    expect(card.getByText(/^Not set up/)).toBeInTheDocument();
+    rerender(<ServiceCatalog services={undefined} />);
+    expect(card.queryByText(/set up/)).toBeNull();
+  });
+
   it('claims nothing before the probes answer', () => {
     const { container } = render(<ServiceCatalog services={undefined} />);
     expect(container.querySelector('.status-dot')).toBeNull();
