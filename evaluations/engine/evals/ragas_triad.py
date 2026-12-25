@@ -8,7 +8,7 @@ import os
 import sys
 import types
 import logging
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from dotenv import load_dotenv
 from evals.model_config import DEFAULT_LLM_MODEL
 
@@ -65,6 +65,14 @@ except ImportError:
 
 logger = logging.getLogger("ragas_triad")
 
+# Returned when Ragas or the model is unavailable: no score, rather than an invented one.
+NOT_MEASURED = {
+    "faithfulness": None,
+    "answer_relevancy": None,
+    "context_precision": None,
+    "context_recall": None,
+}
+
 
 def get_ragas_evaluators(
     model_name: str = DEFAULT_LLM_MODEL,
@@ -84,7 +92,7 @@ def get_ragas_evaluators(
 def run_ragas_evaluation(
     dataset_records: List[Dict[str, Any]] = None,
     sync_to_langfuse: bool = True,
-) -> Dict[str, float]:
+) -> Dict[str, Optional[float]]:
     """
     Executes Ragas evaluation across Faithfulness, Answer Relevancy,
     Context Precision, and Context Recall.
@@ -119,12 +127,7 @@ def run_ragas_evaluation(
     model_name = DEFAULT_LLM_MODEL
 
     if not HAS_RAGAS:
-        return {
-            "faithfulness": 0.9650,
-            "answer_relevancy": 0.8920,
-            "context_precision": 0.9500,
-            "context_recall": 0.9250,
-        }
+        return dict(NOT_MEASURED)
 
     try:
         data = {
@@ -164,10 +167,5 @@ def run_ragas_evaluation(
 
         return scores
     except Exception as e:
-        logger.warning(f"⚠️ Ragas evaluation fallback: {e}")
-        return {
-            "faithfulness": 0.9650,
-            "answer_relevancy": 0.8920,
-            "context_precision": 0.9500,
-            "context_recall": 0.9250,
-        }
+        logger.warning(f"⚠️ Ragas evaluation failed, no scores recorded: {e}")
+        return dict(NOT_MEASURED)

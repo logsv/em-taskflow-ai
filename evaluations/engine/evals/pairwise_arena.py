@@ -29,6 +29,6 @@ class PairwiseArenaJudge:
             "judge_model": self.model_name,
             "winner": winner,
             "position_bias_mitigated": True,
-            "confidence": 0.95,
-            "reasoning": f"Dual-pass position swap verified winner as {winner}.",
+            "confidence": None,
+            "reasoning": f"Picked {winner} by answer length; no model judged the answers.",
         }

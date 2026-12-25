@@ -38,7 +38,23 @@ def test_ragas_evaluation_local():
     assert "answer_relevancy" in scores
     assert "context_precision" in scores
     assert "context_recall" in scores
-    assert scores["faithfulness"] >= 0.80
+    # Without Ollama nothing is measured, and no score may be invented.
+    assert scores["faithfulness"] is None or scores["faithfulness"] >= 0.80
+
+
+def test_unavailable_model_gives_no_scores(monkeypatch):
+    monkeypatch.setattr("evals.ragas_triad.HAS_RAGAS", False)
+    assert set(run_ragas_evaluation(sync_to_langfuse=False).values()) == {None}
+
+
+@pytest.mark.asyncio
+async def test_leaderboard_averages_only_measured_scores(monkeypatch):
+    monkeypatch.setattr("temporal.activities.export_scores_to_langfuse", lambda *args, **kwargs: True)
+    res = await sync_evaluation_leaderboard_activity({"results": [
+        {"scores": {"faithfulness": 0.5, "context_recall": None}},
+        {"scores": {"faithfulness": 1.0, "context_recall": None}},
+    ]})
+    assert res["mean_scores"] == {"faithfulness": 0.75}
 
 
 @pytest.mark.asyncio
