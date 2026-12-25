@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import Sidebar, { plainText, deriveShortHeader } from './Sidebar';
 
@@ -37,5 +37,28 @@ describe('sidebar owner', () => {
     renderWith(null);
     expect(await screen.findByText('Signed in')).toBeInTheDocument();
     expect(screen.queryByText('Engineering Manager')).toBeNull();
+  });
+});
+
+describe('sidebar links', () => {
+  it.each([
+    ['Overview', '/'],
+    ['My Day', '/today'],
+    ['Action items', '/actions'],
+    ['Settings and tools', '/admin'],
+  ])('opens %s in a new tab', (name, path) => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, json: async () => ({}) });
+    render(<Sidebar isOpen setIsOpen={() => {}} />);
+    const link = screen.getByRole('link', { name: new RegExp(name) });
+    expect(link).toHaveAttribute('href', path);
+    expect(link).toHaveAttribute('target', '_blank');
+  });
+
+  it('keeps Quick actions in the current chat', () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, json: async () => ({}) });
+    const onOpenQuickActions = vi.fn();
+    render(<Sidebar isOpen setIsOpen={() => {}} onOpenQuickActions={onOpenQuickActions} />);
+    fireEvent.click(screen.getByRole('button', { name: /Quick actions/ }));
+    expect(onOpenQuickActions).toHaveBeenCalledOnce();
   });
 });

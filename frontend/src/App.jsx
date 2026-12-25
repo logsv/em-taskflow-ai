@@ -108,11 +108,6 @@ function App() {
     setCurrentView('actions');
   };
 
-  const navigateToToday = () => {
-    window.history.pushState({}, '', '/today');
-    setCurrentView('today');
-  };
-
   const navigateToPerson = (id) => {
     window.history.pushState({}, '', `/people/${encodeURIComponent(id)}`);
     setCurrentView('person');
@@ -410,10 +405,6 @@ function App() {
           onArchiveSession={handleArchiveSession}
           isOpen={sidebarOpen} 
           setIsOpen={setSidebarOpen} 
-          onOpenAdmin={navigateToAdmin}
-          onOpenActionHub={navigateToActionHub}
-          onOpenToday={navigateToToday}
-          onOpenSettings={() => setIsDevSettingsOpen(true)}
           onOpenQuickActions={() => setIsQuickActionsOpen(true)}
           onNewChat={handleNewChat}
         />
