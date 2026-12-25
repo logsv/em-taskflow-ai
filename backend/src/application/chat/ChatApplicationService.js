@@ -6,9 +6,12 @@ import preRouterRewriter from '../../services/preRouterRewriter.js';
 import episodicMemoryService from '../../services/episodicMemory.js';
 import sessionFactMatrixService, { SessionFactMatrixService } from '../../services/sessionFactMatrix.js';
 import threadSummaryService, { ThreadSummaryService, ACTIVE_WINDOW_MESSAGES } from '../../services/threadSummary.js';
+import { estimateTokens } from '../../services/threadContext.js';
 import { DEFAULT_CHAT_CONTEXT_TOKENS } from '../../llm/models.js';
 import { warn } from '../../utils/logger.js';
 import { swallow, background } from '../../core/safe.js';
+
+export { estimateTokens };
 
 /** Share of the model's context window the chat history may use; the rest is for the system
  * prompt, tool evidence and the answer. */
@@ -80,16 +83,19 @@ export class ChatApplicationService {
           .catch(swallow('application.chat.ChatApplicationService.threadSummary', { summary: null })),
       ])
       : [{}, { summary: null }];
-    const historyContext = optimizeChatHistory(existingMessages, ACTIVE_WINDOW_MESSAGES, HISTORY_TOKEN_BUDGET, contextMatrix, {
-      summary: threadSummary?.summary || null,
-    });
-
     // Tier 1: Non-invasive Coreference & Follow-Up Context Resolution
     const { rewrittenQuery, wasRewritten, entities: extractedEntities } = preRouterRewriter.resolveQuery(query, existingMessages);
     const queryToProcess = wasRewritten ? rewrittenQuery : query;
 
     // Tier 4: Episodic Memory Retrieval for past references outside active window (0 extra DB queries)
-    const episodicPastContext = await episodicMemoryService.retrieveRelevantPastContext(queryToProcess, ensuredThread?.id, 2, existingMessages).catch(swallow('application.chat.ChatApplicationService.processChat', []));
+    const recalled = await episodicMemoryService.retrieveRelevantPastContext(queryToProcess, ensuredThread?.id, 2, existingMessages, ACTIVE_WINDOW_MESSAGES).catch(swallow('application.chat.ChatApplicationService.processChat', []));
+
+    // The thread within its token budget. Each agent then takes only the part it needs
+    // (services/threadContext.js).
+    const historyContext = optimizeChatHistory(existingMessages, ACTIVE_WINDOW_MESSAGES, HISTORY_TOKEN_BUDGET, contextMatrix, {
+      summary: threadSummary?.summary || null,
+      recalled,
+    });
 
     // A question the last answer could not finish without more input (e.g. which engineer).
     // Only the immediately previous answer counts, so a pending request lasts one turn.
@@ -106,7 +112,6 @@ export class ChatApplicationService {
       history: historyContext,
       contextMatrix,
       entities: extractedEntities,
-      episodicContext: episodicPastContext,
       pendingRequest,
     });
 
@@ -338,14 +343,6 @@ export function condenseAssistantContent(content, recencyIndex, totalMessages) {
   return condensed;
 }
 
-/**
- * Rough token count for budgeting (about 4 characters per token for English text and markdown).
- * The local model's tokenizer is not available here; this errs slightly high for prose.
- */
-export function estimateTokens(text) {
-  return Math.ceil(String(text || '').length / 4);
-}
-
 function historyTokens(messages) {
   return messages.reduce((sum, msg) => sum + estimateTokens(typeof msg.content === 'string' ? msg.content : ''), 0);
 }
@@ -356,12 +353,14 @@ function historyTokens(messages) {
  * Keeps the latest `maxActiveTurns` messages (older assistant answers condensed). Earlier turns are
  * represented by one system message: the thread state, and the rolling summary when one exists
  * (else the recent earlier questions). Over budget, older assistant answers are shortened first,
- * then the oldest messages of the window are dropped; the last two messages are always kept.
+ * then the oldest messages of the window are dropped. The last two messages are always kept, the
+ * last answer shortened when it alone is over the budget.
  * @param {Array} messages thread messages, oldest first
  * @param {number} maxActiveTurns messages kept verbatim
  * @param {number} maxBudgetTokens token budget for everything returned
  * @param {Object} contextMatrix thread state (services/sessionFactMatrix.js)
- * @param {{ summary?: string|null }} memory rolling summary of earlier turns
+ * @param {{ summary?: string|null, recalled?: Array<{role: string, content: string}> }} memory rolling
+ *   summary of earlier turns, and older messages the question refers back to
  */
 export function optimizeChatHistory(messages = [], maxActiveTurns = 8, maxBudgetTokens = 625, contextMatrix = {}, memory = {}) {
   if (!Array.isArray(messages) || messages.length === 0) {
@@ -404,6 +403,12 @@ export function optimizeChatHistory(messages = [], maxActiveTurns = 8, maxBudget
     anchorSections.push(`[System Memory: Conversation Summary Anchor]\nPrior topics discussed in this session: ${keyTopics.join(' | ')}. (${olderMessages.length} earlier turns archived)`);
   }
 
+  const recalled = (Array.isArray(memory?.recalled) ? memory.recalled : [])
+    .map((m) => `${m.role === 'assistant' ? 'Assistant' : 'User'}: ${collapseDetailsAccordions(sanitizeMessagePayload(m.content)).replace(/\s+/g, ' ')}`);
+  if (recalled.length > 0) {
+    anchorSections.push(`[System Memory: Earlier In This Thread] (figures may be out of date)\n${recalled.join('\n')}`);
+  }
+
   const result = anchorSections.length > 0
     ? [{ role: 'system', content: anchorSections.join('\n\n') }, ...activeMessages]
     : [...activeMessages];
@@ -417,6 +422,12 @@ export function optimizeChatHistory(messages = [], maxActiveTurns = 8, maxBudget
   }
   while (historyTokens(result) > maxBudgetTokens && result.length - firstMessage > 2) {
     result.splice(firstMessage, 1);
+  }
+  const last = result[result.length - 1];
+  const over = historyTokens(result) - maxBudgetTokens;
+  if (over > 0 && last?.role === 'assistant') {
+    const keep = Math.max(280, (estimateTokens(last.content) - over) * 4 - 20);
+    if (keep < last.content.length) result[result.length - 1] = { ...last, content: `${last.content.slice(0, keep).trim()}... [Condensed]` };
   }
 
   return result;

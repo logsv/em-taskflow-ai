@@ -17,19 +17,26 @@ import { llmCall } from '../llm/gateway.js';
 import { extractFigures, verifyFigures } from '../pipeline/verifier.js';
 import { incCounter } from '../core/metrics.js';
 import { recordHandledError } from '../core/safe.js';
+import { DEFAULT_CHAT_CONTEXT_TOKENS } from '../llm/models.js';
 import { SUMMARY_AGENT_SYSTEM_PROMPT } from './prompts.js';
 
 /** Paths whose answer is assembled from several tools and gets one composed answer. */
 export const COMPOSED_PATHS = new Set(['capability-pipeline', 'integration-supervisor']);
 
-const MAX_EVIDENCE_CHARS = 12000;
+// The whole prompt must fit the model's window with room for the answer: Ollama cuts the start of a
+// longer prompt without an error, which dropped the first topics of multi-topic answers.
+const ANSWER_TOKENS = 1100;
+const FIXED_PROMPT_TOKENS = 450; // system prompt, section labels
+const CHARS_PER_TOKEN = 3; // tool data is JSON, links and tables, denser than prose
+const PROMPT_CHARS = (DEFAULT_CHAT_CONTEXT_TOKENS - ANSWER_TOKENS - FIXED_PROMPT_TOKENS) * CHARS_PER_TOKEN;
+const MAX_QUESTION_CHARS = 1200;
+const DRAFT_SHARE = 0.6;
 
 let testLlm = null;
 /** Test hook: the LLM call to use under NODE_ENV=test (null: summary agent skipped in tests). */
 export function setSummaryAgentLlmForTests(fn) {
   testLlm = fn || null;
 }
-const MAX_DRAFT_CHARS = 8000;
 
 export const SummarySchema = z.object({
   headline: z.string().min(1).max(160),
@@ -62,6 +69,41 @@ export function evidenceToTexts(evidence = []) {
   return (Array.isArray(evidence) ? evidence : []).map((e) => (typeof e === 'string' ? e : JSON.stringify(e))).filter(Boolean);
 }
 
+/** Shorten texts to a shared limit. Short ones keep their full length and leave the rest to the others. */
+export function fitTexts(texts, limit) {
+  const out = [...texts];
+  let left = limit;
+  const order = texts.map((t, i) => i).sort((a, b) => texts[a].length - texts[b].length);
+  order.forEach((i, n) => {
+    const share = Math.max(0, Math.floor(left / (order.length - n)));
+    if (out[i].length > share) out[i] = `${out[i].slice(0, share)}…(shortened)`;
+    left -= Math.min(texts[i].length, share);
+  });
+  return out;
+}
+
+const TOPIC_TITLES = { dora: 'DORA metrics', delivery: 'Delivery', sbi: 'SBI feedback', people: 'People', sprint: 'Sprint', retro: 'Retrospective', roadmap: 'Roadmap', okr: 'OKRs', sop: 'SOP compliance', critic: 'Report review' };
+
+/** Tool runs that produced a summary for the answer, and the ones that instead asked who is meant. */
+function splitEvidence(evidence) {
+  const items = (Array.isArray(evidence) ? evidence : []).filter((e) => e && typeof e === 'object' && e.domain && typeof e.data?.summary === 'string');
+  const asks = items.filter((e) => e.data.status === 'NEEDS_ENGINEER');
+  return { topics: items.filter((e) => !asks.includes(e)), asks };
+}
+
+/** The user message: every topic gets a fair share of the space, so none is cut off. */
+export function buildComposePrompt({ query, draft, evidence = [], topics = [], threadContext = '' }) {
+  const question = truncate(query, MAX_QUESTION_CHARS);
+  const space = PROMPT_CHARS - question.length - threadContext.length;
+  const drafts = topics.length > 1 ? topics.map((t) => t.data.summary) : [draft];
+  const fitted = fitTexts(drafts, Math.floor(space * DRAFT_SHARE));
+  const draftText = topics.length > 1 ? topics.map((t, i) => `## ${t.domain}\n${fitted[i]}`).join('\n\n') : fitted[0];
+  // The summary is already in the draft; sending it twice only uses up space.
+  const data = evidenceToTexts(evidence.map((e) => (e?.data?.summary ? { ...e, data: { ...e.data, summary: undefined }, provenance: undefined } : e)));
+  const evidenceText = fitTexts(data, space - draftText.length).join('\n');
+  return `${threadContext ? `${threadContext}\n\n` : ''}QUESTION:\n${question}\n\nDRAFT (from the domain tools):\n${draftText}\n\nEVIDENCE (structured tool data):\n${evidenceText}`;
+}
+
 const bullets = (title, items) => (items.length ? `\n\n**${title}**\n${items.map((i) => `- ${i}`).join('\n')}` : '');
 
 /** Render the structured answer as Markdown, then re-attach the preserved draft sections. */
@@ -69,6 +111,9 @@ export function renderSummary(value, preserved) {
   const parts = [`### ${value.headline.trim()}`];
   if (preserved.notices.length) parts.push(preserved.notices.join('\n'));
   parts.push(value.answer.trim());
+  for (const [domain, finding] of Object.entries(value.topics || {})) {
+    parts.push(`**${TOPIC_TITLES[domain] || domain}:** ${String(finding).trim()}`);
+  }
   let body = parts.join('\n\n');
   body += bullets('Key findings', value.key_findings);
   body += bullets('Risks', value.risks);
@@ -103,10 +148,11 @@ export function checkComposedFigures(answer, draft, evidenceTexts, decision, que
  * @param {string} args.draft the deterministic answer the path produced (domain-agent summaries)
  * @param {Array<object|string>} [args.evidence] tool runs / tool outputs the draft was built from
  * @param {object} args.decision mutated: decision.summaryAgent = { composed, reason, attempts? }
+ * @param {string} [args.threadContext] short context block for this flow (services/threadContext.js)
  * @param {Function} [args.llm] test seam (defaults to llmCall)
  * @returns {Promise<string>} the answer to show
  */
-export async function composeFinalAnswer({ query, draft, evidence = [], decision, llm }) {
+export async function composeFinalAnswer({ query, draft, evidence = [], decision, threadContext = '', llm }) {
   // Specs never reach a real model unless they inject one.
   const callLlm = llm || (process.env.NODE_ENV === 'test' ? testLlm : llmCall);
   const record = (composed, reason, extra = {}) => {
@@ -129,21 +175,31 @@ export async function composeFinalAnswer({ query, draft, evidence = [], decision
     return draft;
   }
 
+  const { topics, asks } = splitEvidence(evidence);
+  if (asks.length > 0 && topics.length === 0) {
+    // The answer is a question to the user; there is nothing to summarise.
+    record(false, 'asked_for_engineer');
+    return draft;
+  }
   const evidenceTexts = evidenceToTexts(evidence);
   const preserved = preservedSections(text);
   try {
     const res = await callLlm({
       task: 'compose',
-      schema: SummarySchema,
+      // One required field per topic: the model cannot leave out part of a multi-topic question.
+      schema: topics.length > 1
+        ? SummarySchema.extend({ topics: z.object(Object.fromEntries(topics.map((t) => [t.domain, z.string().min(1)]))) })
+        : SummarySchema,
+      maxTokens: ANSWER_TOKENS,
       messages: [
         { role: 'system', content: SUMMARY_AGENT_SYSTEM_PROMPT },
         {
           role: 'user',
-          content: `QUESTION:\n${query}\n\nDRAFT (from the domain tools):\n${truncate(text, MAX_DRAFT_CHARS)}\n\nEVIDENCE (structured tool data):\n${truncate(evidenceTexts.join('\n'), MAX_EVIDENCE_CHARS)}`,
+          content: buildComposePrompt({ query, draft: text, evidence: evidence.filter((e) => !asks.includes(e)), topics, threadContext }),
         },
       ],
     });
-    const answer = renderSummary(res.value, preserved);
+    const answer = [renderSummary(res.value, preserved), ...asks.map((a) => a.data.summary)].join('\n\n');
     const figures = checkComposedFigures(answer, text, evidenceTexts, decision, query);
     if (figures.length) {
       record(false, 'unsupported_figures', { unsupported: figures.slice(0, 8) });

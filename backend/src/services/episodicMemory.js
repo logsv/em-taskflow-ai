@@ -19,9 +19,10 @@ export class EpisodicMemoryService {
    * @param {string} threadId
    * @param {number} limit
    * @param {Array<Object>|null} existingMessages
+   * @param {number} activeWindow latest messages the prompt already has; only older ones are searched
    * @returns {Promise<Array<{ role: string, content: string, createdAt: string }>>}
    */
-  async retrieveRelevantPastContext(query = '', threadId = null, limit = 2, existingMessages = null) {
+  async retrieveRelevantPastContext(query = '', threadId = null, limit = 2, existingMessages = null, activeWindow = 6) {
     if (!query || query.trim().length < 5) {
       return [];
     }
@@ -44,11 +45,11 @@ export class EpisodicMemoryService {
         allMessages = await this.db.getThreadMessages(threadId, 50).catch(swallow('services.episodicMemory.retrieveRelevantPastContext', []));
       }
 
-      if (!Array.isArray(allMessages) || allMessages.length <= 6) {
+      if (!Array.isArray(allMessages) || allMessages.length <= activeWindow) {
         return [];
       }
 
-      const olderMessages = allMessages.slice(0, -6);
+      const olderMessages = allMessages.slice(0, -activeWindow);
       const queryTerms = q
         .replace(/[^a-zA-Z0-9\s]/g, ' ')
         .split(/\s+/)

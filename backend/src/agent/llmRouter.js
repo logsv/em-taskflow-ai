@@ -1,3 +1,4 @@
+import { threadContextFor } from '../services/threadContext.js';
 import { z as zv4 } from "zod/v4";
 import { llmCall } from "../llm/gateway.js";
 import { incCounter } from "../core/metrics.js";
@@ -413,8 +414,9 @@ const getRouterChain = () => ({
     const historyMessages = Array.isArray(options.messages) && options.messages.length > 0
       ? options.messages
       : (Array.isArray(options.history) ? options.history : []);
-    const priorContext = historyMessages.length > 0
-      ? `[Prior Conversation Context: ${historyMessages.slice(-2).map((m) => `${m.role || "speaker"}: ${String(m.content || "").slice(0, 120)}`).join(" | ")}]\n`
+    const threadContext = threadContextFor("planner", historyMessages, question);
+    const priorContext = threadContext
+      ? `${threadContext}\nUse the conversation only to see what the query refers to. A follow-up still needs live data: choose the domains for the topic it names, or for the last topic above when it names none.\n\n`
       : "";
 
     try {

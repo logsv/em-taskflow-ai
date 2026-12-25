@@ -17,6 +17,7 @@ import { hasKeyword } from "../utils/keywords.js";
 import { swallow, recordHandledError } from '../core/safe.js';
 import { classifyError } from '../core/errors.js';
 import { buildAttachmentContext } from './attachmentContext.js';
+import { threadContextFor, standaloneSearchQuery } from './threadContext.js';
 import { findEngineerName } from './preRouterRewriter.js';
 import { whichEngineerQuestion } from '../agent/baseAgent.js';
 
@@ -283,6 +284,7 @@ export class LangGraphAgentService {
       draft: result.answer || "",
       evidence: result.evidence || [],
       decision,
+      threadContext: threadContextFor("compose", options.messages, queryToRun),
     });
     const emResponse = { answer: finalAnswer || "No response generated." };
     const executionTime = Date.now() - startTime;
@@ -339,8 +341,8 @@ export class LangGraphAgentService {
     };
   }
 
-  async runRagOnlyPath(query, ragMode, decision) {
-    const ragResult = await this.tryRag(query, ragMode);
+  async runRagOnlyPath(query, ragMode, decision, options = {}) {
+    const ragResult = await this.tryRag(standaloneSearchQuery(query, options.messages), ragMode);
     const ragHit = Array.isArray(ragResult?.sources) && ragResult.sources.length > 0;
     decision.ragHit = ragHit;
     if (ragHit) {
@@ -368,7 +370,7 @@ export class LangGraphAgentService {
   /** An answer from closely related uploaded passages, or null. */
   async answerFromDocuments(query, routingPlan, decision, options) {
     if (!this.mayBeInDocuments(query, routingPlan, options)) return null;
-    const found = await this.tryRag(query, "baseline", { ...options, minSimilarity: RELATED_PASSAGE_SIMILARITY });
+    const found = await this.tryRag(standaloneSearchQuery(query, options.messages), "baseline", { ...options, minSimilarity: RELATED_PASSAGE_SIMILARITY });
     if (!found.sources?.length) return null;
     decision.ragHit = true;
     decision.selectedPath = "rag+llm";
@@ -433,7 +435,7 @@ export class LangGraphAgentService {
 
     if (isPureRagIntent) {
       if (this.ragEnabled) {
-        ragResult = await this.tryRag(query, decision.ragMode, options);
+        ragResult = await this.tryRag(standaloneSearchQuery(query, options.messages), decision.ragMode, options);
         decision.ragHit = Array.isArray(ragResult?.sources) && ragResult.sources.length > 0;
         if (decision.ragHit) {
           decision.selectedPath = "rag+llm";
@@ -467,8 +469,12 @@ export class LangGraphAgentService {
     // Integration-only plans (jira / github / notion / calendar / slack with no capability
     // domain) still need an LLM to choose MCP tool arguments: the supervisor handles those.
     if (decision.mcpReady && forceToolUse) {
+      const threadContext = threadContextFor("supervisor", options.messages, query);
       const supervisorResult = await executeAgentQuery(query, {
         ...options,
+        // Context only, never the thread's messages.
+        history: threadContext ? [{ role: "system", content: threadContext }] : [],
+        messages: [],
         threadId: options.threadId,
         routingPlan,
         maxIterations: 25,
@@ -496,7 +502,7 @@ export class LangGraphAgentService {
 
     // Step 2: Only probe RAG if allowed and workspace domains did not handle the query
     if (allowRag) {
-      ragResult = await this.tryRag(query, decision.ragMode, options);
+      ragResult = await this.tryRag(standaloneSearchQuery(query, options.messages), decision.ragMode, options);
       decision.ragHit = Array.isArray(ragResult?.sources) && ragResult.sources.length > 0;
       if (decision.ragHit) {
         decision.selectedPath = "rag+llm";
@@ -917,7 +923,7 @@ export class LangGraphAgentService {
   }
 
   async runLlmExecutor(query, options = {}) {
-    const { HumanMessage: HM, SystemMessage: SM, AIMessage: AM } = await import("@langchain/core/messages");
+    const { HumanMessage: HM, SystemMessage: SM } = await import("@langchain/core/messages");
     const llm = getChatModel();
     const callbacks = getTracerCallbacks(options);
     
@@ -927,17 +933,8 @@ export class LangGraphAgentService {
 
     const inputMessages = [];
 
-    if (Array.isArray(options.messages) && options.messages.length > 0) {
-      for (const m of options.messages) {
-        if (m.role === "system" || m._getType?.() === "system") {
-          systemInstructions.push(typeof m.content === "string" ? m.content : String(m.content || ""));
-        } else if (m.role === "user" || m._getType?.() === "human") {
-          inputMessages.push(new HM(typeof m.content === "string" ? m.content : String(m.content || "")));
-        } else if (m.role === "assistant" || m._getType?.() === "ai") {
-          inputMessages.push(new AM(typeof m.content === "string" ? m.content : String(m.content || "")));
-        }
-      }
-    }
+    const threadContext = threadContextFor("direct", options.messages, query);
+    if (threadContext) systemInstructions.push(threadContext);
     // Attachment text sent separately (API clients) goes into the prompt; when the UI already
     // pasted it into the message, it is not added twice.
     const attachmentBlock = buildAttachmentContext(options.attachments, query);
@@ -968,9 +965,9 @@ export class LangGraphAgentService {
         finishReason: meta.finish_reason ?? meta.done_reason ?? null,
         rawChars: reply.raw.length,
         reasoningChars: String(reply.response?.additional_kwargs?.reasoning_content || "").length,
-        historyMessages: inputMessages.length - 1,
+        contextChars: threadContext.length,
       }, "Model returned no answer text; retrying once without the conversation history");
-      reply = await ask([finalMessages[0], inputMessages[inputMessages.length - 1]]);
+      reply = await ask([new SM(systemInstructions[0]), inputMessages[inputMessages.length - 1]]);
     }
     if (!reply.answer) {
       recordHandledError("services.agentService.runLlmExecutor", new Error("EMPTY_LLM_ANSWER: no answer text after one retry without history"));
