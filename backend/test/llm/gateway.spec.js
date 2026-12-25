@@ -2,6 +2,7 @@ import { z } from 'zod/v4';
 import { config } from '../../src/config.js';
 import { llmCall, resolveTaskRoute, stripThinking, resetGatewayForTests } from '../../src/llm/gateway.js';
 import { getRouterChain } from '../../src/agent/llmRouter.js';
+import { runWithRequestContext } from '../../src/utils/logger.js';
 import { getCounter, resetMetrics } from '../../src/core/metrics.js';
 
 const Plan = z.object({ domains: z.array(z.enum(['dora', 'sprint'])), confidence: z.number().min(0).max(1) });
@@ -113,5 +114,40 @@ describe('Router on the gateway', () => {
     expect(plan.plan_source).toBe('rule_fallback');
     expect(plan.plan_fallback_reason).toBe('LLM_UNAVAILABLE');
     expect(plan.domains).toContain('dora');
+  });
+
+  describe('tracing', () => {
+    const fakeTrace = () => {
+      const calls = [];
+      return { calls, generation: (body) => { const call = { body }; calls.push(call); return { end: (result) => { call.result = result; } }; } };
+    };
+
+    it('records every attempt with its prompt, output and tokens', async () => {
+      const trace = fakeTrace();
+      const replies = ['not json', '{"domains":["dora"],"confidence":0.9}'];
+      const transport = async () => ({ content: replies.shift(), usage: { promptTokens: 12, completionTokens: 3 } });
+      await runWithRequestContext({ trace }, () => llmCall({ task: 'plan', messages: MESSAGES, schema: Plan, transport }));
+
+      expect(trace.calls.length).toBe(2);
+      expect(trace.calls[0].body).toEqual(jasmine.objectContaining({ name: 'llm_plan', model: config.llm.defaultModel, input: MESSAGES }));
+      expect(trace.calls[1].result).toEqual(jasmine.objectContaining({ output: '{"domains":["dora"],"confidence":0.9}', usage: { input: 12, output: 3, unit: 'TOKENS' } }));
+    });
+
+    it('keeps queued calls from concurrent requests on their own traces', async () => {
+      const traces = [fakeTrace(), fakeTrace(), fakeTrace()];
+      const transport = async (_route, payload) => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return { content: payload.messages[0].content };
+      };
+      await Promise.all(traces.map((trace, i) => runWithRequestContext({ trace }, () => llmCall({ task: 'compose', messages: [{ role: 'user', content: `q${i}` }], transport }))));
+      expect(traces.map((t) => t.calls.map((c) => c.result.output))).toEqual([['q0'], ['q1'], ['q2']]);
+    });
+
+    it('records a failed call as an error', async () => {
+      const trace = fakeTrace();
+      const { transport } = scripted([new Error('fetch failed')]);
+      await expectAsync(runWithRequestContext({ trace }, () => llmCall({ task: 'compose', messages: MESSAGES, transport }))).toBeRejected();
+      expect(trace.calls[0].result).toEqual(jasmine.objectContaining({ level: 'ERROR', statusMessage: 'fetch failed' }));
+    });
   });
 });

@@ -1,6 +1,7 @@
 import { config, getMcpConfig } from "../config.js";
 import { ChatOpenAI } from "@langchain/openai";
 import { info, warn, error } from "../utils/logger.js";
+import { traced } from "../utils/tracer.js";
 import settingsService from "../services/settingsService.js";
 import { swallow, recordHandledError } from '../core/safe.js';
 
@@ -143,7 +144,9 @@ export function getMCPToolsByServer(serverName) {
   }
 }
 
-export async function executeMCPTool(toolName, parameters) {
+const describeMCPCall = (toolName, parameters) => ({ name: `mcp_${toolName}`, input: parameters });
+
+export const executeMCPTool = traced(describeMCPCall, async (toolName, parameters) => {
   try {
     // Domain harnesses can be invoked outside the supervisor during recovery.
     // Ensure their MCP dependencies have been loaded before resolving a tool.
@@ -181,7 +184,7 @@ export async function executeMCPTool(toolName, parameters) {
     error(`MCP tool failed`, { toolName, err: err?.message || err });
     throw err;
   }
-}
+});
 
 export function getMCPLLM() {
   return llm;

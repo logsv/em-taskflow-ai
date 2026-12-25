@@ -7,9 +7,14 @@ import re
 import sys
 import threading
 import time
+from contextvars import ContextVar
 from datetime import datetime, timezone
 
 import httpx
+
+
+# IDs of the backend request being served ({"requestId", "traceId"}), set by the middleware in app/main.py.
+request_context: ContextVar[dict] = ContextVar("request_context", default={})
 
 
 class JSONFormatter(logging.Formatter):
@@ -22,6 +27,7 @@ class JSONFormatter(logging.Formatter):
             "service": "em-taskflow-python-ai",
             "logger": record.name,
             "message": record.getMessage(),
+            **request_context.get(),
         }
         if record.exc_info:
             log_obj["exception"] = self.formatException(record.exc_info)
@@ -48,6 +54,11 @@ _PRIVATE_KEYS = re.compile(
     re.IGNORECASE,
 )
 
+# Credentials written inside free text: Authorization values and well-known token formats.
+_SECRET_TEXT = re.compile(
+    r"\bBearer\s+[\w.~+/-]{16,}=*|\b(?:xa[ap]t|xox[abeprs]|gh[pousr]|github_pat|ntn|secret|sk|pk)[-_](?=[\w-]*\d)[\w-]{20,}"
+)
+
 
 def _strip_query_strings(text: str) -> str:
     """Drop the query string of every URL or path in a text (it can carry codes and search text)."""
@@ -67,7 +78,7 @@ def redact(value):
         return {k: redact(v) for k, v in value.items() if not _PRIVATE_KEYS.search(k)}
     if isinstance(value, list):
         return [redact(v) for v in value]
-    return _strip_query_strings(value) if isinstance(value, str) else value
+    return _SECRET_TEXT.sub("***", _strip_query_strings(value)) if isinstance(value, str) else value
 
 
 class AxiomHandler(logging.Handler):

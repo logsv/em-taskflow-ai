@@ -16,6 +16,18 @@ Observability in EM TaskFlow AI is powered by self-hosted **Langfuse**, **OpenTe
 
 ---
 
+### What a trace contains
+
+Each chat request is one trace. Model calls, domain tools (with the Jira, GitHub, Notion, Slack and calendar calls each one makes) and the Python service's search and rerank steps are recorded inside it, and the saved answer keeps its trace ID, so feedback and quality scores land on the same trace.
+
+- **Add a step**: wrap the function with `traced(describe, fn)` from `backend/src/utils/tracer.js`, or `@trace_observation("name")` in Python. No other code is needed: the current trace comes from the request context.
+- **Follow a request**: logs carry `requestId` and `traceId`; the trace has the same `requestId` in its metadata.
+- **Contents**: full prompts and answers, with credentials masked.
+- **Keys**: set `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` in the root `.env` as well as `backend/.env`; the Python container reads only the root file.
+- **Retention**: the worker deletes traces, with their steps and scores, after `LANGFUSE_RETENTION_DAYS` (default 5). This includes traces of evaluation runs. Outside Docker, set `LANGFUSE_DATABASE_URL` to turn it on.
+
+---
+
 ## 📜 Logs in Axiom (optional)
 
 The backend, the worker and the Python AI service always log JSON to stdout. When `AXIOM_TOKEN` and `AXIOM_DATASET` are both set, they also send each log line to that Axiom dataset.

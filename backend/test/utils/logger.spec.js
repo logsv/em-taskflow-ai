@@ -1,5 +1,5 @@
 import sinon from 'sinon';
-import { log, info, error, warn, debug, logger, redactLogLine, createAxiomStream } from '../../src/utils/logger.js';
+import { log, info, error, warn, debug, logger, redactLogLine, createAxiomStream, maskSecrets } from '../../src/utils/logger.js';
 
 describe('Logger Utils (Pino Structured JSON)', () => {
   let infoSpy;
@@ -130,6 +130,20 @@ describe('Logger Utils (Pino Structured JSON)', () => {
       expect(() => { stream.write('{"msg":"a"}'); stream.write('{"msg":"b"}'); }).not.toThrow();
       expect(transport.write.callCount).toBe(1);
       expect(stderr.callCount).toBe(1);
+    });
+  });
+
+  describe('maskSecrets', () => {
+    it('masks credentials by field name and by token format, and keeps the rest', () => {
+      expect(maskSecrets({
+        headers: { Authorization: 'Bearer abc' },
+        note: 'used Bearer abcdefghijklmnop1234 and ghp_abcdefghij0123456789abcd, see Basic responsibilities',
+        tokenCount: 7,
+      })).toEqual({
+        headers: { Authorization: '***' },
+        note: 'used Bearer *** and ***, see Basic responsibilities',
+        tokenCount: 7,
+      });
     });
   });
 });

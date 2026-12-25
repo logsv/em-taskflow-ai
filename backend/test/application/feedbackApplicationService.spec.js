@@ -160,5 +160,16 @@ describe('FeedbackApplicationService', () => {
 
       expect(ingestionCalls(fetchStub).length).toBeGreaterThan(0);
     });
+
+    it('does not create a trace for feedback on an answer that has none', async () => {
+      const fetchStub = sandbox.stub(globalThis, 'fetch').callsFake(async () => new Response('{}', { status: 200 }));
+      const service = new FeedbackApplicationService({ dbService: { createFeedback: () => ({ id: 'fb_3' }) } });
+
+      const res = await service.submitFeedback({ payload: { threadId: 'th_1', score: 'thumbs_up' } });
+      await settle();
+
+      expect(res.feedbackId).toBe('fb_3');
+      expect(ingestionCalls(fetchStub).length).toBe(0);
+    });
   });
 });

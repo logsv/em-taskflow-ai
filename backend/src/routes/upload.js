@@ -1,5 +1,6 @@
 import express from 'express';
 import multer from 'multer';
+import { keepRequestContext } from '../middleware/hardening.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -35,7 +36,7 @@ const upload = multer({
  * POST /api/chat/upload
  * Triggers Temporal ChatFileExtractWorkflow with synchronous fallback
  */
-router.post('/', upload.single('file'), attachSessionContext, async (req, res) => {
+router.post('/', keepRequestContext(upload.single('file')), attachSessionContext, async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ error: 'No file uploaded' });

@@ -6,7 +6,7 @@
 import axios from 'axios';
 import config from '../config.js';
 import { z } from 'zod';
-import { warn, debug, error as logError } from '../utils/logger.js';
+import { warn, debug, error as logError, requestContext } from '../utils/logger.js';
 import { incCounter } from '../core/metrics.js';
 
 /** Response shapes of the Python AI service (see services/python-ai-service/app/api/rest_router.py). */
@@ -55,6 +55,17 @@ function validateResponse(endpoint, schema, data) {
 const TEXT_EXTENSIONS = /\.(txt|md|markdown|csv|tsv|json|ya?ml|log)$/i;
 
 const PYTHON_AI_REST_URL = process.env.PYTHON_AI_SERVICE_URL || 'http://localhost:8000';
+
+/** Calls to the Python service (and only those) carry the request and trace ID, so its logs and spans join up. */
+export function attachRequestHeaders(request) {
+  const { requestId, trace } = requestContext.getStore() || {};
+  if (request.url?.startsWith(`${PYTHON_AI_REST_URL}/`)) {
+    if (requestId) request.headers['x-request-id'] = requestId;
+    if (trace?.id) request.headers['x-trace-id'] = trace.id;
+  }
+  return request;
+}
+axios.interceptors.request.use(attachRequestHeaders);
 
 class PythonAIServiceClient {
   constructor() {

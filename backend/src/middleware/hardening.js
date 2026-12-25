@@ -1,5 +1,7 @@
 import crypto from 'crypto';
+import { AsyncResource } from 'node:async_hooks';
 import { authenticateRequest } from './auth.js';
+import { runWithRequestContext } from '../utils/logger.js';
 
 const REQUEST_WINDOW_MS = 60_000;
 const MAX_REQUESTS_PER_WINDOW = 120;
@@ -19,8 +21,15 @@ export function attachRequestContext(req, res, next) {
   const requestId = crypto.randomUUID();
   req.requestId = requestId;
   res.setHeader('x-request-id', requestId);
-  next();
+  // Log lines and calls to the Python service made while handling this request carry its ID.
+  runWithRequestContext({ requestId }, () => next());
 }
+
+/**
+ * Wraps a middleware that continues from stream events (multer), where the request context would
+ * otherwise be lost for the handlers after it.
+ */
+export const keepRequestContext = (middleware) => (req, res, next) => middleware(req, res, AsyncResource.bind(next));
 
 export function createRateLimiter() {
   return (req, res, next) => {

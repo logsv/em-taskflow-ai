@@ -14,6 +14,7 @@
  * - Concurrency: a limiter queues requests (a local GPU serves one generation at a time);
  *   interactive tasks are prioritised over background ones.
  */
+import { AsyncResource } from 'node:async_hooks';
 import Bottleneck from 'bottleneck';
 import { z } from 'zod/v4';
 import { getLlmConfig, getLlmGatewayConfig } from '../config.js';
@@ -21,6 +22,7 @@ import { resolveOllamaBaseUrl } from './index.js';
 import { AppError, classifyError } from '../core/errors.js';
 import { incCounter } from '../core/metrics.js';
 import { info, warn } from '../utils/logger.js';
+import { traced } from '../utils/tracer.js';
 
 /** Lower number = higher priority in the limiter. */
 const TASK_PRIORITY = { plan: 1, verify: 2, compose: 3, rag_answer: 3, summarize: 6 };
@@ -142,19 +144,33 @@ export async function llmCall({ task, messages, schema = null, temperature, maxT
   const jsonSchema = toJsonSchema(schema);
   const effectiveTimeout = timeoutMs || getLlmGatewayConfig()?.requestTimeoutMs || 120000;
   const effectiveTemperature = temperature ?? (schema ? 0 : 0.2);
-  const send = transport || ((r, payload) => (r.provider === 'ollama' ? callOllama({ ...r, ...payload }) : callOpenAICompatible({ ...r, ...payload })));
+  const send = traced(
+    (r, payload) => ({
+      type: 'generation',
+      name: `llm_${task}`,
+      model: r.model,
+      input: payload.messages,
+      modelParameters: { temperature: payload.temperature, think: String(payload.think) },
+      outcome: ({ content, usage = {} }) => ({
+        output: content,
+        usage: { input: usage.promptTokens ?? usage.prompt_tokens, output: usage.completionTokens ?? usage.completion_tokens, unit: 'TOKENS' },
+      }),
+    }),
+    transport || ((r, payload) => (r.provider === 'ollama' ? callOllama({ ...r, ...payload }) : callOpenAICompatible({ ...r, ...payload }))),
+  );
 
   const run = async (msgs) => {
     const started = Date.now();
     try {
-      const out = await getLimiter().schedule({ priority: TASK_PRIORITY[task] ?? 5 }, () => send(route, {
+      // bind: a queued call keeps the trace of its own request.
+      const out = await getLimiter().schedule({ priority: TASK_PRIORITY[task] ?? 5 }, AsyncResource.bind(() => send(route, {
         messages: msgs,
         jsonSchema,
         think: route.think,
         temperature: effectiveTemperature,
         maxTokens,
         timeoutMs: effectiveTimeout,
-      }));
+      })));
       incCounter('llm_calls_total', { task, provider: route.provider, outcome: 'ok' }, 1, 'LLM calls by task and outcome');
       incCounter('llm_call_ms_total', { task }, Date.now() - started, 'Total LLM call time in ms');
       return out;
