@@ -9,11 +9,13 @@ import './App.css';
 
 const AdminPage = lazy(() => import('./components/AdminPage'));
 const ActionHubPage = lazy(() => import('./components/ActionHubPage'));
+const PersonPage = lazy(() => import('./components/PersonPage'));
 const TodayPage = lazy(() => import('./components/TodayPage'));
 
 /** Pages with their own path; every other path is the chat. */
 const PAGE_VIEWS = { '/admin': 'admin', '/actions': 'actions', '/today': 'today' };
-const viewFromPath = () => PAGE_VIEWS[window.location.pathname] || 'chat';
+const personIdFromPath = () => window.location.pathname.match(/^\/people\/([^/]+)$/)?.[1] || null;
+const viewFromPath = () => (personIdFromPath() ? 'person' : PAGE_VIEWS[window.location.pathname] || 'chat');
 
 function getUrlParams() {
   const params = new URLSearchParams(window.location.search);
@@ -109,6 +111,11 @@ function App() {
   const navigateToToday = () => {
     window.history.pushState({}, '', '/today');
     setCurrentView('today');
+  };
+
+  const navigateToPerson = (id) => {
+    window.history.pushState({}, '', `/people/${encodeURIComponent(id)}`);
+    setCurrentView('person');
   };
 
   const navigateToChat = () => {
@@ -368,7 +375,15 @@ function App() {
   if (currentView === 'actions') {
     return (
       <Suspense fallback={<div className="loading-fallback" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', color: '#94a3b8' }}>Loading Action Hub...</div>}>
-        <ActionHubPage onBackToChat={navigateToChat} onOpenAdmin={navigateToAdmin} />
+        <ActionHubPage onBackToChat={navigateToChat} onOpenAdmin={navigateToAdmin} onOpenPerson={navigateToPerson} />
+      </Suspense>
+    );
+  }
+
+  if (currentView === 'person') {
+    return (
+      <Suspense fallback={<div className="loading-fallback">Loading...</div>}>
+        <PersonPage personId={decodeURIComponent(personIdFromPath() || '')} onBack={navigateToActionHub} />
       </Suspense>
     );
   }
