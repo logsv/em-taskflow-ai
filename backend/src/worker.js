@@ -9,6 +9,7 @@ const { config, validateConfig, getCredentialsConfig } = await import('./config.
 const { default: db } = await import('./db/index.js');
 const { startWorkers, stopWorkers } = await import('./workers/runWorkers.js');
 const { info, warn, error } = await import('./utils/logger.js');
+const { flushTraces } = await import('./utils/tracer.js');
 
 let shuttingDown = false;
 async function shutdown(signal) {
@@ -19,6 +20,7 @@ async function shutdown(signal) {
   force.unref();
   try {
     await stopWorkers();
+    await flushTraces();
     await Promise.resolve(db.close());
     process.exit(0);
   } catch (err) {

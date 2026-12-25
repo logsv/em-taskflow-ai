@@ -11,6 +11,7 @@ import {
   resetLangfuseHealth,
   traced,
   tracedRequest,
+  flushTraces,
 } from '../../src/utils/tracer.js';
 import { runWithRequestContext } from '../../src/utils/logger.js';
 import { getCounter, resetMetrics } from '../../src/core/metrics.js';
@@ -147,6 +148,13 @@ describe('Tracer Utility', () => {
       expect(event.firstCall.args[0]).toEqual({ name: 'request_failed', level: 'ERROR', statusMessage: 'model down' });
     });
 
+    it('sends queued traces at shutdown', async () => {
+      const fetchStub = sandbox.stub(globalThis, 'fetch').callsFake(async () => new Response('{}', { status: 200 }));
+      getLangfuseClient().trace({ name: 'last one' });
+      await flushTraces();
+      expect(fetchStub.getCalls().some((c) => String(c.args[0]).includes('/api/public/ingestion'))).toBeTrue();
+    });
+
     it('returns no flush for empty callbacks without probing', async () => {
       const fetchStub = sandbox.stub(globalThis, 'fetch');
       expect(await flushTracerCallbacks(undefined)).toBe(false);
@@ -174,6 +182,16 @@ describe('Tracer Utility', () => {
       const fail = traced(() => ({ name: 'fail' }), async () => { throw new Error('no data'); });
       await expectAsync(runWithRequestContext({ trace }, fail)).toBeRejectedWithError('no data');
       expect(trace.ended).toEqual([{ level: 'ERROR', statusMessage: 'no data' }]);
+    });
+
+    it('records a decorated call inside the step that made it', async () => {
+      const inner = traced(() => ({ name: 'mcp_jira_search' }), async () => 'rows');
+      const outer = traced(() => ({ name: 'tool_x' }), async () => inner());
+      const step = { span: sinon.stub().returns({ end: () => {} }), end: () => {} };
+      const trace = { span: sinon.stub().returns(step) };
+      await runWithRequestContext({ trace }, outer);
+      expect(trace.span.callCount).toBe(1);
+      expect(step.span.firstCall.args[0].name).toBe('mcp_jira_search');
     });
 
     it('runs the function normally without a trace, or when Langfuse throws', async () => {

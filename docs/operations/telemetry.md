@@ -18,7 +18,7 @@ Observability in EM TaskFlow AI is powered by self-hosted **Langfuse**, **OpenTe
 
 ### What a trace contains
 
-Each chat request is one trace. Model calls, domain tools and the Python service's search and rerank steps are recorded inside it, and the saved answer keeps its trace ID, so feedback and quality scores land on the same trace.
+Each chat request is one trace. Model calls, domain tools (with the Jira, GitHub, Notion, Slack and calendar calls each one makes) and the Python service's search and rerank steps are recorded inside it, and the saved answer keeps its trace ID, so feedback and quality scores land on the same trace.
 
 - **Add a step**: wrap the function with `traced(describe, fn)` from `backend/src/utils/tracer.js`, or `@trace_observation("name")` in Python. No other code is needed: the current trace comes from the request context.
 - **Follow a request**: logs carry `requestId` and `traceId`; the trace has the same `requestId` in its metadata.

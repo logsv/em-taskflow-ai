@@ -226,35 +226,38 @@ export function createSpan(parent, name, input = {}) {
 
 const errorFields = (err) => (err ? { level: 'ERROR', statusMessage: String(maskSecrets(err.message || String(err))) } : {});
 
-/** Starts an observation on the current trace; returns the function that ends it. Never throws. */
+/** Starts an observation inside the current step, or directly on the trace. Never throws. */
 function startObservation(describe, args) {
   try {
     const { type = 'span', outcome = (output) => ({ output }), ...body } = describe(...args);
     // A model call outside a request (e.g. a background summary) becomes a trace of its own.
-    const parent = requestContext.getStore()?.trace || (type === 'generation' ? getLangfuseClient() : null);
+    const { step, trace } = requestContext.getStore() || {};
+    const parent = step || trace || (type === 'generation' ? getLangfuseClient() : null);
     const observation = parent?.[type](body);
-    return (result, err) => {
+    const end = (result, err) => {
       try {
         const { error = err, ...fields } = err ? {} : outcome(result);
         observation?.end({ ...fields, ...errorFields(error) });
       } catch (e) { recordHandledError('utils.tracer.traced', e); }
     };
+    return { observation, end };
   } catch (e) {
     recordHandledError('utils.tracer.traced', e);
-    return () => {};
+    return { observation: null, end: () => {} };
   }
 }
 
 /**
  * Decorator: records each call of `fn` (input, output, time, error) on the current request's trace.
+ * Decorated functions that `fn` calls are recorded inside it.
  * @param {(...args) => { name: string, input?: any, type?: 'span'|'generation', outcome?: (result) => { output?: any, usage?: object, error?: Error } }} describe
  * @param {Function} fn
  */
 export function traced(describe, fn) {
   return async (...args) => {
-    const end = startObservation(describe, args);
+    const { observation, end } = startObservation(describe, args);
     try {
-      const result = await fn(...args);
+      const result = await (observation ? runWithRequestContext({ step: observation }, () => fn(...args)) : fn(...args));
       end(result);
       return result;
     } catch (err) {
@@ -279,7 +282,7 @@ export async function tracedRequest(query, options, fn) {
   if (!trace) return fn();
   Object.assign(options, { trace, tracerCallbacks: callbacks });
   try {
-    const response = await runWithRequestContext({ trace }, fn);
+    const response = await runWithRequestContext({ trace, step: null }, fn);
     return { ...response, meta: { ...response.meta, traceId: trace.id } };
   } catch (err) {
     try {
@@ -290,6 +293,15 @@ export async function tracedRequest(query, options, fn) {
   } finally {
     flushTracerCallbacks(callbacks).catch(swallow('utils.tracer.tracedRequest'));
   }
+}
+
+/** Sends what is still queued, at shutdown. Waits at most 3 seconds and never rejects. */
+export async function flushTraces() {
+  if (!langfuseClientInstance) return;
+  let timer;
+  const timeout = new Promise((resolve) => { timer = setTimeout(resolve, 3000); });
+  await Promise.race([langfuseClientInstance.shutdownAsync(), timeout]).catch(swallow('utils.tracer.flushTraces'));
+  clearTimeout(timer);
 }
 
 /**

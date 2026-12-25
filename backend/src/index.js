@@ -14,6 +14,7 @@ import { attachRequestContext, createRateLimiter } from './middleware/hardening.
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { background } from './core/safe.js';
 import { info, warn, error } from './utils/logger.js';
+import { flushTraces } from './utils/tracer.js';
 import { startWorkers, stopWorkers } from './workers/runWorkers.js';
 import { swallow, recordHandledError } from './core/safe.js';
 
@@ -231,6 +232,7 @@ async function shutdown(signal) {
       await new Promise((resolve) => httpServer.close(() => resolve()));
     }
     await stopWorkers();
+    await flushTraces();
     await Promise.resolve(db.close());
     info('Services shut down successfully');
     process.exit(0);

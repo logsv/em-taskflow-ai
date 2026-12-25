@@ -1,4 +1,4 @@
-import { attachRequestContext, createRateLimiter } from '../../src/middleware/hardening.js';
+import { attachRequestContext, createRateLimiter, keepRequestContext } from '../../src/middleware/hardening.js';
 import config from '../../src/config.js';
 import { requestContext } from '../../src/utils/logger.js';
 
@@ -35,5 +35,16 @@ describe('Request context', () => {
     attachRequestContext(req, { setHeader() {} }, () => { seen = requestContext.getStore().requestId; });
     expect(seen).toBe(req.requestId);
     expect(requestContext.getStore()).toBeUndefined();
+  });
+
+  it('is kept after a middleware that continues outside the request, as multer does', () => {
+    const req = {};
+    let resume;
+    let seen;
+    attachRequestContext(req, { setHeader() {} }, () => {
+      keepRequestContext((_req, _res, next) => { resume = next; })(req, {}, () => { seen = requestContext.getStore()?.requestId; });
+    });
+    resume();
+    expect(seen).toBe(req.requestId);
   });
 });
