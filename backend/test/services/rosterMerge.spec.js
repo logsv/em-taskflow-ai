@@ -1,3 +1,4 @@
+import settingsService from '../../src/services/settingsService.js';
 import identityService, { isBotAccount, mergeRosterEntries } from '../../src/services/identityService.js';
 import databaseService from '../../src/db/postgres.js';
 import { reconcileAndPersistTeamActivity } from '../../src/temporal/activities.js';
@@ -65,7 +66,8 @@ describe('Team sync', () => {
   afterEach(() => ENV.forEach((k) => { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }));
 
   it('saves the owner once, without an assumed level, target or tenure', async () => {
-    Object.assign(process.env, { PRIMARY_ADMIN_EMAIL: 'lee@startup.io', GITHUB_OWNER: 'leek' });
+    process.env.PRIMARY_ADMIN_EMAIL = 'lee@startup.io';
+    spyOn(settingsService, 'initialize').and.resolveTo({ mcp: { github: { owner: 'leek' } } });
     spyOn(databaseService, 'getTeamMembers').and.resolveTo([]);
     const res = await reconcileAndPersistTeamActivity({ harvestResults: [
       { source: 'github', members: [{ displayName: 'leek', githubUsername: 'leek' }, { displayName: 'claude', githubUsername: 'claude' }] },

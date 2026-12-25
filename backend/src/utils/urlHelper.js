@@ -68,7 +68,7 @@ export function getDirectOrFormattedJiraUrl(itemOrKey) {
   const key = typeof itemOrKey === 'string' ? itemOrKey : itemOrKey.key;
   if (!key) return null;
 
-  const baseUrl = process.env.JIRA_BASE_URL || null;
+  const baseUrl = settingsService.getCachedSettings()?.mcp?.jira?.url || null;
   
   const isPlaceholder = (u) => !u || 
     u.includes('dummy') || 

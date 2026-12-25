@@ -124,8 +124,8 @@ export async function safeExecuteMCPTool(toolName, params = {}, timeoutMs = 8000
  */
 export function resolveGithubTarget(inputArgs = {}) {
   const cachedGithub = settingsService.getCachedSettings()?.mcp?.github || {};
-  const defaultOwner = cachedGithub.owner || process.env.GITHUB_OWNER || process.env.GITHUB_USERNAME || '';
-  const defaultRepo = cachedGithub.repo || process.env.GITHUB_REPO || '';
+  const defaultOwner = cachedGithub.owner || '';
+  const defaultRepo = cachedGithub.repo || '';
   const fallbackRepoStr = defaultOwner && defaultRepo ? `${defaultOwner}/${defaultRepo}` : defaultRepo || '';
   const repoStr = inputArgs.repo_id && inputArgs.repo_id !== 'default' ? inputArgs.repo_id : fallbackRepoStr;
 

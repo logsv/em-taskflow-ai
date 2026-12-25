@@ -21,8 +21,8 @@ export class SlackClient extends BaseIntegrationClient {
     const raw = settingsService.getCachedSettings() || settingsService.cachedRawSettings || {};
     const slack = raw?.mcp?.slack || {};
 
-    const token = (overrides.botToken || overrides.token || slack.botToken || process.env.SLACK_BOT_TOKEN || '').trim();
-    const defaultChannel = (overrides.defaultChannel || overrides.channel || slack.defaultChannel || process.env.SLACK_DEFAULT_CHANNEL || '#engineering-retro').trim();
+    const token = (overrides.botToken || overrides.token || slack.botToken || '').trim();
+    const defaultChannel = (overrides.defaultChannel || overrides.channel || slack.defaultChannel || '#engineering-retro').trim();
 
     const cleanToken = token.replace(/^Bearer\s+/i, '');
     const authHeader = cleanToken ? `Bearer ${cleanToken}` : '';

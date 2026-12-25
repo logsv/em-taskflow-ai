@@ -25,7 +25,7 @@ export class NotionClient extends BaseIntegrationClient {
     const raw = settingsService.getCachedSettings() || settingsService.cachedRawSettings || {};
     const notion = raw?.mcp?.notion || {};
 
-    const apiKey = (overrides.apiKey !== undefined ? overrides.apiKey : (overrides.token !== undefined ? overrides.token : (notion.apiKey || process.env.NOTION_API_KEY || ''))).trim();
+    const apiKey = (overrides.apiKey !== undefined ? overrides.apiKey : (overrides.token !== undefined ? overrides.token : (notion.apiKey || ''))).trim();
     const cleanToken = apiKey.replace(/^Bearer\s+/i, '');
     const authHeader = cleanToken ? `Bearer ${cleanToken}` : '';
 

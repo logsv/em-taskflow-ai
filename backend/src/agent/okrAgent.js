@@ -29,7 +29,7 @@ export const okrProgressTool = createDeterministicToolHarness({
   mcpExecutors: {
     notion: async (_inputArgs) => {
       try {
-        const configuredPageId = settingsService.getCachedSettings()?.mcp?.notion?.okrPageId || process.env.NOTION_OKR_PAGE_ID;
+        const configuredPageId = settingsService.getCachedSettings()?.mcp?.notion?.okrPageId;
         const res = await safeExecuteMCPTool('notion_search', { query: configuredPageId || 'Engineering OKRs Quarterly Review' });
 
         if (res) {

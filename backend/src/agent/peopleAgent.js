@@ -148,7 +148,7 @@ export const peopleGrowthTool = createDeterministicToolHarness({
       try {
         const member = await resolveRequestedMember(inputArgs?.engineer_id);
         if (!member) return null;
-        const configuredPageId = settingsService.getCachedSettings()?.mcp?.notion?.careerPageId || process.env.NOTION_CAREER_PAGE_ID;
+        const configuredPageId = settingsService.getCachedSettings()?.mcp?.notion?.careerPageId;
         const res = await safeExecuteMCPTool('notion_search', {
           query: configuredPageId || `1-on-1 ${member.displayName} career progression`,
         });
