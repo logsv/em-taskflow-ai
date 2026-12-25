@@ -9,6 +9,8 @@ import settingsService from '../../services/settingsService.js';
 import { swallow } from '../../core/safe.js';
 import { getGithubOAuthAccess } from '../../mcp/githubOAuthProvider.js';
 
+const DORA_MAX_PAGES = 20;
+
 export class GitHubClient extends BaseIntegrationClient {
   constructor() {
     super('github', 5000);
@@ -181,7 +183,9 @@ export class GitHubClient extends BaseIntegrationClient {
   }
 
   /**
-   * Fetches merged pull requests and workflow deployments for DORA calculations.
+   * Fetches every pull request merged to the default branch in the time window, plus releases,
+   * for DORA calculations. Throws when the pull requests cannot be read, so that a failed call is
+   * never reported as zero deployments.
    * @param {Record<string, any>} options
    */
   async getDoraEvents(options = {}) {
@@ -189,24 +193,39 @@ export class GitHubClient extends BaseIntegrationClient {
     const targetOwner = options.owner || owner;
     const targetRepo = options.repo || repo;
 
-    if (!authHeader || !targetOwner || !targetRepo) return { releases: [], pull_requests: [] };
+    if (!authHeader || !targetOwner || !targetRepo) throw new Error('GitHub is not configured');
 
     const http = this.createAxiosInstance({
       Authorization: authHeader,
       Accept: 'application/vnd.github.v3+json',
     });
+    const days = { '7d': 7, '90d': 90 }[options.time_window] || 30;
+    const since = Date.now() - days * 86400000;
+
+    const readMergedPrs = async () => {
+      const merged = [];
+      for (let page = 1; page <= DORA_MAX_PAGES; page += 1) {
+        const res = await http.get(`https://api.github.com/repos/${targetOwner}/${targetRepo}/pulls`, {
+          params: { state: 'closed', sort: 'updated', direction: 'desc', per_page: 100, page },
+        });
+        const batch = Array.isArray(res.data) ? res.data : [];
+        // Merges into other branches (stacked pull requests) are not deployments.
+        merged.push(...batch.filter((p) => p.merged_at && new Date(p.merged_at).getTime() >= since
+          && (!p.base?.repo?.default_branch || p.base.ref === p.base.repo.default_branch)));
+        // Sorted by last update, and a merge is an update: nothing older can be in the window.
+        const last = batch[batch.length - 1];
+        if (batch.length < 100 || new Date(last.updated_at).getTime() < since) return merged;
+      }
+      throw new Error(`More than ${DORA_MAX_PAGES * 100} pull requests in the time window`);
+    };
 
     return this.execute('getDoraEvents', async () => {
-      const [prsRes, releasesRes] = await Promise.all([
-        http.get(`https://api.github.com/repos/${targetOwner}/${targetRepo}/pulls`, {
-          params: { state: 'closed', per_page: 30 },
-        }).catch(swallow('integrations.github', { data: [] })),
+      const [mergedPrs, releasesRes] = await Promise.all([
+        readMergedPrs(),
         http.get(`https://api.github.com/repos/${targetOwner}/${targetRepo}/releases`, {
           params: { per_page: 15 },
         }).catch(swallow('integrations.github', { data: [] })),
       ]);
-
-      const mergedPrs = (prsRes.data || []).filter((p) => p.merged_at);
       return {
         releases: releasesRes.data || [],
         pull_requests: mergedPrs,

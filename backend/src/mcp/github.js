@@ -7,6 +7,7 @@ import { DynamicStructuredTool } from "@langchain/core/tools";
 import { z } from "zod";
 import githubClient from "../integrations/clients/GitHubClient.js";
 import { info, warn, debug } from "../utils/logger.js";
+import { measureMergedPrs } from "../utils/doraMetrics.js";
 
 export function createNativeGithubTools() {
   const searchIssuesTool = new DynamicStructuredTool({
@@ -96,64 +97,28 @@ export function createNativeGithubTools() {
 
         const days = time_window === "7d" ? 7 : time_window === "90d" ? 90 : 30;
         const sinceDate = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
-
-        const mergedPulls = pull_requests.filter((pr) => {
-          if (!pr.merged_at) return false;
-          return new Date(pr.merged_at) >= sinceDate;
-        });
-
-        const recentReleases = releases.filter((rel) => {
-          const relDate = new Date(rel.published_at || rel.created_at);
-          return relDate >= sinceDate;
-        });
-
-        let totalLeadTimeHours = 0;
-        let hotfixCount = 0;
-
-        const prSummaries = mergedPulls.map((pr) => {
-          const created = new Date(pr.created_at);
-          const merged = new Date(pr.merged_at);
-          const leadHours = Math.max(0.1, (merged - created) / (1000 * 60 * 60));
-          totalLeadTimeHours += leadHours;
-
-          const title = (pr.title || "").toLowerCase();
-          const isHotfix = title.includes("hotfix") || title.includes("rollback") || title.includes("revert") || title.includes("patch") || title.includes("incident");
-          if (isHotfix) hotfixCount++;
-
-          return {
-            number: pr.number,
-            title: pr.title,
-            lead_time_hours: Number(leadHours.toFixed(2)),
-            merged_at: pr.merged_at,
-            is_hotfix: isHotfix,
-          };
-        });
-
-        const weeks = days / 7;
-        const totalDeployments = Math.max(recentReleases.length, mergedPulls.length > 0 ? mergedPulls.length : 0);
-        const deployFreqPerWeek = Number((totalDeployments / weeks).toFixed(2));
-        // Only what the PR and release data measures. Review wait, MTTR and CI build time need
+        const recentReleases = releases.filter((rel) => new Date(rel.published_at || rel.created_at) >= sinceDate);
+        // A merge to the default branch is a deployment. Review wait, MTTR and CI build time need
         // review, incident and Actions timestamps this tool does not read, so they stay null.
-        const avgLeadTime = mergedPulls.length > 0 ? Number((totalLeadTimeHours / mergedPulls.length).toFixed(2)) : null;
-        const cfrPct = totalDeployments > 0 ? Number(((hotfixCount / totalDeployments) * 100).toFixed(2)) : null;
+        const measured = measureMergedPrs(pull_requests, days);
 
         const { owner: defaultOwner, repo: defaultRepo } = githubClient.getCredentials({ owner, repo });
 
         return JSON.stringify({
           repo_id: owner && repo ? `${owner}/${repo}` : (defaultOwner && defaultRepo ? `${defaultOwner}/${defaultRepo}` : "configured_repo"),
           time_window,
-          deployment_frequency_per_week: deployFreqPerWeek,
-          lead_time_hours: avgLeadTime,
-          change_failure_rate_pct: cfrPct,
+          deployment_frequency_per_week: measured.deploymentFrequencyPerWeek,
+          lead_time_hours: measured.leadTimeHours,
+          change_failure_rate_pct: measured.changeFailureRatePct,
           mttr_hours: null,
           review_wait_time_hours: null,
           ci_build_time_hours: null,
-          pull_requests_analyzed: mergedPulls.length,
+          pull_requests_analyzed: measured.merged.length,
           releases_analyzed: recentReleases.length,
           is_cached: false,
           synced_at: new Date().toISOString(),
           data_source: "github_live_mcp",
-          pr_summaries: prSummaries.slice(0, 10),
+          pr_summaries: measured.merged.slice(0, 10),
         }, null, 2);
       } catch (err) {
         warn({ module: "githubMCP", action: "get_dora_events_error", err: err.message }, "GitHub get_dora_events failed");

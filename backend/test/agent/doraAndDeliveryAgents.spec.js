@@ -58,7 +58,16 @@ describe('Phase 3 Core Analytics Agents Specs: DORA & Delivery Harnesses', () =>
       expect(parsed.repo_id).toBeUndefined();
     });
 
+    it('reports DORA as unavailable, not zero deployments, when GitHub is not configured', async () => {
+      spyOn(githubClient, 'resolveCredentials').and.resolveTo({ authHeader: '', owner: '', repo: '' });
+      const res = await doraMetricsTool.invoke({ time_window: '7d', repo_id: 'acme/not-configured' });
+      expect(res.data.rating).toBe('UNAVAILABLE');
+      expect(res.data.metrics).toBeNull();
+    });
+
     it('should support DRILL_DOWN mode to analyze specific DORA metrics in depth', async () => {
+      const at = (days) => new Date(Date.now() - days * 86400000).toISOString();
+      spyOn(githubClient, 'getDoraEvents').and.resolveTo({ releases: [], pull_requests: [{ number: 1, title: 'Feature', created_at: at(3), merged_at: at(2) }] });
       const res = await doraMetricsTool.invoke({
         time_window: '30d',
         mode: 'DRILL_DOWN',
