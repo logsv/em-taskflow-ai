@@ -140,6 +140,9 @@ class IdentityService {
     const members = await this.getAllMembers();
     if (!members || members.length === 0) return [];
     const lower = text.toLowerCase();
+    // A reply that is exactly one member's name means that member, even when another shares the handle.
+    const exact = members.filter((m) => m.displayName?.toLowerCase() === lower.trim());
+    if (exact.length === 1) return exact;
     const words = new Set(lower.replace(/[^a-z0-9@._-]+/g, ' ').split(/\s+/).filter((w) => w.length >= 2).map((w) => w.replace(/^@/, '').replace(/[._-]+$/, '')));
     const hasPhrase = (phrase) => !!phrase && new RegExp(`(^|[^a-z0-9])${phrase.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`).test(lower);
     const scored = [];

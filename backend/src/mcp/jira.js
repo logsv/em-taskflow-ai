@@ -13,10 +13,10 @@ export function createNativeJiraTools() {
     name: "jira_search",
     description: "Search Jira issues using JQL (Jira Query Language) across projects, backlog, and active sprints.",
     schema: z.object({
-      jql: z.string().default('status in ("To Do", "In Progress", "Blocked", "Backlog")').describe("JQL query string, e.g. status in ('To Do', 'In Progress', 'Blocked', 'Backlog')"),
+      jql: z.string().describe("JQL query string, e.g. status in ('To Do', 'In Progress', 'Blocked', 'Backlog')"),
       max_results: z.number().default(20).describe("Maximum issues to return"),
     }),
-    func: async ({ jql = 'status in ("To Do", "In Progress", "Blocked", "Backlog")', max_results = 20 }) => {
+    func: async ({ jql, max_results = 20 }) => {
       try {
         debug({ module: "jiraMCP", action: "jira_search", jql }, `Executing jira_search: jql="${jql}"`);
         const searchRes = await jiraClient.searchJql(jql, { maxResults: max_results });
@@ -58,9 +58,9 @@ export function createNativeJiraTools() {
     name: "jira_get_issue",
     description: "Read details of a specific Jira issue by issue key (e.g. ENG-104, SCRUM-28).",
     schema: z.object({
-      issue_key: z.string().default("ENG-104").describe("Jira issue key, e.g. ENG-104, SCRUM-28"),
+      issue_key: z.string().describe("Jira issue key, e.g. ENG-104, SCRUM-28"),
     }),
-    func: async ({ issue_key = "ENG-104" }) => {
+    func: async ({ issue_key }) => {
       try {
         debug({ module: "jiraMCP", action: "jira_get_issue", issue_key }, `Executing jira_get_issue: ${issue_key}`);
         const item = await jiraClient.getIssue(issue_key);

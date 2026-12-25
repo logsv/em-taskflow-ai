@@ -13,9 +13,9 @@ export function createNativeNotionTools() {
     name: "notion_search",
     description: "Search Notion workspace for sprint goals, team working agreements, engineering SOPs, and meeting notes.",
     schema: z.object({
-      query: z.string().default("sprint goals working agreements").describe("Search query string"),
+      query: z.string().describe("Search query string"),
     }),
-    func: async ({ query = "sprint goals working agreements" }) => {
+    func: async ({ query }) => {
       try {
         debug({ module: "notionMCP", action: "notion_search", query }, `Executing notion_search: query="${query}"`);
         const searchRes = await notionClient.search(query, { pageSize: 10 });

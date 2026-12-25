@@ -154,7 +154,8 @@ export const deliveryBottlenecksTool = createDeterministicToolHarness({
         if (asksForBlockers(inputArgs)) {
           const who = inputArgs.assignee || inputArgs.author;
           const { toolUsername } = who ? await resolveMemberTarget(who, 'jira') : {};
-          return await readBlockedTickets(toolUsername && toolUsername !== 'unassigned' ? toolUsername : null);
+          if (who && !toolUsername) return null; // no Jira account on the roster: not everyone's tickets instead
+          return await readBlockedTickets(toolUsername || null);
         }
         let jql = 'status in ("To Do", "In Progress", "Blocked", "Backlog")';
         if (inputArgs?.filter === 'WIP_ITEMS') {
@@ -162,9 +163,8 @@ export const deliveryBottlenecksTool = createDeterministicToolHarness({
         }
         if (inputArgs?.assignee || inputArgs?.author) {
           const { toolUsername } = await resolveMemberTarget(inputArgs.assignee || inputArgs.author, 'jira');
-          if (toolUsername && toolUsername !== 'unassigned') {
-            jql += ` AND assignee = "${toolUsername}"`;
-          }
+          if (!toolUsername) return null; // no Jira account on the roster: not everyone's tickets instead
+          jql += ` AND assignee = "${toolUsername}"`;
         }
         jql += ' ORDER BY created DESC';
 

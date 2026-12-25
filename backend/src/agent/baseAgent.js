@@ -10,7 +10,7 @@ import { getChatModel } from '../llm/index.js';
 import settingsService from '../services/settingsService.js';
 import identityService from '../services/identityService.js';
 import { info, warn, debug } from '../utils/logger.js';
-import { recordHandledError } from '../core/safe.js';
+import { recordHandledError, swallow } from '../core/safe.js';
 import { AppError } from '../core/errors.js';
 import { cachedResultLabel, formatSnapshotTime } from '../mcp/baseToolHarness.js';
 
@@ -155,14 +155,26 @@ export async function resolveMemberTarget(identifier, toolType = null) {
     ? ((await identityService.resolveMember(identifier)) || (await identityService.resolveMemberFromText(identifier)))
     : null;
 
-  let toolUsername = identifier || 'unassigned';
-  if (toolType && identifier) {
-    const resolvedUsername = await identityService.getToolUsernameForMember(identifier, toolType);
-    if (resolvedUsername) toolUsername = resolvedUsername;
-  }
+  // Only an account recorded on the roster is searched for; an unknown name is never passed on.
+  let toolUsername = null;
+  if (member && toolType === 'github') toolUsername = member.githubUsername || null;
+  else if (member && toolType) toolUsername = (await identityService.getToolUsernameForMember(member.id || identifier, toolType)) || null;
+  return { member, toolUsername, displayName: member?.displayName || null };
+}
 
-  const displayName = member?.displayName || identifier || 'Engineer';
-  return { member, toolUsername, displayName };
+const MAX_NAMES_IN_QUESTION = 10;
+
+/**
+ * The question to ask when a tool needs a person and none on the roster was named.
+ * @param {string|null} [askedFor] the name that was given but is not on the roster
+ * @returns {Promise<string>}
+ */
+export async function whichEngineerQuestion(askedFor = null) {
+  const members = await identityService.getAllMembers().catch(swallow('agent.baseAgent.whichEngineerQuestion', []));
+  const names = members.map((m) => m.displayName).filter(Boolean).slice(0, MAX_NAMES_IN_QUESTION);
+  const problem = askedFor ? `"${askedFor}" is not in the team roster.` : 'No engineer was specified.';
+  const choice = names.length > 0 ? ` Your team: ${names.map((n) => `**${n}**`).join(', ')}.` : '';
+  return `${problem} Which engineer do you mean?${choice} Reply with the name, or add them in **Admin → Team**.`;
 }
 
 /**
