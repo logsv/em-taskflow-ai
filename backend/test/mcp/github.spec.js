@@ -48,3 +48,48 @@ describe('GitHub MCP tools: measured figures only (E2E 2026-12-08)', () => {
     }
   });
 });
+
+describe('GitHubClient.getDoraEvents', () => {
+  const ago = (days) => new Date(Date.now() - days * 86400000).toISOString();
+  const pr = (number, days, ref = 'main') => ({ number, title: 'Dispatch jobs', created_at: ago(days + 1), updated_at: ago(days), merged_at: ago(days), base: { ref, repo: { default_branch: 'main' } } });
+  let pages;
+  let requested;
+
+  beforeEach(() => {
+    requested = [];
+    spyOn(githubClient, 'getCredentials').and.returnValue({ owner: 'o', repo: 'r' });
+    spyOn(githubClient, 'resolveCredentials').and.resolveTo({ authHeader: 'Bearer x', owner: 'o', repo: 'r' });
+    spyOn(githubClient, 'createAxiosInstance').and.returnValue({
+      get: async (url, { params }) => {
+        if (/releases$/.test(url)) return { data: [] };
+        requested.push(params.page);
+        if (!pages) throw new Error('502');
+        return { data: pages[params.page - 1] || [] };
+      },
+    });
+  });
+
+  it('reads every page of the window, stops after it, and leaves out merges into other branches', async () => {
+    pages = [
+      Array.from({ length: 100 }, (_, i) => pr(i + 1, 1)),
+      [pr(101, 2), pr(102, 2, 'feat/stacked'), ...Array.from({ length: 98 }, (_, i) => pr(200 + i, 40))],
+      [pr(999, 1)],
+    ];
+    const res = await githubClient.getDoraEvents({ time_window: '30d' });
+    expect(res.total_merged_prs).toBe(101);
+    expect(requested).toEqual([1, 2]);
+  });
+
+  it('reports a failed read as failed, not as zero deployments', async () => {
+    pages = null;
+    const out = JSON.parse(await tool('get_dora_events').func({ time_window: '30d' }));
+    expect(out.data_source).toBe('failed');
+    expect(out.deployment_frequency_per_week).toBeUndefined();
+  });
+
+  it('does not take "dispatch" for a patch', async () => {
+    pages = [[pr(1, 1)]];
+    const out = JSON.parse(await tool('get_dora_events').func({ time_window: '30d' }));
+    expect(out.change_failure_rate_pct).toBe(0);
+  });
+});

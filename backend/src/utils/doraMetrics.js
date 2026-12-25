@@ -46,6 +46,34 @@ export function evaluateDoraTier({
   return 'HIGH';
 }
 
+const FAILURE_FIX = /\b(hot-?fix(es)?|roll-?back|roll back|revert(s|ed)?|patch|incident)\b/i;
+
+/**
+ * DORA figures from pull requests merged to the default branch, each counted as one deployment.
+ * Change failure rate is the share whose title says it fixes or undoes an earlier change.
+ * @param {Array<{ number?: number, title?: string, created_at: string, merged_at: string|null }>} pulls
+ * @param {number} days
+ */
+export function measureMergedPrs(pulls, days, now = Date.now()) {
+  const since = now - days * 86400000;
+  const merged = pulls
+    .filter((pr) => pr.merged_at && new Date(pr.merged_at).getTime() >= since)
+    .map((pr) => ({
+      number: pr.number,
+      title: pr.title,
+      lead_time_hours: Number(Math.max(0.1, (new Date(pr.merged_at) - new Date(pr.created_at)) / 3600000).toFixed(2)),
+      merged_at: pr.merged_at,
+      is_hotfix: FAILURE_FIX.test(pr.title || ''),
+    }));
+  const count = merged.length;
+  return {
+    merged,
+    deploymentFrequencyPerWeek: Number((count / (days / 7)).toFixed(2)),
+    leadTimeHours: count ? Number((merged.reduce((sum, pr) => sum + pr.lead_time_hours, 0) / count).toFixed(2)) : null,
+    changeFailureRatePct: count ? Number(((merged.filter((pr) => pr.is_hotfix).length / count) * 100).toFixed(2)) : null,
+  };
+}
+
 /**
  * Identifies delivery and reliability bottlenecks from DORA metrics.
  * 

@@ -35,6 +35,16 @@ router.get('/team', async (req, res) => {
   }
 });
 
+// GET /api/admin/team/owner - The signed-in owner's roster profile, or null when it is not known
+router.get('/team/owner', async (req, res) => {
+  try {
+    const owner = await identityService.getOwnerMember();
+    res.json({ success: true, owner: owner ? { id: owner.id, displayName: owner.displayName } : null, requestId: req.requestId });
+  } catch (err) {
+    return sendError(req, res, err, 'Failed to read the owner profile');
+  }
+});
+
 // GET /api/admin/team/sync/status - Team sync runs on the Temporal `team-sync-schedule` (ADR-014)
 router.get('/team/sync/status', async (req, res) => {
   try {

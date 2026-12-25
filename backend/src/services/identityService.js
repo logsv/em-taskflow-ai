@@ -6,6 +6,85 @@ import { jiraClient } from '../integrations/clients/JiraClient.js';
 import { info, warn, error } from '../utils/logger.js';
 import { swallow, recordHandledError } from '../core/safe.js';
 
+// Accounts that commit or review but are not people. "[bot]" logins are matched separately.
+const BOT_LOGINS = new Set([
+  'claude', 'copilot', 'copilot-swe-agent', 'cursoragent', 'devin-ai-integration', 'coderabbitai',
+  'gemini-code-assist', 'google-labs-jules', 'github-actions', 'dependabot', 'renovate', 'renovate-bot',
+  'snyk-bot', 'web-flow',
+]);
+const BOT_EMAILS = new Set(['noreply@anthropic.com', 'cursoragent@cursor.com']);
+
+const norm = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
+
+/** True for bots and AI coding accounts. Judged on login, account type or email, never on a person's name. */
+export function isBotAccount({ login, type, email } = {}) {
+  return type === 'Bot' || norm(login).includes('[bot]') || BOT_LOGINS.has(norm(login)) || BOT_EMAILS.has(norm(email));
+}
+
+const emailsOf = (m) => [m.email, m.jiraEmail, m.gcalEmail].map(norm).filter(Boolean);
+
+/** How strongly two records describe the same person; 0 means they do not. */
+function matchStrength(record, entry) {
+  const emails = emailsOf(record);
+  const entryEmails = emailsOf(entry);
+  if (entryEmails.some((e) => emails.includes(e))) return 4;
+  if (entry.calendarOnly) return 0;
+  const same = (key) => !!norm(entry[key]) && norm(entry[key]) === norm(record[key]);
+  if (same('jiraAccountId') || same('githubUsername')) return emails.length ? 3 : 2;
+  // A shared name is only a match when no account or email says they are different people.
+  const differs = (key) => !!norm(entry[key]) && !!norm(record[key]) && norm(entry[key]) !== norm(record[key]);
+  const conflict = differs('jiraAccountId') || differs('githubUsername') || (emails.length > 0 && entryEmails.length > 0);
+  return same('displayName') && !conflict ? 1 : 0;
+}
+
+const FILLABLE = ['email', 'githubUsername', 'jiraEmail', 'jiraAccountId', 'gcalEmail', 'notionName', 'track', 'currentLevel', 'targetLevel', 'tenureMonths', 'skills'];
+
+/** Fill the blanks of `target` from `source`; values already there win. */
+function fillFrom(target, source) {
+  // A handle is a stand-in for a name until a source gives the real one.
+  const placeholder = !target.displayName || norm(target.displayName) === norm(target.githubUsername);
+  if (placeholder && source.displayName) target.displayName = source.displayName;
+  for (const key of FILLABLE) if (target[key] === undefined || target[key] === null || target[key] === '') target[key] = source[key];
+  target.aliases = Array.from(new Set([...(target.aliases || []), ...(source.aliases || [])].filter(Boolean)));
+}
+
+/**
+ * Merge people found in the tools with each other and with the stored roster, by email, Jira account,
+ * GitHub login, then name. Bots are skipped. Entries marked `calendarOnly` never add a person: meetings
+ * include people outside the team.
+ * @param {Array<object>} entries
+ * @param {Array<object>} [stored] current roster rows
+ * @returns {Array<object>} records to save (stored rows nobody matched are left out, so left untouched)
+ */
+export function mergeRosterEntries(entries, stored = []) {
+  const records = stored.map((m) => ({ record: { ...m }, stored: true, touched: false }));
+  const ordered = [...entries.filter((e) => !e.calendarOnly), ...entries.filter((e) => e.calendarOnly)];
+  for (const entry of ordered) {
+    if (isBotAccount({ login: entry.githubUsername, email: entry.email })) continue;
+    const matches = records
+      .map((r) => ({ r, strength: matchStrength(r.record, entry) }))
+      .filter((m) => m.strength > 0)
+      .sort((a, b) => b.strength - a.strength || Number(b.r.stored) - Number(a.r.stored));
+    if (matches.length === 0) {
+      const { calendarOnly, ...person } = entry;
+      if (!calendarOnly && (entry.email || entry.githubUsername || entry.jiraAccountId || entry.displayName)) {
+        records.push({ record: { ...person, aliases: [...(entry.aliases || [])] }, stored: false, touched: true });
+      }
+      continue;
+    }
+    const target = matches[0].r;
+    fillFrom(target.record, entry);
+    target.touched = true;
+    // This entry may connect two people found separately (one by email, one by login).
+    for (const { r, strength } of matches.slice(1)) {
+      if (r.stored || strength < 2) continue;
+      fillFrom(target.record, r.record);
+      records.splice(records.indexOf(r), 1);
+    }
+  }
+  return records.filter((r) => r.touched).map((r) => r.record);
+}
+
 class IdentityService {
   constructor() {
     this.cachedMembers = [];
@@ -172,54 +251,8 @@ class IdentityService {
   async autoDiscoverAndSync(options = {}) {
     await settingsService.initialize();
     const rawSettings = settingsService.cachedRawSettings;
-    const discovered = new Map(); // Key: normalized email, gh, or name
-
-    const addOrMerge = (entry) => {
-      const emailKey = entry.email ? entry.email.toLowerCase().trim() : null;
-      const ghKey = entry.githubUsername ? entry.githubUsername.toLowerCase().trim() : null;
-      const nameKey = entry.displayName ? entry.displayName.toLowerCase().trim() : null;
-
-      // Find existing match by email, GitHub username, or display name
-      let foundKey = null;
-      for (const [key, existing] of discovered.entries()) {
-        if (emailKey && existing.email && existing.email.toLowerCase().trim() === emailKey) {
-          foundKey = key;
-          break;
-        }
-        if (ghKey && existing.githubUsername && existing.githubUsername.toLowerCase().trim() === ghKey) {
-          foundKey = key;
-          break;
-        }
-        if (nameKey && existing.displayName && existing.displayName.toLowerCase().trim() === nameKey) {
-          foundKey = key;
-          break;
-        }
-      }
-
-      if (foundKey) {
-        const existing = discovered.get(foundKey);
-        const isBetterName = entry.displayName && entry.displayName.includes(' ') && (!existing.displayName || !existing.displayName.includes(' '));
-        discovered.set(foundKey, {
-          ...existing,
-          displayName: isBetterName ? entry.displayName : (existing.displayName || entry.displayName),
-          email: existing.email || entry.email,
-          githubUsername: existing.githubUsername || entry.githubUsername,
-          jiraEmail: existing.jiraEmail || entry.jiraEmail,
-          jiraAccountId: existing.jiraAccountId || entry.jiraAccountId,
-          gcalEmail: existing.gcalEmail || entry.gcalEmail,
-          notionName: existing.notionName || entry.notionName,
-          track: entry.track || existing.track || 'INDIVIDUAL_CONTRIBUTOR',
-          currentLevel: entry.currentLevel || existing.currentLevel || null,
-          targetLevel: entry.targetLevel || existing.targetLevel || null,
-          aliases: Array.from(new Set([...(existing.aliases || []), ...(entry.aliases || [])])),
-        });
-      } else {
-        const primaryKey = emailKey || ghKey || nameKey;
-        if (primaryKey) {
-          discovered.set(primaryKey, entry);
-        }
-      }
-    };
+    const entries = [];
+    const addOrMerge = (entry) => entries.push(entry);
 
     // 0. Purge legacy mock/dummy fixtures before reconciling real identities
     await databaseService.purgeMockTeamMembers().catch(swallow('services.identityService.autoDiscoverAndSync'));
@@ -293,10 +326,7 @@ class IdentityService {
         jiraAccountId: primaryJiraAccountId,
         gcalEmail: primaryGcal || primaryEmail || '',
         notionName: primaryAdminName,
-        currentLevel: 'M1_EM',
-        targetLevel: 'M2_DIR',
         track: 'ENGINEERING_MANAGEMENT',
-        tenureMonths: 24,
         aliases: Array.from(aliasSet),
       });
     }
@@ -322,7 +352,7 @@ class IdentityService {
           const contributors = await githubClient.getContributors().catch(swallow('services.identity', []));
 
           for (const c of contributors) {
-            if (c.login && !c.login.includes('[bot]')) {
+            if (c.login && !isBotAccount(c)) {
               addOrMerge({
                 id: `mem_gh_${c.login.toLowerCase()}`,
                 displayName: c.login,
@@ -338,7 +368,7 @@ class IdentityService {
           for (const item of commits) {
             const author = item.commit?.author;
             const ghLogin = item.author?.login;
-            if (author?.email && !author.email.includes('noreply.github.com')) {
+            if (author?.email && !author.email.includes('noreply.github.com') && !isBotAccount({ ...item.author, email: author.email })) {
               addOrMerge({
                 id: `mem_${author.email.split('@')[0].replace(/[^a-z0-9]/gi, '_')}`,
                 displayName: author.name || ghLogin || 'Engineer',
@@ -421,6 +451,7 @@ class IdentityService {
                   displayName: att.displayName || att.email.split('@')[0],
                   email: att.email,
                   gcalEmail: att.email,
+                  calendarOnly: true,
                   aliases: [att.displayName, att.email].filter(Boolean),
                 });
               }
@@ -526,7 +557,7 @@ class IdentityService {
 
     // Upsert all discovered members into PostgreSQL
     const savedMembers = [];
-    for (const [_, entry] of discovered) {
+    for (const entry of mergeRosterEntries(entries, await this.getAllMembers())) {
       // Levels and tenure pass through as given (null = unknown); the upsert keeps values the owner entered.
       const saved = await databaseService.upsertTeamMember(entry);
       savedMembers.push(saved);
