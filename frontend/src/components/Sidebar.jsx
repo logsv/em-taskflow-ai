@@ -142,10 +142,6 @@ function Sidebar({
   onArchiveSession,
   isOpen, 
   setIsOpen, 
-  onOpenAdmin, 
-  onOpenActionHub,
-  onOpenToday,
-  onOpenDevSettings,
   onOpenQuickActions,
   onNewChat 
 }) {
@@ -210,20 +206,15 @@ function Sidebar({
           <div className="sidebar-nav-section">
             <div className="sidebar-section-label">Workspace</div>
             <div className="sidebar-nav-items">
-              <button
-                type="button"
-                className="sidebar-nav-link active"
-                onClick={startNewChat}
-                title="Chat"
-              >
+              <a href="/" target="_blank" rel="noopener noreferrer" className="sidebar-nav-link active" title="Chat (opens in a new tab)">
                 <span className="nav-item-icon">💬</span>
                 <span className="nav-item-text">Overview</span>
-              </button>
+              </a>
 
-              <button type="button" className="sidebar-nav-link" onClick={onOpenToday} title="What needs you today">
+              <a href="/today" target="_blank" rel="noopener noreferrer" className="sidebar-nav-link" title="What needs you today (opens in a new tab)">
                 <span className="nav-item-icon">☀️</span>
                 <span className="nav-item-text">My Day</span>
-              </button>
+              </a>
 
               <button
                 type="button"
@@ -240,18 +231,7 @@ function Sidebar({
                 <span className="nav-shortcut-badge">⌘K</span>
               </button>
 
-              <button
-                type="button"
-                className="sidebar-nav-link"
-                onClick={() => {
-                  if (typeof onOpenActionHub === 'function') {
-                    onOpenActionHub();
-                  } else {
-                    window.location.href = '/actions';
-                  }
-                }}
-                title="Action items"
-              >
+              <a href="/actions" target="_blank" rel="noopener noreferrer" className="sidebar-nav-link" title="Action items (opens in a new tab)">
                 <span className="nav-item-icon">📋</span>
                 <span className="nav-item-text">Action items</span>
                 {pendingActionsCount > 0 && (
@@ -259,7 +239,7 @@ function Sidebar({
                     {pendingActionsCount}
                   </span>
                 )}
-              </button>
+              </a>
             </div>
           </div>
 
@@ -325,21 +305,10 @@ function Sidebar({
             </div>
           </div>
 
-          <button
-            type="button"
-            className="sidebar-settings-btn"
-            onClick={() => {
-              if (typeof onOpenDevSettings === 'function') {
-                onOpenDevSettings();
-              } else if (typeof onOpenAdmin === 'function') {
-                onOpenAdmin();
-              }
-            }}
-            title="Settings and tools"
-          >
+          <a href="/admin" target="_blank" rel="noopener noreferrer" className="sidebar-settings-btn" title="Settings and tools (opens in a new tab)">
             <span>⚙️</span>
             <span>Settings and tools</span>
-          </button>
+          </a>
         </div>
       </aside>
     </>
