@@ -120,6 +120,16 @@ describe('RAG Service', () => {
       expect(asked.length).toBe(2);
     });
 
+    it('never answers a question about one file with a cached answer about another', async () => {
+      reply = 'The duty manager [1].';
+      await ragService.baselineRetrieve('Five main points');
+      for (const filename of ['refunds.md', 'office.md']) {
+        const result = await ragService.baselineRetrieve('Five main points', { metadataFilter: { filename } });
+        expect(result.fromCache).toBeUndefined();
+      }
+      expect(asked.length).toBe(3);
+    });
+
     it('answers again after a document changes', async () => {
       reply = 'The duty manager [1].';
       await ragService.baselineRetrieve('Who signs off refunds?');
