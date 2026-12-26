@@ -1,0 +1,5 @@
+#!/bin/sh
+# Runs a quick routing evaluation when the pushed commits can change routing.
+# Turn on once per clone: git config core.hooksPath .githooks
+# EVAL=full: every golden case. EVAL=skip: no evaluation.
+exec node "$(git rev-parse --show-toplevel)/scripts/pre-push-eval.mjs"

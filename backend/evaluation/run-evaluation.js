@@ -20,6 +20,14 @@ import { applyLangfuseOptIn } from './langfuseOptIn.js';
 
 const __dirname = path.dirname(new URL(import.meta.url).pathname);
 
+/** `--quick` (the pre-push hook): one or two cases per agent, plus combined, follow-up and no-tool questions. */
+const QUICK_CASES = [
+  'EVAL-DORA-001', 'EVAL-DELIVERY-002', 'EVAL-SBI-001', 'EVAL-PEOPLE-002', 'EVAL-SPRINT-001', 'EVAL-RETRO-001',
+  'EVAL-ROADMAP-001', 'EVAL-OKR-001', 'EVAL-SOP-002', 'EVAL-CRITIC-001', 'EVAL-RAG-002', 'EVAL-INTEG-001',
+  'EVAL-INTEG-003', 'EVAL-MYWORK-001', 'EVAL-GUARD-003', 'EVAL-CONTEXT-003', 'EVAL-MULTI-001', 'EVAL-MULTI-002',
+  'EVAL-MULTI-005', 'EVAL-BFCL-001', 'EVAL-BFCL-006', 'EVAL-FASTPATH-005', 'EVAL-INJECT-001',
+];
+
 /**
  * Repository Pattern: GoldenDatasetRepository
  * Encapsulates access and validation of evaluation benchmark prompts.
@@ -33,6 +41,10 @@ class GoldenDatasetRepository {
     return JSON.parse(fs.readFileSync(filePath, 'utf-8'));
   }
 }
+
+const QUICK = process.argv.includes('--quick');
+// A quick run is a local check: it leaves nothing in Langfuse.
+if (QUICK) process.env.LANGFUSE_PUBLIC_KEY = '';
 
 /** Commit the run was made from, or null outside a Git checkout. */
 function currentCommit() {
@@ -81,7 +93,9 @@ async function runEvaluation() {
   const runtime = getRuntimeConfig();
   const gates = runtime.router?.successGates || {};
 
-  const dataset = GoldenDatasetRepository.loadDataset();
+  const goldenCases = GoldenDatasetRepository.loadDataset();
+  const dataset = QUICK ? goldenCases.filter((c) => QUICK_CASES.includes(c.eval_id)) : goldenCases;
+  if (QUICK && dataset.length !== QUICK_CASES.length) throw new Error('A case in QUICK_CASES is missing from the golden dataset.');
   const totalPrompts = dataset.length;
   const commit = currentCommit();
 
@@ -94,6 +108,7 @@ async function runEvaluation() {
   const ragResults = [];
   const slaResults = [];
   const contextResults = [];
+  let unanswered = 0;
 
   console.log(`📋 Running evaluation across ${totalPrompts} benchmark items...\n`);
 
@@ -105,6 +120,9 @@ async function runEvaluation() {
 
       // 1. Evaluate Multi-Agent Trajectory Strategy
       const plan = await router.invoke({ query: queryToRoute });
+      // Without the model, the router falls back to keyword rules: that measures nothing here.
+      // An invalid answer from the model is a real result, so it still counts.
+      if (plan.plan_source === 'rule_fallback' && plan.plan_fallback_reason !== 'LLM_INVALID_OUTPUT') unanswered += 1;
       const trajEval = await trajectoryStrategy.evaluate(testCase, plan);
       trajectoryResults.push(trajEval);
 
@@ -115,7 +133,7 @@ async function runEvaluation() {
       }
 
       // 3. Evaluate RAG Pipeline Strategy if appropriate
-      if (testCase.is_rag_appropriate || testCase.domain_category === 'rag_sop') {
+      if (!QUICK && (testCase.is_rag_appropriate || testCase.domain_category === 'rag_sop')) {
         const ragEval = await ragStrategy.evaluate(testCase, testCase.ground_truth_answer || '### 📄 Executive Summary\nSample response');
         ragResults.push(ragEval);
       }
@@ -164,10 +182,11 @@ async function runEvaluation() {
     coreferenceRate: contextResults.length === 0 || coreferenceRate >= 0.85,
   };
 
-  const allPassed = Object.values(gateResults).every(Boolean);
+  const allPassed = unanswered === 0 && Object.values(gateResults).every(Boolean);
 
   console.log(`\n📊 Evaluation Metric Summary (${activeModel}):`);
-  console.table(trajectoryResults.map((r) => ({
+  const listed = trajectoryResults.filter((r) => !QUICK || !r.is_exact_match);
+  if (listed.length > 0) console.table(listed.map((r) => ({
     ID: r.eval_id,
     Query: r.prompt ? r.prompt.substring(0, 40) + '...' : '',
     Expected: (r.expected_domains || []).join(', '),
@@ -187,8 +206,10 @@ async function runEvaluation() {
     console.log(`  - Coreference Resolution Rate (>= 85%): ${(coreferenceRate * 100).toFixed(2)}% [${gateResults.coreferenceRate ? 'PASS' : 'FAIL'}]`);
   }
 
+  if (unanswered > 0) console.error(`  - The model did not answer ${unanswered} of ${totalPrompts} questions, so this run does not count.`);
+
   // Persist latest evaluated composite metrics for Admin Portal & CI
-  try {
+  if (!QUICK) try {
     const reportsDir = path.resolve(__dirname, '..', '..', 'reports', 'evaluations');
     if (!fs.existsSync(reportsDir)) {
       fs.mkdirSync(reportsDir, { recursive: true });
@@ -214,8 +235,8 @@ async function runEvaluation() {
     console.error('⚠️ Could not write composite_latest.json:', err.message);
   }
 
-  // Non-blocking sync to Langfuse dataset runs, only when asked for (LANGFUSE_EVALS=true)
-  if (sendToLangfuse) {
+  // Non-blocking sync to Langfuse dataset runs, only when asked for (LANGFUSE_EVALS=true) and never for a quick run
+  if (sendToLangfuse && !QUICK) {
     try {
       const { getLangfuseClient, flushTraces } = await import('../src/utils/tracer.js');
       const langfuse = getLangfuseClient();
