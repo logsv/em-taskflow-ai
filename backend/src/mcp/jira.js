@@ -32,13 +32,15 @@ export function createNativeJiraTools() {
             status: i.fields?.status?.name || "Unknown",
             assignee: i.fields?.assignee?.displayName || "unassigned",
             due_date: i.fields?.duedate || null,
-            priority: i.fields?.priority?.name || "Medium",
+            priority: i.fields?.priority?.name || null,
             blocked_by: blockedBy.length > 0 ? blockedBy.join(", ") : null,
           };
         });
 
         return JSON.stringify({
           total: searchRes?.total ?? formatted.length,
+          // Jira has more matches than these, even when it gives no total.
+          more: searchRes?.isLast === false || Boolean(searchRes?.nextPageToken),
           issues: formatted,
           source: "jira_live_api",
         }, null, 2);

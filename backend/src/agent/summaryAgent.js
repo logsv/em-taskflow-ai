@@ -18,7 +18,8 @@ import { extractFigures, verifyFigures } from '../pipeline/verifier.js';
 import { incCounter } from '../core/metrics.js';
 import { recordHandledError } from '../core/safe.js';
 import { DEFAULT_CHAT_CONTEXT_TOKENS } from '../llm/models.js';
-import { SUMMARY_AGENT_SYSTEM_PROMPT } from './prompts.js';
+import { RECORD_LIST_RULES, SUMMARY_AGENT_SYSTEM_PROMPT } from './prompts.js';
+import { describeWorkItems, onlyWorkItems, renderWorkItems, workItemsIn } from './workItems.js';
 
 /** Paths whose answer is assembled from several tools and gets one composed answer. */
 export const COMPOSED_PATHS = new Set(['capability-pipeline', 'integration-supervisor']);
@@ -46,6 +47,15 @@ export const SummarySchema = z.object({
   decisions_needed: z.array(z.string()).max(5).default([]),
   next_steps: z.array(z.string()).max(6).default([]),
 });
+
+// Decided first, so the model does not write out records that are listed under its answer anyway.
+const UserAsksFor = z.object({ user_asks_for: z.enum(['the_records', 'something_else']) });
+const MAX_FINDINGS_ABOVE_LIST = 3;
+
+/** Links the sources do not contain are made up: keep their text only. */
+export function dropUnknownLinks(text, sources) {
+  return String(text).replace(/\[([^\]\n]*)\]\(([^)\s]*)\)?/g, (link, label, url) => (url && link.endsWith(')') && sources.some((s) => s.includes(url)) ? link : label));
+}
 
 const UNVERIFIED_NOTICE_RE = /^>\s.*Unverified/;
 
@@ -194,37 +204,49 @@ export async function composeFinalAnswer({ query, draft, evidence = [], decision
   }
   const evidenceTexts = evidenceToTexts(evidence);
   const preserved = preservedSections(text);
+  const workItems = workItemsIn(evidence);
+  // Only tickets, issues or pull requests were read: the model gets their exact counts, not every record.
+  const listOnly = topics.length === 0 && onlyWorkItems(evidence);
+  // Without a usable answer the records are shown as they are; a list draft is the model's own retelling.
+  const fallback = listOnly ? renderWorkItems(workItems, true) : draft;
   try {
     // A team report is shown in full above the composed text; the model writes only about the other topic.
     const composeDraft = topics.length === 1 && verbatim.some(isTeamReport) ? topics[0].data.summary : text;
     const res = await callLlm({
       task: 'compose',
-      // One required field per topic: the model cannot leave out part of a multi-topic question.
-      schema: topics.length > 1
-        ? SummarySchema.extend({ topics: z.object(Object.fromEntries(topics.map((t) => [t.domain, z.string().min(1)]))) })
-        : SummarySchema,
+      schema: (listOnly ? UserAsksFor : z.object({})).extend({
+        ...SummarySchema.shape,
+        ...(listOnly ? { key_findings: z.array(z.string()).max(MAX_FINDINGS_ABOVE_LIST).default([]) } : {}),
+        // One required field per topic: the model cannot leave out part of a multi-topic question.
+        ...(topics.length > 1 ? { topics: z.object(Object.fromEntries(topics.map((t) => [t.domain, z.string().min(1)]))) } : {}),
+      }),
       maxTokens: ANSWER_TOKENS,
       messages: [
         { role: 'system', content: SUMMARY_AGENT_SYSTEM_PROMPT },
         {
           role: 'user',
-          content: buildComposePrompt({ query, draft: composeDraft, evidence: evidence.filter((e) => !verbatim.includes(e)), topics, threadContext }),
+          content: listOnly
+            ? buildComposePrompt({ query, draft: `${RECORD_LIST_RULES}\n\n${describeWorkItems(workItems)}`, threadContext })
+            : buildComposePrompt({ query, draft: composeDraft, evidence: evidence.filter((e) => !verbatim.includes(e)), topics, threadContext }),
         },
       ],
     });
     const asWritten = (items) => items.map((e) => e.data.summary);
     const answer = [...asWritten(verbatim.filter(isTeamReport)), renderSummary(res.value, preserved), ...asWritten(verbatim.filter((e) => !isTeamReport(e)))].join('\n\n');
-    const figures = checkComposedFigures(answer, text, evidenceTexts, decision, query);
+    // Copied from the tool data, so not part of the figure check, which is for text the model wrote.
+    const withItems = (body) => [listOnly ? dropUnknownLinks(body, workItems.flatMap((g) => g.items.map((i) => i.url || ''))) : body, renderWorkItems(workItems, res.value.user_asks_for === 'the_records')].filter(Boolean).join('\n\n');
+    // Ticket keys hold numbers too (SCRUM-30), so a count is checked against the counts, not the records.
+    const figures = checkComposedFigures(answer, listOnly ? '' : text, listOnly ? [describeWorkItems(workItems)] : evidenceTexts, decision, query);
     if (figures.length) {
       record(false, 'unsupported_figures', { unsupported: figures.slice(0, 8) });
       decision.reasons?.push(`summary_agent_unsupported_figures:${figures.length}`);
-      return draft;
+      return listOnly ? fallback : withItems(draft);
     }
-    record(true, 'ok', { attempts: res.attempts });
-    return answer;
+    record(true, 'ok', { attempts: res.attempts, ...(listOnly ? { userAsksFor: res.value.user_asks_for } : {}) });
+    return withItems(answer);
   } catch (err) {
     recordHandledError('agent.summaryAgent.compose', err);
     record(false, err?.code ? String(err.code).toLowerCase() : 'llm_error');
-    return draft;
+    return fallback;
   }
 }
