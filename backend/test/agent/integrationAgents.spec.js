@@ -275,6 +275,14 @@ describe('Search built from the options an agent picks', () => {
     expect(run.toolsUsed).toEqual([]);
   });
 
+  it('gives the supervisor the counts and keeps the full records as evidence', async () => {
+    const records = JSON.stringify({ total: 1, issues: [{ key: 'ENG-1', summary: 'Login', status: 'To Do', priority: null }], source: 'jira_live_api' });
+    const search = new DynamicStructuredTool({ name: 'jira_search', description: 'd', schema: z.object({ jql: z.string(), max_results: z.number() }), func: async () => records });
+    const run = await runWithIntegrationEvidence(() => createIntegrationReadTool('jira', [search]).invoke({ status: 'open' }));
+    expect(run.result).toContain('Jira: 1 records found');
+    expect(run.outputs).toEqual([records]);
+  });
+
   it('runs releases through the deployment read', async () => {
     const search = fakeTool('search_issues', { query: z.string() });
     const events = fakeTool('get_dora_events', { time_window: z.string() });

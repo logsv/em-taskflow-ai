@@ -24,6 +24,7 @@ import {
 import { findEngineerName } from './preRouterRewriter.js';
 import { whichEngineerQuestion } from '../agent/baseAgent.js';
 import { buildTeam } from '../agent/teamReport.js';
+import { understandRequest } from '../agent/understandRequest.js';
 import { DIRECT_ANSWER_PROMPT, EARLIER_ATTACHMENT_PROMPT } from "../agent/prompts.js";
 
 const VALID_DOMAINS = new Set([
@@ -322,7 +323,7 @@ export class LangGraphAgentService {
     // One final answer for tool-backed paths, written by the summary agent from the tools'
     // drafts and data (falls back to the draft; see agent/summaryAgent.js).
     const finalAnswer = await composeFinalAnswer({
-      query: queryToRun,
+      query: decision.request || queryToRun, // a follow-up as it was understood
       draft: result.answer || "",
       evidence: result.evidence || [],
       decision,
@@ -581,7 +582,7 @@ export class LangGraphAgentService {
     // domain) still need an LLM to choose MCP tool arguments: the supervisor handles those.
     if (decision.mcpReady && forceToolUse) {
       const threadContext = threadContextFor("supervisor", options.messages, query);
-      const supervisorResult = await executeAgentQuery(query, {
+      const runSupervisor = (request) => executeAgentQuery(request, {
         ...options,
         // Context only, never the thread's messages.
         history: threadContext ? [{ role: "system", content: threadContext }] : [],
@@ -590,14 +591,27 @@ export class LangGraphAgentService {
         routingPlan,
         maxIterations: 25,
       });
-      decision.toolsUsed = toArray(supervisorResult.toolsUsed);
-      const asks = [...new Set(toArray(supervisorResult.asks))];
-      if (asks.length > 0 && !decision.toolsUsed.some((t) => String(t).endsWith("_read"))) {
-        // Nothing was read because the request left something open: ask, do not report a failure.
+      const askUser = (answer) => {
         decision.selectedPath = "clarification";
         decision.needsClarification = true;
-        return { answer: asks.join("\n\n"), sources: [] };
+        return { answer, sources: [] };
+      };
+      const readNothing = (result) => !toArray(result.toolsUsed).some((t) => String(t).endsWith("_read"));
+
+      let supervisorResult = await runSupervisor(query);
+      if (readNothing(supervisorResult) && toArray(supervisorResult.asks).length === 0) {
+        // The agent did not know what to read: work out what the user means, or ask.
+        const understood = await understandRequest(query, threadContext);
+        if (understood?.clear) {
+          decision.request = understood.request;
+          supervisorResult = await runSupervisor(understood.request);
+        }
+        if (understood && readNothing(supervisorResult) && toArray(supervisorResult.asks).length === 0) return askUser(understood.question);
       }
+      decision.toolsUsed = toArray(supervisorResult.toolsUsed);
+      const asks = [...new Set(toArray(supervisorResult.asks))];
+      // Nothing was read because the request left something open: ask, do not report a failure.
+      if (asks.length > 0 && readNothing(supervisorResult)) return askUser(asks.join("\n\n"));
 
       const policy = this.validatePolicy(routingPlan, decision.toolsUsed, forceToolUse);
       decision.policy = policy;

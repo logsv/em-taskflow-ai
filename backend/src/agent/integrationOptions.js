@@ -137,7 +137,7 @@ const jira = {
     if (o.text) parts.push(`text ~ ${quoted(o.text)}`);
     if (o.within_days) parts.push(`${o.status === 'done' ? 'resolved' : 'updated'} >= -${o.within_days}d`);
     if (parts.length === 0) return { ask: 'Say which tickets: a status, person, type or topic.' };
-    return { args: { jql: `${parts.join(' AND ')} ORDER BY updated DESC` } };
+    return { args: { jql: `${parts.join(' AND ')} ORDER BY updated DESC`, max_results: 50 } };
   },
 };
 

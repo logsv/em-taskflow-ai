@@ -12,6 +12,7 @@
  *   in request-scoped storage. executeAgentQuery returns them as evidence for the figure check and
  *   the summary agent.
  */
+import { describeWorkItems, onlyWorkItems, workItemsIn } from './workItems.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createMiddleware } from 'langchain';
 import { DynamicStructuredTool } from '@langchain/core/tools';
@@ -167,7 +168,8 @@ export function createIntegrationReadTool(integration, loadedTools = []) {
         }
       }
       store?.outputs.push(text);
-      return text;
+      // The summary agent lists the records from the evidence; the supervisor only needs to know what was found.
+      return store && onlyWorkItems([text]) ? describeWorkItems(workItemsIn([text])) : text;
     },
   });
 }
