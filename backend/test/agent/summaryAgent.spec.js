@@ -58,6 +58,25 @@ describe('summaryAgent', () => {
       expect(await composeFinalAnswer({ query: 'q', draft: 'ask', evidence: [ask], decision: decisionFor(), llm })).toBe('ask');
       expect(llm).toHaveBeenCalledTimes(1);
     });
+
+    it('shows a list of actions and owners as the tool wrote it', async () => {
+      const actions = { domain: 'delivery', tool: 'delivery', data: { action_items: [{ owner: 'Ben' }], summary: '1. **Unblock ENG-4**\n   - Owner: Ben' } };
+      const llm = jasmine.createSpy('llm').and.resolveTo({ value: { ...GOOD, answer: 'Fine.', key_findings: [], next_steps: [] }, attempts: 1 });
+      const decision = decisionFor();
+      expect(await composeFinalAnswer({ query: 'q', draft: 'actions', evidence: [actions], decision, llm })).toBe('actions');
+      expect(decision.summaryAgent).toEqual({ composed: false, reason: 'action_items' });
+      expect(llm).not.toHaveBeenCalled();
+      expect(await composeFinalAnswer({ query: 'q', draft: 'd', evidence: [topics[0], actions], decision: decisionFor(), llm })).toContain(actions.data.summary);
+    });
+  });
+
+  it('shows a request for the report as written, never as a verdict', async () => {
+    const ask = { domain: 'critic', tool: 'audit_em_report', data: { status: 'NEEDS_INPUT', summary: 'I have no report text to review yet.' } };
+    const llm = jasmine.createSpy('llm');
+    const decision = decisionFor();
+    expect(await composeFinalAnswer({ query: 'Audit our report', draft: ask.data.summary, evidence: [ask], decision, llm })).toBe(ask.data.summary);
+    expect(llm).not.toHaveBeenCalled();
+    expect(decision.summaryAgent.reason).toBe('asked_for_input');
   });
 
   it('composes one answer for tool-backed paths and keeps links, notices and the "Not included" block', async () => {

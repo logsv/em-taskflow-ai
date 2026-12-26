@@ -211,6 +211,27 @@ describe('Phase 5 Planning & Strategy Agents Specs: Sprint, Retro, Roadmap, OKR'
       expect(res.data.summary).not.toContain('14.5');
     });
 
+    it('says what each connected source returned instead of asking to connect it', async () => {
+      const original = { ...sprintRetroTool.mcpExecutors };
+      Object.assign(sprintRetroTool.mcpExecutors, {
+        slack: async () => null,
+        jira: async () => ({ total_incidents_reported: 0, recent_incidents: [], source: 'mcp_jira' }),
+        github: async () => ({ pr_turnaround_hours: null, total_prs_merged: 52, source: 'mcp_github' }),
+      });
+      try {
+        const { data } = await sprintRetroTool.invoke({ sources: ['slack', 'jira', 'github'] });
+        expect(data.status).toBe('NEEDS_INPUT');
+        expect(data.checked).toEqual([
+          'Slack: no retro messages could be read',
+          'Jira: 0 bug or incident ticket(s)',
+          'GitHub: 52 pull request(s) merged in the last 30 days, review time not measured',
+        ]);
+        expect(data.summary).not.toContain('connect');
+      } finally {
+        Object.assign(sprintRetroTool.mcpExecutors, original);
+      }
+    });
+
     it('parses raw retro notes into wins and friction with their origin', async () => {
       const res = await sprintRetroTool.invoke({ sprint_id: 'sprint_102', retro_notes: NOTES, fetch_fresh_data: false });
       expect(res.status).toBe('SUCCESS');

@@ -105,6 +105,22 @@ describe('ChatApplicationService', () => {
     expect(result.meta.authRequired).toBeUndefined();
   });
 
+  it('hands the agent the last answer in full, but not a question we asked', async () => {
+    const ask = async (metadata) => {
+      const dbService = {
+        ensureThread: jasmine.createSpy('ensureThread').and.resolveTo({ id: 'th_1' }),
+        getThreadMessages: jasmine.createSpy('getThreadMessages').and.resolveTo([{ role: 'user', content: 'q' }, { role: 'assistant', content: 'WIP is 7.\nLimit 5.', metadata }]),
+        saveMessage: jasmine.createSpy('saveMessage').and.resolveTo({ id: 1 }),
+      };
+      const agent = { processQuery: jasmine.createSpy('processQuery').and.resolveTo({ answer: 'ok', sources: [], meta: { decision: {} } }) };
+      await new ChatApplicationService({ dbService, agent }).processChat({ message: 'Audit your last answer', threadId: 'th_1' });
+      return agent.processQuery.calls.mostRecent().args[1].previousAnswer;
+    };
+    expect(await ask({})).toBe('WIP is 7.\nLimit 5.');
+    expect(await ask({ needsClarification: true })).toBeNull();
+    expect(await ask({ summaryAgent: { composed: false, reason: 'asked_for_input' } })).toBeNull();
+  });
+
   it('after answering, records the turn in the thread state and offers the saved messages for summarising', async () => {
     const dbService = {
       ensureThread: jasmine.createSpy('ensureThread').and.resolveTo({ id: 'th_mem', title: 'Career' }),

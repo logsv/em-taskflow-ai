@@ -102,6 +102,12 @@ export class ChatApplicationService {
     const lastMessage = existingMessages[existingMessages.length - 1];
     const pendingRequest = lastMessage?.role === 'assistant' ? lastMessage.metadata?.pendingRequest || null : null;
 
+    // The last answer in full, for "audit this report". A question back to the user is not a report.
+    const lastWasQuestion = lastMessage?.metadata?.needsClarification || String(lastMessage?.metadata?.summaryAgent?.reason || '').startsWith('asked_for_');
+    const previousAnswer = lastMessage?.role === 'assistant' && !lastWasQuestion
+      ? lastMessage.content || null
+      : null;
+
     const result = await this.agentService.processQuery(queryToProcess, {
       threadId: ensuredThread.id,
       sessionId: sessionContext?.sessionId || null,
@@ -113,6 +119,7 @@ export class ChatApplicationService {
       contextMatrix,
       entities: extractedEntities,
       pendingRequest,
+      previousAnswer,
     });
 
     const decision = result.meta?.decision || {};

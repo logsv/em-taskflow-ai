@@ -272,6 +272,23 @@
     }
   },
   {
+    "eval_id": "EVAL-DELIVERY-009",
+    "user_query": "Formulate a blameless de-bottlenecking action item for this sprint with clear owners",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "delivery"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "analyze_delivery_bottlenecks"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1
+    }
+  },
+  {
     "eval_id": "EVAL-SBI-001",
     "user_query": "Format a Situation-Behavior-Impact (SBI) feedback report for senior dev code review turnaround delays.",
     "domain_category": "multi_agent",
@@ -1243,6 +1260,23 @@
   {
     "eval_id": "EVAL-CRITIC-002",
     "user_query": "Critique this quarterly EM operational report for data consistency, clarity, and constructive tone.",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "critic"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "audit_em_report"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1
+    }
+  },
+  {
+    "eval_id": "EVAL-CRITIC-009",
+    "user_query": "Audit and critique our sprint delivery report for executive clarity and risk identification",
     "domain_category": "multi_agent",
     "expected_domains": [
       "critic"

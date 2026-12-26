@@ -7,6 +7,8 @@ import { hasKeyword } from '../utils/keywords.js';
 const asksForBlockedPrs = (q) => hasKeyword(q, 'block') && (hasKeyword(q, 'pr') || q.includes('pull request'));
 
 const RULES = [
+  // First: action items about pull requests, WIP or blockers are still action items.
+  ['ACTION_ITEMS', (q) => q.includes('action item') || q.includes('retro item')],
   ['BLOCKERS', (q) => asksForBlockedPrs(q) && (hasKeyword(q, 'ticket') || hasKeyword(q, 'jira'))],
   ['BLOCKED_PRS', asksForBlockedPrs],
   ['PRS', (q) => hasKeyword(q, 'pr') || q.includes('pull request')],
@@ -15,7 +17,6 @@ const RULES = [
   ['RELEASES', (q) => hasKeyword(q, 'release') || hasKeyword(q, 'deploy')],
   ['ONE_ON_ONES', (q) => hasKeyword(q, '1-on-1') || q.includes('one on one') || hasKeyword(q, 'meeting')],
   ['SKILL_GAPS', (q) => hasKeyword(q, 'skill') || hasKeyword(q, 'gap') || hasKeyword(q, 'competenc')],
-  ['ACTION_ITEMS', (q) => q.includes('action item') || q.includes('retro item')],
   ['PATTERNS', (q) => hasKeyword(q, 'pattern') || hasKeyword(q, 'recurring') || hasKeyword(q, 'friction')],
   ['EPICS', (q) => hasKeyword(q, 'epic') || q.includes('roadmap item')],
   ['DRIFT', (q) => hasKeyword(q, 'drift') || q.includes('scope creep') || hasKeyword(q, 'milestone')],
