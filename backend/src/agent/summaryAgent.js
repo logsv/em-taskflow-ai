@@ -84,8 +84,11 @@ export function fitTexts(texts, limit) {
 
 const TOPIC_TITLES = { dora: 'DORA metrics', delivery: 'Delivery', sbi: 'SBI feedback', people: 'People', sprint: 'Sprint', retro: 'Retrospective', roadmap: 'Roadmap', okr: 'OKRs', sop: 'SOP compliance', critic: 'Report review' };
 
+// The tool asked the user for something it needs: who is meant, or the text to work on.
+const ASK_STATUSES = new Set(['NEEDS_ENGINEER', 'NEEDS_INPUT']);
+
 /** Shown as the tool wrote it: a question to the user, or a list of actions with their owners. */
-const isVerbatim = (e) => e.data.status === 'NEEDS_ENGINEER' || Array.isArray(e.data.action_items);
+const isVerbatim = (e) => ASK_STATUSES.has(e.data.status) || Array.isArray(e.data.action_items);
 
 /** Tool runs to summarise, and the ones whose own text is the answer. */
 function splitEvidence(evidence) {
@@ -181,7 +184,9 @@ export async function composeFinalAnswer({ query, draft, evidence = [], decision
   const { topics, verbatim } = splitEvidence(evidence);
   if (verbatim.length > 0 && topics.length === 0) {
     // The answer is a question to the user or a finished action list; there is nothing to summarise.
-    record(false, verbatim.some((e) => e.data.status === 'NEEDS_ENGINEER') ? 'asked_for_engineer' : 'action_items');
+    const has = (test) => verbatim.some((e) => test(e.data));
+    record(false, has((d) => d.status === 'NEEDS_ENGINEER') ? 'asked_for_engineer'
+      : has((d) => Array.isArray(d.action_items)) ? 'action_items' : 'asked_for_input');
     return draft;
   }
   const evidenceTexts = evidenceToTexts(evidence);

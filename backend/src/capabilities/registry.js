@@ -16,6 +16,7 @@ import { roadmapAlignmentTool } from '../agent/roadmapAgent.js';
 import { okrProgressTool } from '../agent/okrAgent.js';
 import { sopComplianceTool } from '../agent/sopAgent.js';
 import { auditReportTool } from '../agent/criticAgent.js';
+import { reportToReview } from './reportSubject.js';
 
 /**
  * @typedef {Object} CapabilityTool
@@ -82,7 +83,7 @@ export const CAPABILITIES = [
     examples: ['Are we following the code review SOP?', 'Critique this status report draft'],
     tools: [
       { domain: 'sop', integrations: ['notion'], tool: sopComplianceTool, input: (q) => ({ mode: 'ANALYZE', query: String(q || '') }) },
-      { domain: 'critic', integrations: [], tool: auditReportTool, input: (q) => ({ mode: 'ANALYZE', draft_response: String(q || '') }) },
+      { domain: 'critic', integrations: [], tool: auditReportTool, input: (q, ctx) => ({ mode: 'ANALYZE', ...reportToReview(q, ctx.previousAnswer) }) },
     ],
   },
 ];

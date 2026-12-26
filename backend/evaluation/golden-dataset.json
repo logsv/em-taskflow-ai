@@ -1275,6 +1275,23 @@
     }
   },
   {
+    "eval_id": "EVAL-CRITIC-009",
+    "user_query": "Audit and critique our sprint delivery report for executive clarity and risk identification",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "critic"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "audit_em_report"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1
+    }
+  },
+  {
     "eval_id": "EVAL-CRITIC-003",
     "user_query": "Review draft performance review summary to ensure feedback is blameless, empathetic, and evidence-grounded.",
     "domain_category": "multi_agent",

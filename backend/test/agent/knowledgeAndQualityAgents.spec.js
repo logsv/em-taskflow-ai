@@ -128,7 +128,7 @@ describe('Phase 6 Knowledge & Quality Agents Specs: SOP RAG & Reflective Critic 
 
     it('should reject draft with vanity metrics or fake handles and generate sanitized revision', async () => {
       const res = await auditReportTool.invoke({
-        draft_response: 'Developer @logsv wrote 500 lines of code and had total commits: 45 this week.',
+        draft_response: 'Developer @fake_user wrote 500 lines of code and had total commits: 45 this week.',
         audit_type: 'full_audit',
         mode: 'ANALYZE',
       });
@@ -140,8 +140,40 @@ describe('Phase 6 Knowledge & Quality Agents Specs: SOP RAG & Reflective Critic 
       expect(res.data.audits.fallback_integrity_check).toContain('FAIL');
       expect(res.data.violations.length).toBeGreaterThan(0);
       expect(res.data.sanitized_revision).toBeDefined();
-      expect(res.data.sanitized_revision).not.toContain('@logsv');
+      expect(res.data.sanitized_revision).not.toContain('@fake_user');
       expect(res.data.sanitized_revision).not.toContain('500 lines of code');
+    });
+
+    it('gives no verdict without report text, and asks for it', async () => {
+      const res = await auditReportTool.invoke({ mode: 'ANALYZE', draft_response: '' });
+
+      expect(res.data.status).toBe('NEEDS_INPUT');
+      expect(res.data.verdict).toBeNull();
+      expect(res.data.summary).toContain('nothing was checked');
+      expect(res.data.summary).not.toContain('APPROVED');
+    });
+
+    it('says figures were not checked when the text has none, and names what it reviewed', async () => {
+      const { data } = await auditReportTool.invoke({ draft_response: 'The team shipped the login page and is on track.', subject: 'the text in your message' });
+
+      expect(data.policy_checks.find((c) => c.dimension.startsWith('Mathematical')).status).toBe('NOT_CHECKED');
+      expect(data.violations).toEqual([]);
+      expect(data.summary).toContain('**Reviewed**: the text in your message');
+      expect(data.summary).toContain('**Not assessed by these checks**: clarity');
+    });
+
+    it('accepts a real handle such as @logsv', async () => {
+      const { data } = await auditReportTool.invoke({ draft_response: 'PR #142 by @logsv is waiting for review.' });
+
+      expect(data.policy_checks.find((c) => c.dimension === 'Zero Misleading Fallbacks Policy').status).toBe('PASS');
+      expect(data.sanitized_revision).toContain('@logsv');
+    });
+
+    it('does not approve a draft it also asks to fix', async () => {
+      const { data } = await auditReportTool.invoke({ draft_response: 'Sprint completion reached 140% this week.' });
+
+      expect(data.violations.length).toBe(1);
+      expect(data.verdict).toBe('REVISION_REQUIRED');
     });
 
     it('should list audit dimensions in LIST_RAW mode', async () => {
@@ -158,7 +190,7 @@ describe('Phase 6 Knowledge & Quality Agents Specs: SOP RAG & Reflective Critic 
 
     it('should support DRILL_DOWN mode for audit violations', async () => {
       const res = await auditReportTool.invoke({
-        draft_response: 'Lazy developer @logsv wrote 500 lines of code',
+        draft_response: 'Lazy developer @fake_user wrote 500 lines of code',
         mode: 'DRILL_DOWN',
         target: 'VIOLATIONS',
       });

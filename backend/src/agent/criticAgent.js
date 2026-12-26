@@ -12,6 +12,7 @@ export const auditReportTool = createDeterministicToolHarness({
     mode: z.enum(['ANALYZE', 'LIST_RAW', 'DRILL_DOWN', 'CONCEPTUAL_ONLY']).default('ANALYZE'),
     target: z.enum(['ALL', 'CHECKS', 'VIOLATIONS', 'POLICIES', 'SANITIZATION']).default('ALL'),
     draft_response: z.string().default('').describe('Draft EM report, feedback text, or metric analysis under review'),
+    subject: z.string().optional().describe('What the draft text is, shown with the verdict'),
     original_prompt: z.string().optional().describe('Original user query or task context'),
     audit_type: z.enum(['full_audit', 'tone', 'math', 'links', 'vanity_metrics']).default('full_audit'),
     fetch_fresh_data: z.boolean().default(true),
@@ -26,7 +27,7 @@ export const auditReportTool = createDeterministicToolHarness({
       const hasVanityMetrics = vanityRegex.test(text);
 
       // 2. Misleading Fallback & Fake Handle Scan
-      const fakeHandleRegex = /@logsv|PROJ-999|XYZ-000|fake_user|placeholder/i;
+      const fakeHandleRegex = /PROJ-999|XYZ-000|fake_user|placeholder/i;
       const hasFakeHandles = fakeHandleRegex.test(text);
 
       // 3. Tone & Empathy Scan (blamelessness check)
@@ -66,6 +67,7 @@ export const auditReportTool = createDeterministicToolHarness({
     const mode = inputArgs.mode || 'ANALYZE';
     const auditType = inputArgs.audit_type || 'full_audit';
     const originalText = inputArgs.draft_response || '';
+    const subject = inputArgs.subject || 'the draft text provided';
 
     if (mode === 'LIST_RAW') {
       const standardChecks = [
@@ -87,6 +89,17 @@ export const auditReportTool = createDeterministicToolHarness({
         audit_type: auditType,
         checks_performed: standardChecks.map((c) => c.key),
         summary: listSummary,
+      };
+    }
+
+    // No text, no verdict: every check would pass on nothing.
+    if (!originalText.trim()) {
+      return {
+        mode,
+        status: 'NEEDS_INPUT',
+        audit_type: auditType,
+        verdict: null,
+        summary: '### 📋 Report Review\n\n> I have no report text to review yet, so nothing was checked. Paste the report in the same message as your request, or ask me to "audit your last answer" to check what I just wrote.',
       };
     }
 
@@ -114,12 +127,13 @@ export const auditReportTool = createDeterministicToolHarness({
     if (!tonePass) violations.push('Rephrase subjective or accusatory statements using the Situation-Behavior-Impact (SBI) framework.');
 
     // Check 3: Mathematical & Percentage Consistency
-    const mathPass = data.hasNumbers && !data.invalidPercentages;
+    const mathPass = !data.invalidPercentages;
+    const mathStatus = !data.hasNumbers ? 'NOT_CHECKED' : mathPass ? 'PASS' : 'WARN';
     policyChecks.push({
       dimension: 'Mathematical Calculation Integrity',
       criteria: 'All metrics, percentages (<=100%), and SLA hours must be mathematically consistent and grounded',
-      observed: data.invalidPercentages ? 'Invalid percentage (>100%) or arithmetic mismatch found' : 'Metrics and calculations are mathematically consistent',
-      status: mathPass ? 'PASS' : 'WARN',
+      observed: data.invalidPercentages ? 'Percentage above 100% found' : data.hasNumbers ? 'No percentage above 100%; totals were not recalculated' : 'No figures in the text to check',
+      status: mathStatus,
     });
     if (!mathPass) violations.push('Ensure percentage values are bounded (<=100%) and metric calculations are verifiable.');
 
@@ -137,20 +151,20 @@ export const auditReportTool = createDeterministicToolHarness({
     const fallbackPass = !data.hasFakeHandles;
     policyChecks.push({
       dimension: 'Zero Misleading Fallbacks Policy',
-      criteria: 'Prohibits hardcoded placeholder handles (@logsv) or fake issue IDs on non-relevant queries',
-      observed: data.hasFakeHandles ? 'Fake placeholder handles or dummy IDs detected' : 'All identifiers are grounded in verified database state',
+      criteria: 'Prohibits hardcoded placeholder handles (@fake_user) or fake issue IDs on non-relevant queries',
+      observed: data.hasFakeHandles ? 'Fake placeholder handles or dummy IDs detected' : 'No placeholder handles or dummy IDs found',
       status: fallbackPass ? 'PASS' : 'FAIL',
     });
-    if (!fallbackPass) violations.push('Remove fake placeholder handles (e.g. @logsv) and use actual database snapshots or neutral indicators.');
+    if (!fallbackPass) violations.push('Remove fake placeholder handles (e.g. @fake_user) and use actual database snapshots or neutral indicators.');
 
-    const approved = vanityPass && tonePass && linkPass && fallbackPass;
+    const approved = violations.length === 0;
     const verdict = approved ? 'APPROVED' : 'REVISION_REQUIRED';
 
     // Generate Sanitized / Corrected Revision
     let sanitizedRevision = originalText;
     if (!approved && originalText) {
       sanitizedRevision = originalText
-        .replace(/@logsv/gi, 'Team Lead')
+        .replace(/@fake_user/gi, 'Team Lead')
         .replace(/\b\d+\s*lines of code\b/gi, 'core delivery milestones')
         .replace(/\btotal commits:\s*\d+\b/gi, 'PR throughput: On track')
         .replace(/\b(lazy|screwed up|careless)\b/gi, 'requiring additional pairing support');
@@ -182,37 +196,35 @@ export const auditReportTool = createDeterministicToolHarness({
 
     const markdownSummary = `
 ### 📋 Audit Verdict & Executive Quality Summary
-- **Audit Verdict**: **${approved ? '🟢 APPROVED (Publication Ready)' : '🔴 REVISION REQUIRED'}**
-- **Audit Scope**: **Full Engineering Management Policy & Quality Audit**
-- **Evaluated Policy Dimensions**: **5 Guardrail Dimensions**
-- **Executive Summary**: ${approved ? 'Draft EM report fully complies with all organizational policies, tone standards, citation backing, and mathematical integrity rules.' : `Draft requires revisions across ${violations.length} policy dimensions before executive distribution.`}
+- **Audit Verdict**: **${approved ? '🟢 APPROVED (no issues found by these checks)' : '🔴 REVISION REQUIRED'}**
+- **Reviewed**: ${subject}
+- **Not assessed by these checks**: clarity, completeness, risk coverage and whether the figures are true
+- **Executive Summary**: ${approved ? 'The automated wording, percentage, link and placeholder checks found no issues.' : `Draft requires revisions across ${violations.length} policy dimensions before executive distribution.`}
 
 ---
 
 ### 🛡️ Policy & Guardrail Check Matrix
 | Policy Dimension | Guardrail Requirement | Observed Evidence | Status |
 | :--- | :--- | :--- | :---: |
-${policyChecks.map((p) => `| **${p.dimension}** | ${p.criteria} | ${p.observed} | ${p.status === 'PASS' ? '🟢 PASS' : p.status === 'WARN' ? '🟡 WARN' : '🔴 FAIL'} |`).join('\n')}
+${policyChecks.map((p) => `| **${p.dimension}** | ${p.criteria} | ${p.observed} | ${p.status === 'PASS' ? '🟢 PASS' : p.status === 'WARN' ? '🟡 WARN' : p.status === 'NOT_CHECKED' ? '⚪ NOT CHECKED' : '🔴 FAIL'} |`).join('\n')}
 
 ---
 
 ### ⚠️ Identified Policy Violations & Quality Risks
 ${violations.length > 0 ? violations.map((v) => `- 🔴 **Required Remediation**: ${v}`).join('\n') : '- ✅ Zero policy violations or quality defects identified.'}
 
----
-
-### ✍️ Corrected Publication-Ready Revision
-${sanitizedRevision ? sanitizedRevision : '_No draft text provided for revision._'}
+${sanitizedRevision !== originalText ? `---\n\n### ✍️ Suggested Revision\n${sanitizedRevision}` : ''}
 `.trim();
 
     return {
       mode: 'ANALYZE',
       approved,
       verdict,
+      subject,
       audit_type: auditType,
       audits: {
         tone_empathy_check: tonePass ? 'PASS - Tone is supportive, objective, and constructive.' : 'FAIL - Accusatory phrasing detected.',
-        math_accuracy_check: mathPass ? 'PASS - Metrics and numerical figures are consistent.' : 'WARN - Verify numerical totals.',
+        math_accuracy_check: { PASS: 'PASS - No percentage above 100%; totals not recalculated.', WARN: 'WARN - Percentage above 100%.', NOT_CHECKED: 'NOT CHECKED - No figures in the text.' }[mathStatus],
         link_integrity_check: linkPass ? 'PASS - Markdown links follow proper syntax.' : 'FAIL - Malformed markdown link syntax.',
         vanity_metrics_check: vanityPass ? 'PASS - Zero vanity metrics detected.' : 'FAIL - Prohibited vanity metrics identified.',
         fallback_integrity_check: fallbackPass ? 'PASS - Zero misleading placeholder handles.' : 'FAIL - Fake placeholder handles detected.',
