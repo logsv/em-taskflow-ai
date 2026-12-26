@@ -88,9 +88,11 @@ This document records the foundational architectural decisions, rationale, and t
   1. Agent tools read Jira, Notion, GitHub, Google Calendar and Slack live (`safeExecuteMCPTool` / integration clients).
   2. The tool harness saves every usable live result in Redis (`backend/src/cache/toolResultCache.js`, key = tool + source + arguments) for at most 300 seconds, and serves it only when the next live call fails. The answer states when that result was cached.
   3. With no live answer and no cached result, a source reports "unavailable". `dbCacheFallback` may only return local app state (team roster, saved SBI feedback, built-in baseline) or that marker, never a snapshot table.
-  4. No app code writes or reads the snapshot tables. GitHub issue sync is turned off, and `/api/v1/em/{dora,sprints,okrs}` answer "not stored". The tables stay in place (no `DROP`); removing them is a separate, agreed migration.
+  4. No app code writes or reads the snapshot tables. GitHub issue sync is turned off, and `/api/v1/em/{sprints,okrs}` answer "not stored". The tables stay in place (no `DROP`); removing them is a separate, agreed migration.
   5. PostgreSQL keeps app state only: settings, sessions and threads, team roster, SBI records, action items, audit runs, OAuth connections.
-- **Consequences**: No stale figures are presented as current. If Redis is down, a failed live call means no data. The audit reads DORA figures, pull requests, tickets and 1-on-1s live, and sprint velocity is read live from Jira boards. OKR key results and audit sprint figures show "not measured" until they are read live.
+  6. Exception for audit figures: each audit overwrites one Redis entry (`backend/src/cache/auditMetricsCache.js`, 24-hour limit) with the figures it measured. `/api/v1/em/dora` and `/actions/summary` read it, or the same run in `em_audit_runs` on a miss. The audit time is always shown with them. Agent tools never read this entry.
+  7. Audit figures come from these sources: MTTR and availability from GitHub issues labelled `incident` (opened to closed); PR review time from the first review by another person; code churn from merged diffs (lines a later pull request removes within 21 days, matched by file and text); sprint pacing from the share of done issues in open Jira sprints. A missing source gives null and the reason.
+- **Consequences**: No stale figures are presented as current. If Redis is down, a failed live call means no data. The audit reads DORA figures, pull requests, tickets and 1-on-1s live, and sprint velocity is read live from Jira boards. OKR key results, sprint points and WIP show "not measured" until they are read live.
 
 ---
 

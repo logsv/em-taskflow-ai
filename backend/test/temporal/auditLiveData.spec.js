@@ -3,7 +3,7 @@ import identityService from '../../src/services/identityService.js';
 import githubClient from '../../src/integrations/clients/GitHubClient.js';
 import jiraClient from '../../src/integrations/clients/JiraClient.js';
 import { googleCalendarClient } from '../../src/integrations/clients/GoogleCalendarClient.js';
-import { closablePrefixes, harvestDoraAndDeliveryActivity, harvestPeopleAndCadenceActivity, synthesizeAuditAndActionItemsActivity } from '../../src/temporal/activities.js';
+import { closablePrefixes, harvestDoraAndDeliveryActivity, harvestPeopleAndCadenceActivity, harvestSprintAndOkrActivity, synthesizeAuditAndActionItemsActivity } from '../../src/temporal/activities.js';
 
 const ago = (days) => new Date(Date.now() - days * 86400000).toISOString();
 
@@ -16,6 +16,9 @@ describe('Audit reads live delivery data', () => {
     spyOn(githubClient, 'getPullRequests').and.resolveTo([{ number: 7, title: 'Feature', created_at: ago(3), user: { login: 'sam' }, html_url: 'https://github.com/o/r/pull/7' }]);
     spyOn(githubClient, 'getOpenPrStates').and.resolveTo(new Map([[7, { number: 7, mergeable: 'CONFLICTING', baseRefName: 'main', reviewRequests: { totalCount: 0 }, latestReviews: { nodes: [] } }]]));
     spyOn(githubClient, 'getDoraEvents').and.resolveTo({ pull_requests: [{ title: 'x', created_at: ago(3), merged_at: ago(2) }] });
+    spyOn(githubClient, 'getIncidents').and.resolveTo(null);
+    spyOn(githubClient, 'getMergedPrReviews').and.resolveTo([]);
+    spyOn(githubClient, 'getPullRequestDiffs').and.resolveTo([]);
     spyOn(jiraClient, 'isReadable').and.resolveTo(true);
     search = spyOn(jiraClient, 'searchJql').and.callFake(async (jql) => {
       const issues = /Flagged/.test(jql) ? [] : [ticket('SCRUM-1', { duedate: ago(5).slice(0, 10) }), ticket('SCRUM-2', { status: { name: 'Blocked', statusCategory: { key: 'indeterminate' } } }), ticket('SCRUM-3')];
@@ -39,8 +42,33 @@ describe('Audit reads live delivery data', () => {
     expect(byId['act_jira_SCRUM-1'].title).toBe('Overdue Jira Ticket SCRUM-1: SCRUM-1');
     expect(byId['act_jira_SCRUM-2'].description).toBe('Blocked: its status is "Blocked".');
     expect(run.healthScore).toBe(80); // 10 for the PR, 5 for each ticket
-    expect(run.doraSummary).toEqual(jasmine.objectContaining({ measured: true, deploymentFrequency: 0.23, leadTimeHours: 24, mttrHours: null, tier: null }));
+    expect(run.doraSummary).toEqual(jasmine.objectContaining({ measured: true, deploymentFrequency: 0.23, leadTimeHours: 24, mttrHours: null, tier: 'LOW' })); // 0.23 deploys a week
     expect(options.closeUnfoundPrefixes).toEqual(['act_pr_', 'act_jira_']);
+  });
+
+  it('measures incidents, reviews and churn, each failing on its own with a reason', async () => {
+    githubClient.getIncidents.and.resolveTo([{ created_at: ago(3), closed_at: ago(1.5) }]);
+    githubClient.getMergedPrReviews.and.rejectWith(new Error('502'));
+    githubClient.getPullRequestDiffs.and.resolveTo([
+      { merged_at: ago(5), files: [{ filename: 'a.js', patch: '+first line\n+second line' }] },
+      { merged_at: ago(2), files: [{ filename: 'a.js', patch: '-first line' }] },
+    ]);
+    const { doraSummary } = await harvestDoraAndDeliveryActivity({});
+    expect(doraSummary).toEqual(jasmine.objectContaining({ measured: true, mttrHours: 36, availabilityPct: 95, codeChurnPct: 50, prReviewHours: null }));
+    expect(doraSummary.notes).toEqual({ pr_cycle_time: 'GitHub reviews could not be read.' });
+  });
+
+  it('reads sprint pacing from open sprints, and never from a partial list', async () => {
+    const issue = (key) => ({ fields: { status: { statusCategory: { key } } } });
+    const issues = [issue('done'), issue('new'), issue('indeterminate'), issue('new')];
+    search.and.resolveTo({ issues, total: 4, isLast: true });
+    const res = await harvestSprintAndOkrActivity({});
+    expect(res.sprintPacingPct).toBe(25);
+    expect(closablePrefixes({ sprintOkr: res })).toEqual([]);
+    search.and.resolveTo({ issues, total: 4, isLast: null });
+    expect((await harvestSprintAndOkrActivity({})).sprintPacingPct).toBeNull();
+    search.and.resolveTo({ issues: [], total: 0, isLast: true });
+    expect((await harvestSprintAndOkrActivity({})).note).toBe('No issues in an open Jira sprint.');
   });
 
   it('closes no Jira finding when Jira is not connected or was only partly read', async () => {
@@ -129,6 +157,13 @@ describe('Audit reads 1-on-1s from the calendar', () => {
     const res = await harvestPeopleAndCadenceActivity({});
     expect(res.measuredMembers).toBe(1);
     expect(res.overdue1on1s.map((o) => o.memberId)).toEqual(['mem_sam']);
+  });
+
+  it('says why no 1-on-1 could be judged', async () => {
+    databaseService.getTeamMembers.and.resolveTo([me, { id: 'mem_x', displayName: 'X' }]);
+    const res = await harvestPeopleAndCadenceActivity({});
+    expect(res.overdue1on1sCount).toBeNull();
+    expect(res.note).toContain('1 of 1 team member(s) have no email');
   });
 
   it('says how long ago the last 1-on-1 was', async () => {

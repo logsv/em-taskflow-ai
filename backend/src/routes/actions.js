@@ -1,5 +1,6 @@
 import express from 'express';
 import databaseService from '../db/postgres.js';
+import { readAuditMetrics } from '../cache/auditMetricsCache.js';
 import {
   startEmAutonomousAuditWorkflow,
   executeEmAutonomousAuditWorkflow,
@@ -44,7 +45,7 @@ router.get('/', async (req, res) => {
 router.get('/summary', async (req, res) => {
   try {
     const summary = await databaseService.getActionItemsSummary();
-    const latestAudit = await databaseService.getLatestAuditRun();
+    const latestAudit = await readAuditMetrics();
     res.json({
       success: true,
       summary,
@@ -60,7 +61,9 @@ router.get('/summary', async (req, res) => {
             stalledPrsCount: latestAudit.deliverySummary?.stalledPrsCount ?? null,
             avgPrReviewWaitHours: latestAudit.deliverySummary?.avgPrReviewWaitHours ?? null,
             overdue1on1sCount: latestAudit.peopleSummary?.overdue1on1sCount ?? null,
+            overdue1on1sNote: latestAudit.peopleSummary?.note ?? null,
             sprintPacingPct: latestAudit.sprintOkrSummary?.sprintPacingPct ?? null,
+            sprintPacingNote: latestAudit.sprintOkrSummary?.note ?? null,
             completedPoints: latestAudit.sprintOkrSummary?.completedPoints ?? null,
             totalPoints: latestAudit.sprintOkrSummary?.totalPoints ?? null,
             wipViolations: latestAudit.sprintOkrSummary?.wipViolations ?? null,

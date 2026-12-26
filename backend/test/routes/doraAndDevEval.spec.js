@@ -27,7 +27,7 @@ describe('DORA endpoint response', () => {
     expect(res.metrics.deployment_frequency.trend).toBe('+25.0%');
     expect(res.metrics.lead_time.trend).toBe('-50.0%');
     expect(res.metrics.change_failure_rate.value).toBeNull(); // not filled with a default
-    expect(res.rating).toBeNull(); // cannot rate without all three of LT, CFR, MTTR
+    expect(res.rating).toBeNull(); // cannot rate without CFR
   });
 
   it('has no trend with a single snapshot', () => {

@@ -28,6 +28,16 @@ describe('DoraTiles', () => {
   });
 });
 
+describe('DoraTiles from an audit', () => {
+  it('shows the audit time and why a figure is missing', () => {
+    render(<DoraTiles doraMetrics={{ measured: true, snapshot_at: '2026-12-26T08:34:08Z', metrics: {
+      mttr: { value: null, status: 'NO_DATA', note: 'No incident resolved in the last 30 days.' },
+    } }} />);
+    expect(screen.getByText('No incident resolved in the last 30 days.')).toBeTruthy();
+    expect(screen.getByText(/As of the audit on/)).toBeTruthy();
+  });
+});
+
 describe('EvalGateCard', () => {
   it('says NOT RUN instead of showing a default score', () => {
     render(<EvalGateCard icon="x" title="Faithfulness" sub="" value={undefined} threshold={0.8} format="dec" />);
