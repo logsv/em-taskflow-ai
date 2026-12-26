@@ -49,6 +49,15 @@ function notesOnly(rawText, engineerNames = []) {
   return notes.filter(Boolean).join(' ').trim();
 }
 
+// Something that happened: "missed the release", "was late", "struggling with reviews". Words that only
+// describe the request ("detailed feedback", "structured note") are not.
+const OBSERVED_RE = /\b(?!(?:detailed|structured|balanced|focused|based|needed|related|recommended|named|evidenced|grounded|tailored)\b)(?:[a-z]{3,}ed|was|were|did|didn't|kept|broke|took|left|made|wrote|led|gave|went|ran|struggling|failing|ignoring|skipping|missing|interrupting)\b/i;
+
+/** True when a request already says what someone did. That belongs to one person, never to a whole team. */
+export function holdsObservation(text) {
+  return OBSERVED_RE.test(String(text || ''));
+}
+
 /** The roster member the feedback is about, or null. A name that was given is never swapped for another. */
 async function feedbackMember(inputArgs = {}) {
   if (inputArgs.engineer_id) return (await resolveMemberTarget(inputArgs.engineer_id)).member;
@@ -391,13 +400,13 @@ export const sbiFeedbackTool = createDeterministicToolHarness({
     const notionData = sourceResults.notion?.data || {};
     const slackData = sourceResults.slack?.data || {};
 
+    const jiraSite = settingsService.getCachedSettings()?.mcp?.jira?.url?.replace(/\/$/, '') || null;
     const artifactLines = [];
     if (ghData.recent_prs && ghData.recent_prs.length > 0) {
       artifactLines.push(`- **GitHub PR Evidence**: ${ghData.recent_prs.map((p) => `[PR #${p.number}](${p.html_url}) (${p.title})`).join(', ')}`);
     }
     if (jiraData.recent_tickets && jiraData.recent_tickets.length > 0) {
-      const jiraBaseUrl = settingsService.getCachedSettings()?.mcp?.jira?.url?.replace(/\/$/, '') || null;
-      artifactLines.push(`- **Jira Tickets & Incidents**: ${jiraData.recent_tickets.map((t) => (jiraBaseUrl ? `[${t.key}](${jiraBaseUrl}/browse/${t.key})` : `\`${t.key}\``) + (t.summary ? ` (${t.summary})` : '')).join(', ')}`);
+      artifactLines.push(`- **Jira Tickets & Incidents**: ${jiraData.recent_tickets.map((t) => (jiraSite ? `[${t.key}](${jiraSite}/browse/${t.key})` : `\`${t.key}\``) + (t.summary ? ` (${t.summary})` : '')).join(', ')}`);
     }
     if (notionData.past_notes && notionData.past_notes.length > 0) {
       artifactLines.push(`- **Notion 1-on-1 History**: ${notionData.past_notes.map((n) => `[${n.title}](${n.url})`).join(', ')}`);
@@ -490,6 +499,12 @@ ${gapsLine}${artifactsSection}
       },
       talking_script: talkingScript,
       missing_parts: missingParts,
+      // null: the source was not read. An empty list: it was, and had nothing.
+      artifacts: {
+        pull_requests: ghData.recent_prs?.map((p) => ({ label: `PR #${p.number}: ${p.title}`, url: p.html_url })) ?? null,
+        tickets: jiraData.recent_tickets?.map((t) => ({ label: `${t.key}: ${t.summary}`, url: jiraSite ? `${jiraSite}/browse/${t.key}` : null })) ?? null,
+        notes: notionData.past_notes?.map((n) => ({ label: n.title, url: n.url })) ?? null,
+      },
       summary: summaryText,
     };
   },

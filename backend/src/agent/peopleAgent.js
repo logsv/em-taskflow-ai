@@ -56,6 +56,11 @@ export const LEVEL_BENCHMARKS = {
   },
 };
 
+/** Older roster rows hold level codes the Admin form has since renamed (AdminPage.jsx reads them the same way). */
+export function normalizeLevel(level) {
+  return ['M2_DIR', 'M2_SR_EM'].includes(level) ? 'M2_SENIOR_EM' : level;
+}
+
 /**
  * Sum the duration of events that carry real start/end timestamps.
  * Returns null when no event has both (the load is unknown, not zero).
@@ -122,6 +127,9 @@ export const peopleGrowthTool = createDeterministicToolHarness({
       try {
         const member = await resolveRequestedMember(inputArgs?.engineer_id);
         const gcalUser = member?.gcalEmail || (inputArgs?.engineer_id ? await identityService.getToolUsernameForMember(inputArgs.engineer_id, 'gcal') : null);
+
+        // Without an address the tool reads the owner's calendar, which is not this engineer's.
+        if (inputArgs?.engineer_id && !gcalUser) return null;
 
         let timer;
         const res = await Promise.race([
@@ -237,6 +245,7 @@ export const peopleGrowthTool = createDeterministicToolHarness({
     const member = await resolveRequestedMember(inputArgs.engineer_id);
     const displayName = member?.displayName || profile.displayName || null;
     const events = Array.isArray(calendar.today_events) ? calendar.today_events : [];
+    const notionDocs = Array.isArray(notionData.career_docs) ? notionData.career_docs : [];
 
     if (mode === 'LIST_RAW') {
       const rows = events.map((e) => `| **${e.summary || 'Untitled event'}** | \`${eventTime(e)}\` | ${e.with?.length ? e.with.map((name) => `\`${name}\``).join(', ') : 'no other attendee'} |`);
@@ -256,8 +265,8 @@ export const peopleGrowthTool = createDeterministicToolHarness({
     }
 
     // A profile needs a known engineer (roster) or explicit levels from the caller.
-    const currentLevel = inputArgs.current_level || member?.currentLevel || profile.current_level || null;
-    const targetLevel = inputArgs.target_level || member?.targetLevel || profile.target_level || null;
+    const currentLevel = normalizeLevel(inputArgs.current_level || member?.currentLevel || profile.current_level || null);
+    const targetLevel = normalizeLevel(inputArgs.target_level || member?.targetLevel || profile.target_level || null);
     if (!displayName && !(inputArgs.current_level && inputArgs.target_level)) {
       return {
         mode,
@@ -272,6 +281,9 @@ export const peopleGrowthTool = createDeterministicToolHarness({
         status: 'NEEDS_PROFILE',
         engineer_id: member?.id || inputArgs.engineer_id || null,
         data_availability: 'levels_not_recorded',
+        weekly_meeting_hours: finiteOrNull(calendar.weekly_meeting_hours),
+        today_schedule: events,
+        career_docs: notionDocs,
         summary: `### 🎯 Career Growth Analysis: ${displayName}\n\n> Current and target levels are not recorded for ${displayName}. Add them in **Admin → Team** to compare against level benchmarks.`,
       };
     }
@@ -356,7 +368,6 @@ export const peopleGrowthTool = createDeterministicToolHarness({
 
     const fmt = (v, unit) => (v === null ? 'not measured' : `${v}${unit}`);
     const readinessText = readinessScore === null ? 'not assessed (no skill ratings recorded)' : `${readinessScore}% (${readinessVerdict.replace(/_/g, ' ')})`;
-    const notionDocs = Array.isArray(notionData.career_docs) ? notionData.career_docs : [];
 
     if (mode === 'DRILL_DOWN') {
       const drillSummary = `### 🎯 Skill Gap & Career Growth Breakdown: ${subject} (${currentLevel} ➔ ${targetLevel})\n\n` +
@@ -443,7 +454,9 @@ ${notionDocs.length > 0 ? `\n**Notion career notes**:\n${notionDocs.map((d) => `
       skill_matrix_gaps: significantGaps,
       prerequisites,
       roadmaps,
+      weekly_meeting_hours: meetingHours,
       today_schedule: events,
+      career_docs: notionDocs,
       summary: summaryText,
     };
   },

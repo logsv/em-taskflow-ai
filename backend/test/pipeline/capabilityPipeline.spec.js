@@ -190,7 +190,7 @@ describe('Integration gate: a domain without integrations still runs', () => {
       spyOn(doraMetricsTool, 'invoke').and.resolveTo({ status: 'SUCCESS', data: { summary: 'DORA unavailable' } });
       const { default: service } = await import('../../src/services/agentService.js');
       const d = { reasons: [], ragMode: 'baseline', toolsUsed: [], provenance: [] };
-      const res = await service.runEnforcedPolicy('dora and sbi feedback', { domains: ['dora', 'sbi'], must_use_tools: true, allow_rag: false, confidence: 0.9 }, d, {});
+      const res = await service.runEnforcedPolicy('dora and sbi feedback for Alex Williams', { domains: ['dora', 'sbi'], must_use_tools: true, allow_rag: false, confidence: 0.9 }, d, {});
       expect(sbi).toHaveBeenCalled();
       expect(d.selectedPath).not.toBe('auth-required');
       expect(res.answer).toContain('SBI card');

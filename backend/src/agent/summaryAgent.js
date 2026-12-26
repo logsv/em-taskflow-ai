@@ -87,8 +87,11 @@ const TOPIC_TITLES = { dora: 'DORA metrics', delivery: 'Delivery', sbi: 'SBI fee
 // The tool asked the user for something it needs: who is meant, or the text to work on.
 const ASK_STATUSES = new Set(['NEEDS_ENGINEER', 'NEEDS_INPUT']);
 
-/** Shown as the tool wrote it: a question to the user, or a list of actions with their owners. */
-const isVerbatim = (e) => ASK_STATUSES.has(e.data.status) || Array.isArray(e.data.action_items);
+/** A report covering every person on the roster: the model must not drop or mix up anyone. */
+const isTeamReport = (e) => Array.isArray(e.data.team_members);
+
+/** Shown as the tool wrote it: a question to the user, a list of actions with their owners, or a team report. */
+const isVerbatim = (e) => ASK_STATUSES.has(e.data.status) || Array.isArray(e.data.action_items) || isTeamReport(e);
 
 /** Tool runs to summarise, and the ones whose own text is the answer. */
 function splitEvidence(evidence) {
@@ -186,12 +189,14 @@ export async function composeFinalAnswer({ query, draft, evidence = [], decision
     // The answer is a question to the user or a finished action list; there is nothing to summarise.
     const has = (test) => verbatim.some((e) => test(e.data));
     record(false, has((d) => d.status === 'NEEDS_ENGINEER') ? 'asked_for_engineer'
-      : has((d) => Array.isArray(d.action_items)) ? 'action_items' : 'asked_for_input');
+      : has((d) => Array.isArray(d.action_items)) ? 'action_items' : verbatim.some(isTeamReport) ? 'team_report' : 'asked_for_input');
     return draft;
   }
   const evidenceTexts = evidenceToTexts(evidence);
   const preserved = preservedSections(text);
   try {
+    // A team report is shown in full above the composed text; the model writes only about the other topic.
+    const composeDraft = topics.length === 1 && verbatim.some(isTeamReport) ? topics[0].data.summary : text;
     const res = await callLlm({
       task: 'compose',
       // One required field per topic: the model cannot leave out part of a multi-topic question.
@@ -203,11 +208,12 @@ export async function composeFinalAnswer({ query, draft, evidence = [], decision
         { role: 'system', content: SUMMARY_AGENT_SYSTEM_PROMPT },
         {
           role: 'user',
-          content: buildComposePrompt({ query, draft: text, evidence: evidence.filter((e) => !verbatim.includes(e)), topics, threadContext }),
+          content: buildComposePrompt({ query, draft: composeDraft, evidence: evidence.filter((e) => !verbatim.includes(e)), topics, threadContext }),
         },
       ],
     });
-    const answer = [renderSummary(res.value, preserved), ...verbatim.map((e) => e.data.summary)].join('\n\n');
+    const asWritten = (items) => items.map((e) => e.data.summary);
+    const answer = [...asWritten(verbatim.filter(isTeamReport)), renderSummary(res.value, preserved), ...asWritten(verbatim.filter((e) => !isTeamReport(e)))].join('\n\n');
     const figures = checkComposedFigures(answer, text, evidenceTexts, decision, query);
     if (figures.length) {
       record(false, 'unsupported_figures', { unsupported: figures.slice(0, 8) });
