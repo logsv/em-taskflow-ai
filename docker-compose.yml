@@ -88,6 +88,8 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - backend_data:/app/data
+      # Saved evaluation results, shown in Admin.
+      - ./reports/evaluations:/app/reports/evaluations:ro
     ports:
       - "4000:4000"
     healthcheck:

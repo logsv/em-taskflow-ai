@@ -51,19 +51,28 @@ describe('Developer evaluation routes', () => {
 
   it('are off by default and say how to enable them', async () => {
     config.features.devEvalRoutes = false;
-    const res = await app().get('/api/admin/eval/metrics').expect(404);
+    const res = await app().get('/api/admin/eval/prompt-matrix/status').expect(404);
     expect(res.body.code).toBe('FEATURE_DISABLED');
     expect(res.body.error).toContain('ENABLE_DEV_EVAL_ROUTES');
   });
 
   it('are mounted when ENABLE_DEV_EVAL_ROUTES is on', async () => {
     config.features.devEvalRoutes = true;
-    const res = await app().get('/api/admin/eval/metrics');
+    const res = await app().get('/api/admin/eval/prompt-matrix/status');
     expect(res.status).not.toBe(404);
   });
 
+  it('serve saved results while running evaluations is off', async () => {
+    config.features.devEvalRoutes = false;
+    spyOn(fs, 'existsSync').and.returnValue(true);
+    spyOn(fs, 'readdirSync').and.returnValue([]);
+    spyOn(fs, 'readFileSync').and.returnValue(JSON.stringify({ timestamp: '2026-12-25T15:21:29Z', model: 'm', domain_selection_accuracy: 0.895, tool_grounded_rate: 1, fast_path_latency_ms: 970 }));
+    const { body } = await app().get('/api/admin/eval/metrics').expect(200);
+    expect(body.metrics).toEqual(jasmine.objectContaining({ domainAccuracyPct: 89.5, toolGroundedPct: 100, fastPathAvgLatencyMs: 970, routingModel: 'm' }));
+  });
+
   it('report null, not a default score, when nothing was measured', async () => {
-    config.features.devEvalRoutes = true;
+    config.features.devEvalRoutes = false;
     spyOn(fs, 'existsSync').and.returnValue(false);
     const { body } = await app().get('/api/admin/eval/metrics').expect(200);
     for (const name of ['domainAccuracyPct', 'toolGroundedPct', 'unwantedRagPct', 'ragasFaithfulness', 'ragasAnswerRelevancy', 'ragasContextPrecision', 'ragasContextRecall', 'fastPathAvgLatencyMs']) {

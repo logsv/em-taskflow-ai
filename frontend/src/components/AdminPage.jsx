@@ -7,7 +7,7 @@ import './AdminPage.css';
 import { DEFAULT_CHAT_MODEL } from '../constants/models';
 import { DoraTiles } from './admin/overview/DoraTiles.jsx';
 import { waitForAudit } from './actions/waitForAudit.js';
-import { EvalGateCard } from './admin/overview/EvalGateCard.jsx';
+import { QualityGates } from './admin/overview/QualityGates.jsx';
 import HealthTrendChart from './admin/overview/HealthTrendChart.jsx';
 
 function formatUptime(totalSeconds) {
@@ -1260,25 +1260,7 @@ function AdminPage({ onBackToChat }) {
                   </button>
                 )}
               </div>
-              <div className="eval-metrics-grid">
-                <EvalGateCard icon="🎯" title="Domain Selection Accuracy" sub="Target SLA: &ge; 90% | Multi-Agent Supervisor" value={evalMetrics?.domainPrecision} threshold={0.9} format="pct" />
-
-                <EvalGateCard icon="🎛️" title="1-Tool Constraint Adherence" sub="Target SLA: &ge; 95% | DeepEval Trajectory" value={evalMetrics?.oneToolAdherence} threshold={0.95} format="pct" />
-
-                <EvalGateCard icon="✨" title="Ragas Faithfulness Score" sub="Zero Hallucination | nomic-embed-text RRF" value={evalMetrics?.ragasFaithfulness} threshold={0.8} format="dec" />
-
-                <div className="eval-card">
-                  <div className="eval-card-top">
-                    <span className="eval-card-icon">⚡</span>
-                    <span className={`eval-badge ${evalMetrics?.fastPathAvgLatencyMs == null ? '' : evalMetrics.fastPathAvgLatencyMs < 300 ? 'badge-pass' : 'badge-fail'}`}>
-                      &lt;300ms SLA
-                    </span>
-                  </div>
-                  <div className="eval-card-value">{evalMetrics?.fastPathAvgLatencyMs == null ? 'n/a' : `${evalMetrics.fastPathAvgLatencyMs}ms`}</div>
-                  <div className="eval-card-title">Fast-Path Pre-Router Latency</div>
-                  <div className="eval-card-sub">0-Tool Direct Inference Gate</div>
-                </div>
-              </div>
+              <QualityGates metrics={evalMetrics} />
             </div>
 
             {/* Autonomous EM Audit Engine & Background Cron Section */}
@@ -2727,25 +2709,7 @@ function AdminPage({ onBackToChat }) {
               </div>
             )}
 
-            <div className="eval-metrics-grid">
-              <EvalGateCard icon="🎯" title="Domain Selection Accuracy" sub="Target SLA: &ge; 90% | Multi-Agent Supervisor" value={evalMetrics?.domainPrecision} threshold={0.9} format="pct" />
-
-              <EvalGateCard icon="🎛️" title="1-Tool Constraint Adherence" sub="Target SLA: &ge; 95% | DeepEval Trajectory" value={evalMetrics?.oneToolAdherence} threshold={0.95} format="pct" />
-
-              <EvalGateCard icon="✨" title="Ragas Faithfulness Score" sub="Zero Hallucination | nomic-embed-text RRF" value={evalMetrics?.ragasFaithfulness} threshold={0.8} format="dec" />
-
-              <div className="eval-card">
-                <div className="eval-card-top">
-                  <span className="eval-card-icon">⚡</span>
-                  <span className={`eval-badge ${evalMetrics?.fastPathAvgLatencyMs == null ? '' : evalMetrics.fastPathAvgLatencyMs < 300 ? 'badge-pass' : 'badge-fail'}`}>
-                    &lt;300ms SLA
-                  </span>
-                </div>
-                <div className="eval-card-value">{evalMetrics?.fastPathAvgLatencyMs == null ? 'n/a' : `${evalMetrics.fastPathAvgLatencyMs}ms`}</div>
-                <div className="eval-card-title">Fast-Path Pre-Router Latency</div>
-                <div className="eval-card-sub">0-Tool Direct Inference Gate</div>
-              </div>
-            </div>
+            <QualityGates metrics={evalMetrics} />
           </section>
         )}
 
