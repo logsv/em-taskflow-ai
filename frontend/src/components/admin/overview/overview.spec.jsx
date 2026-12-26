@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { describe, it, expect } from 'vitest';
 import { DoraTiles } from './DoraTiles.jsx';
 import { EvalGateCard } from './EvalGateCard.jsx';
+import { QualityGates } from './QualityGates.jsx';
 
 describe('DoraTiles', () => {
   it('shows n/a and NO DATA when there is no snapshot (no default numbers)', () => {
@@ -49,6 +50,22 @@ describe('EvalGateCard', () => {
     render(<EvalGateCard icon="x" title="Accuracy" sub="" value={0.7} threshold={0.9} format="pct" />);
     expect(screen.getByText('70%')).toBeTruthy();
     expect(screen.getByText('FAIL (<90%)')).toBeTruthy();
+  });
+});
+
+describe('QualityGates', () => {
+  it('shows the saved evaluation, pass and fail', () => {
+    render(<QualityGates metrics={{ domainAccuracyPct: 90.9, toolGroundedPct: 100, fastPathAvgLatencyMs: 970, ragasFaithfulness: null, routingEvaluatedAt: '2026-12-25T15:21:29Z', routingModel: 'qwen3:8b' }} />);
+    expect(screen.getByText('91%')).toBeTruthy();
+    expect(screen.getByText('PASS (≥95%)')).toBeTruthy();
+    expect(screen.getByText('FAIL (>300ms)')).toBeTruthy();
+    expect(screen.getByText('No scored Ragas run saved yet.')).toBeTruthy();
+    expect(screen.getAllByText(/with qwen3:8b/).length).toBe(3);
+  });
+
+  it('says NOT RUN without saved results', () => {
+    render(<QualityGates metrics={null} />);
+    expect(screen.getAllByText('NOT RUN').length).toBe(4);
   });
 });
 

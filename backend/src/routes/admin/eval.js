@@ -511,7 +511,7 @@ router.get('/eval/metrics', async (req, res) => {
     const ragas = latest?.ragas_metrics || {};
 
     // A value nobody measured is null, never a default.
-    const pct = (rate) => (rate == null ? null : Math.round(rate * 100));
+    const pct = (rate) => (rate == null ? null : Math.round(rate * 1000) / 10);
 
     res.json({
       success: true,
@@ -525,6 +525,9 @@ router.get('/eval/metrics', async (req, res) => {
         ragasContextPrecision: ragas.context_precision ?? null,
         ragasContextRecall: ragas.context_recall ?? null,
         fastPathAvgLatencyMs: composite?.fast_path_latency_ms ?? null,
+        routingEvaluatedAt: composite?.timestamp || null,
+        routingModel: composite?.model || null,
+        ragasEvaluatedAt: latest?.date || null,
         shadowSamplingRatePct: 5,
         lastBenchmarkTimestamp: latest?.timestamp || composite?.timestamp || null,
         lastBenchmarkDuration: latest?.duration_seconds || null,

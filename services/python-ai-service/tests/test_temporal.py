@@ -15,7 +15,7 @@ from app.temporal.activities import (
 from unittest.mock import patch, MagicMock
 
 @pytest.mark.asyncio
-async def test_temporal_activities():
+async def test_temporal_activities(tmp_path):
     with patch("evaluation.ragas_runner.run_ragas_evaluation") as mock_ragas, \
          patch("evaluation.llm_judge.LLMJudgeFactory.create_judge") as mock_judge:
 
@@ -63,9 +63,11 @@ async def test_temporal_activities():
             "ragas_scores": {"faithfulness": 1.0, "answer_relevance": 1.0},
             "arena_res": arena_res,
             "duration_seconds": 12.5,
+            # Never the real reports folder: Admin shows what is saved there.
+            "reports_dir": str(tmp_path),
         })
         assert report_res["status"] == "SUCCESS"
-        assert "report_path" in report_res
+        assert report_res["report_path"].startswith(str(tmp_path))
 
         # Test activity 6: Granular Query Fetch Activity
         fetch_res = await fetch_evaluation_queries_activity({"limit": 2, "include_golden": True})
