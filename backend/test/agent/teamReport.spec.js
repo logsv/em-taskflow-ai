@@ -102,8 +102,8 @@ describe('Team for a question', () => {
 
   it("shows one person's failure without losing the others", async () => {
     spyOn(identityService, 'getOwnerMember').and.resolveTo(null);
-    const tool = { name: 't', invoke: async ({ engineer_id: id }) => { if (id === 'm_ben') throw new Error('down'); return { status: 'SUCCESS', data: {} }; } };
-    const res = await runForTeam({ tool, args: {}, report: peopleTeamReport, team: buildTeam([ANA, BEN]), timeoutMs: 1000 });
+    const run = async (id) => { if (id === 'm_ben') throw new Error('down'); return { status: 'SUCCESS', data: {} }; };
+    const res = await runForTeam({ run, report: peopleTeamReport, team: buildTeam([ANA, BEN]), timeoutMs: 1000 });
     expect(res.status).toBe('SUCCESS');
     expect(res.data.summary).toContain('| **Ben Ode** | could not be read');
     expect(res.data.summary).toContain('| **Ana Diaz** | L5 SENIOR');

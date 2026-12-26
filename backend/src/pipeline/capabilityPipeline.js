@@ -50,10 +50,10 @@ export async function executeCapabilities(query, domains, ctx = {}) {
         ...input,
         ...(mode && !forTeam && acceptsValue(p.tool, 'mode', mode) ? { mode } : {}),
       };
-      const run = forTeam
-        ? runForTeam({ tool: p.tool, args, report: p.team.report, team: ctx.team, timeoutMs })
-        : Promise.resolve(p.tool.invoke(args));
-      const result = await withTimeout(run, timeoutMs, p.tool.name);
+      const invoke = (toolArgs, ms) => withTimeout(Promise.resolve(p.tool.invoke(toolArgs)), ms, p.tool.name);
+      const result = forTeam
+        ? await runForTeam({ run: (id, ms) => invoke({ ...args, engineer_id: id }, ms), report: p.team.report, team: ctx.team, timeoutMs })
+        : await invoke(args, timeoutMs);
       const status = result?.status || 'UNKNOWN';
       incCounter('capability_runs_total', { capability: p.capabilityId, domain: p.domain, status }, 1, 'Capability tool runs by status');
       return {

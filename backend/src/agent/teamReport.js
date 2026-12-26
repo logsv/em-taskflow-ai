@@ -3,7 +3,7 @@
  * runs once per person on the roster, and the results are put in one report. Only roster records and
  * tool results are shown; a value nobody recorded or measured is written as missing.
  */
-import identityService from '../services/identityService.js';
+import identityService, { emailsOf, norm } from '../services/identityService.js';
 import databaseService from '../db/postgres.js';
 import { warn } from '../utils/logger.js';
 import { swallow } from '../core/safe.js';
@@ -12,8 +12,6 @@ import { normalizeLevel } from './peopleAgent.js';
 export const MAX_TEAM_MEMBERS = 10;
 const PARALLEL_MEMBERS = 4;
 
-const norm = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
-const emailsOf = (m) => [m?.email, m?.jiraEmail, m?.gcalEmail].map(norm).filter(Boolean);
 const RECORDED = ['email', 'githubUsername', 'jiraAccountId', 'jiraEmail', 'gcalEmail', 'currentLevel', 'targetLevel', 'tenureMonths'];
 const completeness = (m) => RECORDED.filter((k) => m[k] !== null && m[k] !== undefined && m[k] !== '').length
   + Object.keys(m.skills || {}).length;
@@ -88,23 +86,17 @@ async function mapLimited(items, limit, fn) {
 /**
  * Run a domain tool for each person and combine the results into one tool result.
  * One person's failure is shown in the report; it does not stop the others.
- * @param {{ tool: object, args: object, report: Function, team: object, timeoutMs: number }} params
+ * @param {{ run: (engineerId: string, timeoutMs: number) => Promise<object>, report: Function, team: object, timeoutMs: number }} params
  */
-export async function runForTeam({ tool, args, report, team, timeoutMs }) {
+export async function runForTeam({ run, report, team, timeoutMs }) {
   const perPersonMs = Math.floor(timeoutMs / Math.ceil(team.people.length / PARALLEL_MEMBERS));
   const results = await mapLimited(team.people, PARALLEL_MEMBERS, async (person) => {
-    let timer;
-    const timeout = new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`timed out after ${perPersonMs}ms`)), perPersonMs);
-    });
     try {
-      const res = await Promise.race([tool.invoke({ ...args, engineer_id: person.member.id }), timeout]);
-      return { ...person, status: res?.status || 'UNKNOWN', data: res?.data || null, provenance: res?.provenance || [], stale: !!res?.staleDataWarning };
+      const res = await run(person.member.id, perPersonMs);
+      return { ...person, status: res?.status || 'UNKNOWN', data: res?.data || null, provenance: res?.provenance || [] };
     } catch (err) {
-      warn({ module: 'teamReport', tool: tool.name, err: err?.message }, 'Tool failed for one person');
-      return { ...person, status: 'FAILED', data: null, provenance: [], stale: false };
-    } finally {
-      clearTimeout(timer);
+      warn({ module: 'teamReport', action: 'runForTeam', err: err?.message }, 'Tool failed for one person');
+      return { ...person, status: 'FAILED', data: null, provenance: [] };
     }
   });
   const ok = results.filter((r) => r.status === 'SUCCESS' && r.data);
