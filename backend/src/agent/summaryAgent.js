@@ -19,7 +19,7 @@ import { incCounter } from '../core/metrics.js';
 import { recordHandledError } from '../core/safe.js';
 import { DEFAULT_CHAT_CONTEXT_TOKENS } from '../llm/models.js';
 import { RECORD_LIST_RULES, SUMMARY_AGENT_SYSTEM_PROMPT } from './prompts.js';
-import { describeWorkItems, onlyWorkItems, renderWorkItems, workItemsIn } from './workItems.js';
+import { describeWorkItems, isShortList, onlyWorkItems, renderWorkItems, workItemsIn } from './workItems.js';
 
 /** Paths whose answer is assembled from several tools and gets one composed answer. */
 export const COMPOSED_PATHS = new Set(['capability-pipeline', 'integration-supervisor']);
@@ -50,7 +50,6 @@ export const SummarySchema = z.object({
 
 // Decided first, so the model does not write out records that are listed under its answer anyway.
 const UserAsksFor = z.object({ user_asks_for: z.enum(['the_records', 'something_else']) });
-const MAX_FINDINGS_ABOVE_LIST = 3;
 
 /** Links the sources do not contain are made up: keep their text only. */
 export function dropUnknownLinks(text, sources) {
@@ -216,7 +215,8 @@ export async function composeFinalAnswer({ query, draft, evidence = [], decision
       task: 'compose',
       schema: (listOnly ? UserAsksFor : z.object({})).extend({
         ...SummarySchema.shape,
-        ...(listOnly ? { key_findings: z.array(z.string()).max(MAX_FINDINGS_ABOVE_LIST).default([]) } : {}),
+        // The lists carry their own counts, written from the data.
+        ...(listOnly ? { key_findings: z.array(z.string()).max(0).default([]) } : {}),
         // One required field per topic: the model cannot leave out part of a multi-topic question.
         ...(topics.length > 1 ? { topics: z.object(Object.fromEntries(topics.map((t) => [t.domain, z.string().min(1)]))) } : {}),
       }),
@@ -234,7 +234,7 @@ export async function composeFinalAnswer({ query, draft, evidence = [], decision
     const asWritten = (items) => items.map((e) => e.data.summary);
     const answer = [...asWritten(verbatim.filter(isTeamReport)), renderSummary(res.value, preserved), ...asWritten(verbatim.filter((e) => !isTeamReport(e)))].join('\n\n');
     // Copied from the tool data, so not part of the figure check, which is for text the model wrote.
-    const withItems = (body) => [listOnly ? dropUnknownLinks(body, workItems.flatMap((g) => g.items.map((i) => i.url || ''))) : body, renderWorkItems(workItems, res.value.user_asks_for === 'the_records')].filter(Boolean).join('\n\n');
+    const withItems = (body) => [listOnly ? dropUnknownLinks(body, workItems.flatMap((g) => g.items.map((i) => i.url || ''))) : body, renderWorkItems(workItems, res.value.user_asks_for === 'the_records' || (listOnly && isShortList(workItems)))].filter(Boolean).join('\n\n');
     // Ticket keys hold numbers too (SCRUM-30), so a count is checked against the counts, not the records.
     const figures = checkComposedFigures(answer, listOnly ? '' : text, listOnly ? [describeWorkItems(workItems)] : evidenceTexts, decision, query);
     if (figures.length) {

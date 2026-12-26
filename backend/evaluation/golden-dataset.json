@@ -3841,5 +3841,60 @@
     "success_criteria_gates": {
       "max_latency_ms": 300
     }
+  },
+  {
+    "eval_id": "EVAL-ALLWORK-001",
+    "user_query": "List all issues",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "jira",
+      "github",
+      "notion"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "notion_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1.0
+    }
+  },
+  {
+    "eval_id": "EVAL-ALLWORK-002",
+    "user_query": "Show every open task we have",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "jira",
+      "github",
+      "notion"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "notion_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1.0
+    }
+  },
+  {
+    "eval_id": "EVAL-ALLWORK-003",
+    "user_query": "List all open GitHub issues",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "github"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "notion_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1.0
+    }
   }
 ]

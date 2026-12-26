@@ -12,6 +12,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { BaseIntegrationClient } from './BaseIntegrationClient.js';
 import { getRemoteMcpAccess, REMOTE_MCP_SERVERS } from '../../mcp/remoteMcpOAuth.js';
+import { readToolResult, saveToolResult } from '../../cache/toolResultCache.js';
 import { recordHandledError } from '../../core/safe.js';
 
 export class RemoteMcpNotConnectedError extends Error {
@@ -154,6 +155,36 @@ export class RemoteMcpClient extends BaseIntegrationClient {
         last_edited_time: r.timestamp || r.last_edited_time || null,
       })),
     };
+  }
+
+  /**
+   * Up to 100 rows of a database's first view, so rows that view filters out are not included. SQL
+   * would skip the filters, but Notion gives a workspace only a small shared allowance of it.
+   * `properties` maps names to types ({ Status: 'status' }); a view over several databases has no types.
+   * Notion limits these queries, so a Redis copy (at most 5 minutes old, ADR-010) is used first;
+   * `cachedAt` says when it was read.
+   */
+  async notionDatabaseRows(databaseId) {
+    const args = { databaseId: String(databaseId).replace(/-/g, '') };
+    const copy = await readToolResult('notion_database_rows', 'remote_mcp', args);
+    if (copy) return { ...copy.data, cachedAt: copy.cachedAt };
+    const data = await this.readNotionDatabase(databaseId);
+    await saveToolResult('notion_database_rows', 'remote_mcp', args, data);
+    return data;
+  }
+
+  async readNotionDatabase(databaseId) {
+    const db = await this.callTool('notion', 'notion-fetch', { id: databaseId });
+    const text = String(db?.text || '');
+    const view = text.match(/<view url="([^"]+)">\s*(\{[\s\S]*?\})\s*<\/view>/);
+    if (!view) throw new Error('The Notion database has no view to read');
+    const source = text.match(/<data-source-state>\s*(\{[\s\S]*?\})\s*<\/data-source-state>/)?.[1];
+    const properties = source
+      ? Object.entries(JSON.parse(source).schema || {}).map(([name, p]) => [name, p.type])
+      : (JSON.parse(view[2]).displayProperties || []).map((name) => [name, null]);
+    const res = await this.callTool('notion', 'notion-query-data-sources', { data: { mode: 'view', view_url: view[1], page_size: 100 } });
+    if (!Array.isArray(res?.results)) throw new Error('Unexpected Notion MCP query response');
+    return { title: String(db.title || '').trim(), properties: Object.fromEntries(properties), rows: res.results, more: Boolean(res.has_more) };
   }
 
   /** @returns {Promise<{ id, url, title, blocks_count, blocks }>} the shape NotionClient.getPageContent returns */

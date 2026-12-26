@@ -97,6 +97,7 @@ This document records the foundational architectural decisions, rationale, and t
      - PR review time: the first review by anyone but a bot, the author included. Without one, a merge by the author or a team member ends the review.
      - Code churn: lines a later pull request removes within 21 days, matched by file and text.
      - Sprint pacing: done issues in open Jira sprints. The sprint predictability tile uses closed sprints, then the open one, then all issues, and says which.
+  8. Exception for Notion database rows read through the zero-setup connection: Notion limits these queries per workspace, so the Redis copy (same 300-second limit) is used before a live read, not only after a failed one. The rows carry the time they were read, and the list of tasks shows it.
 - **Consequences**: No stale figures are presented as current. If Redis is down, a failed live call means no data. The audit reads DORA figures, pull requests, tickets and 1-on-1s live, and sprint velocity is read live from Jira boards. OKR key results, sprint points and WIP show "not measured" until they are read live.
 
 ---

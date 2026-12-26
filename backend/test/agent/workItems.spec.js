@@ -9,7 +9,7 @@ const github = JSON.stringify({ total_count: 1, items: [{ number: 7, title: 'Fix
 describe('work items shown with their links', () => {
   it('lists every ticket with its link, important ones first, and never invents a priority', () => {
     const text = renderWorkItems(workItemsIn([jira([issue('ENG-1', 'Medium'), issue('ENG-2', null), issue('ENG-3', 'High')])]), true);
-    expect(text).toContain('**Jira (3)**');
+    expect(text).toContain('**Jira (3)**\n3 To Do · 1 Medium priority, 1 no priority, 1 High priority · 3 Alex Kumar');
     expect(text.indexOf('ENG-3')).toBeLessThan(text.indexOf('ENG-1'));
     expect(text).toContain('[ENG-2](https://acme.atlassian.net/browse/ENG-2) | Title ENG-2 | To Do | not set | Alex Kumar | — |');
   });
@@ -32,6 +32,17 @@ describe('work items shown with their links', () => {
     expect(onlyWorkItems([jira([issue('ENG-1', 'Low')]), JSON.stringify({ events: [] })])).toBeFalse();
   });
 
+  it('lists Notion tasks and names a system that could not be read', () => {
+    const notion = JSON.stringify({ tasks: [{ title: 'ATDs of Console', status: 'To Do', priority: 'High', due: null, url: 'https://app.notion.com/p/1', database: 'Tasks' }], more: false, source: 'notion_live_api' });
+    const down = JSON.stringify({ status: 'UNAVAILABLE', service: 'jira', message: 'timeout' });
+    const groups = workItemsIn([down, notion]);
+    expect(renderWorkItems(groups, true)).toContain('| [ATDs of Console](https://app.notion.com/p/1) | Tasks | To Do | High | — |');
+    expect(renderWorkItems(groups, true)).toContain('**Jira**: could not be read');
+    expect(describeWorkItems(groups)).toContain('Jira: could not be read');
+    expect(onlyWorkItems([down, notion])).toBeTrue();
+    expect(onlyWorkItems([down])).toBeFalse();
+  });
+
   it('shows only the high priority ones as background, and nothing when there are none', () => {
     const delivery = { domain: 'delivery', data: { high_priority_tickets: [issue('ENG-3', 'High')] } };
     expect(renderWorkItems(workItemsIn([delivery]), false)).toBe('**High priority**\n- [ENG-3](https://acme.atlassian.net/browse/ENG-3): Title ENG-3 (High, To Do, Alex Kumar)');
@@ -49,7 +60,10 @@ describe('the summary agent decides which work items an answer shows', () => {
 
   it('adds the list the model asked for, and no list when the user wants something else', async () => {
     expect((await compose(['Successfully transferred to jira_agent', jira([issue('ENG-1', 'Low')])], 'the_records')).answer).toContain('[ENG-1](https://acme.atlassian.net/browse/ENG-1)');
-    expect((await compose([jira([issue('ENG-1', 'Low')])], 'something_else')).answer).not.toContain('ENG-1');
+    const many = jira([1, 2, 3, 4, 5, 6].map((n) => issue(`ENG-${n}`, 'Low')));
+    expect((await compose([many], 'something_else')).answer).not.toContain('ENG-1');
+    // A short list is always shown, so its links are there.
+    expect((await compose([jira([issue('ENG-1', 'Low')])], 'something_else')).answer).toContain('ENG-1');
   });
 
   it('rejects a count that only appears inside a ticket key', async () => {
@@ -69,7 +83,7 @@ describe('the summary agent decides which work items an answer shows', () => {
 describe('describeWorkItems', () => {
   it('gives the model exact counts, so it does not count the records itself', () => {
     const text = describeWorkItems(workItemsIn([jira([issue('ENG-1', 'Medium'), issue('ENG-3', 'High'), issue('ENG-30', 'Medium', { assignee: null })], { total: 57 })]));
-    ['57 records found, 3 read', 'Priority: Medium 2, High 1', 'Assignee: Alex Kumar 2, unassigned 1', 'High priority: ENG-3'].forEach((t) => expect(text).toContain(t));
+    ['57 records found, 3 read', 'only the 3 read, not all 57', 'Jira by priority: 2 Medium, 1 High', 'Jira by assignee: 2 Alex Kumar, 1 unassigned', 'High priority: ENG-3'].forEach((t) => expect(text).toContain(t));
   });
 });
 

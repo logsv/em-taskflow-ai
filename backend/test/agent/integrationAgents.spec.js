@@ -283,6 +283,14 @@ describe('Search built from the options an agent picks', () => {
     expect(run.outputs).toEqual([records]);
   });
 
+  it('reads Notion task databases only when the request is for tasks', async () => {
+    const search = fakeTool('notion_search', { query: z.string() });
+    const tasks = fakeTool('notion_list_tasks', {});
+    const read = createIntegrationReadTool('notion', [search.tool, tasks.tool]);
+    expect(JSON.parse(await read.invoke({ tasks: true })).source).toBe('notion_list_tasks');
+    expect(JSON.parse(await read.invoke({ text: 'onboarding' })).source).toBe('notion_search');
+  });
+
   it('runs releases through the deployment read', async () => {
     const search = fakeTool('search_issues', { query: z.string() });
     const events = fakeTool('get_dora_events', { time_window: z.string() });

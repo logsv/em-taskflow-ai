@@ -1,7 +1,7 @@
 import ragService from "../rag/index.js";
 import { RELATED_PASSAGE_SIMILARITY } from "../rag/retriever.js";
 import { ensureLLMReady, getChatModel, getLLMStatus } from "../llm/index.js";
-import { executeAgentQuery, checkAgentReadiness, getAgentTools, RAG_TOOL_NAME } from "../agent/graph.js";
+import { executeAgentQuery, readIntegrations, checkAgentReadiness, getAgentTools, RAG_TOOL_NAME } from "../agent/graph.js";
 import identityService from "./identityService.js";
 import { getRuntimeConfig } from "../config.js";
 import { getRouterChain } from "../agent/llmRouter.js";
@@ -582,7 +582,8 @@ export class LangGraphAgentService {
     // domain) still need an LLM to choose MCP tool arguments: the supervisor handles those.
     if (decision.mcpReady && forceToolUse) {
       const threadContext = threadContextFor("supervisor", options.messages, query);
-      const runSupervisor = (request) => executeAgentQuery(request, {
+      const readsSeveral = selectedDomains.length > 1;
+      const runOptions = {
         ...options,
         // Context only, never the thread's messages.
         history: threadContext ? [{ role: "system", content: threadContext }] : [],
@@ -590,7 +591,10 @@ export class LangGraphAgentService {
         threadId: options.threadId,
         routingPlan,
         maxIterations: 25,
-      });
+      };
+      const runSupervisor = (request) => (readsSeveral
+        ? readIntegrations(selectedDomains, request, runOptions)
+        : executeAgentQuery(request, runOptions));
       const askUser = (answer) => {
         decision.selectedPath = "clarification";
         decision.needsClarification = true;
@@ -613,7 +617,9 @@ export class LangGraphAgentService {
       // Nothing was read because the request left something open: ask, do not report a failure.
       if (asks.length > 0 && readNothing(supervisorResult)) return askUser(asks.join("\n\n"));
 
-      const policy = this.validatePolicy(routingPlan, decision.toolsUsed, forceToolUse);
+      // Of several systems, one that could not be read is named in the answer; the others still count.
+      const readPlan = readsSeveral ? { ...routingPlan, domains: selectedDomains.filter((d) => decision.toolsUsed.includes(`${d}_read`)) } : routingPlan;
+      const policy = this.validatePolicy(readPlan, decision.toolsUsed, forceToolUse);
       decision.policy = policy;
       if (policy.violations.length === 0) {
         this.runtimeMetrics.toolGroundedMet += 1;
