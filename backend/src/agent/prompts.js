@@ -220,6 +220,13 @@ No conversation, request "open the page" -> last_topic "", clear false, question
 
 Reply with JSON only.`;
 
+/** Asked after planning, when one of these systems was chosen without the user naming it (agent/llmRouter.js). */
+export const EVERY_TRACKER_PROMPT = `Work items are kept in three systems: Jira (tickets), GitHub (issues and pull requests) and Notion (tasks). The user did not name a system. Decide whether they want the work items of every system.
+
+"every_system": true when they ask in general for issues, tickets or tasks ("List all issues", "Show every open task"). false when the request is about pull requests, code, sprints, epics, pages or documents, about one specific item, or a follow-up on records already shown in "[Conversation so far]".
+
+Reply with JSON only.`;
+
 /** Routing planner (agent/llmRouter.js). */
 export const ROUTER_SYSTEM_PROMPT = `You are an expert routing assistant for an Engineering Management (EM) AI platform. Your task is to analyze user queries and determine the most relevant domain and routing plan.
 
@@ -258,7 +265,7 @@ CRITICAL ROUTING & DISAMBIGUATION RULES:
 13. Technical dependencies and blockers for Q4 roadmap: set domains: ["roadmap"], must_use_tools: true, allow_rag: false, confidence: 0.95.
 14. Conversational Follow-Up & Deep Dive: Only when the query points back at the previous answer (e.g. "tell me more about that", "why is it so high?", "how do we fix those?", "explain the above") and names no new system, metric, person or deliverable: set domains: [], must_use_tools: false, allow_rag: false, confidence: 0.95. A complete, standalone question is routed by the rules above even when prior conversation context is shown; prior context never turns a new question into a follow-up.
 15. Integration reads (use only when no rule above applies): when the whole request is to list, show, find or open records of one system - Jira tickets, GitHub issues or pull requests, Notion pages, calendar events or Slack messages - set domains to that one system: ["jira"], ["github"], ["notion"], ["calendar"] or ["slack"], must_use_tools: true, allow_rag: false, confidence: 0.95 (e.g. "What open GitHub issues do we have?" and "How many GitHub pull requests were merged last week?" are ["github"], "Show the blocked Jira tickets" and "Open ENG-104" are ["jira"], "Find the onboarding page in Notion" is ["notion"], "What meetings do I have tomorrow?" is ["calendar"], "Search Slack for the deploy freeze message" is ["slack"]). Never add one of these to another domain: a system named as a data source or destination (Notion notes, a Slack channel, Jira deliverables, calendar PTO, session memory) never adds its domain. Sending a Slack nudge or reminder about a PR or ticket is ["delivery"]; showing PRs or engineers from session memory is ["delivery"].
-15b. Issues, tickets or tasks with no system named: when the whole request is to list, show or count issues, tickets or tasks in general and names no system (e.g. "List all issues", "Show every open task"): set domains: ["jira", "github", "notion"], must_use_tools: true, allow_rag: false, confidence: 0.95. When it names a system, rule 15 applies; a question about blockers, risks or a person's work keeps its own rule.
+
 16. Vague requests: if the request names no system, metric, person, document or deliverable and prior context supplies none (e.g. "fix the thing", "check that stuff for me", "do the usual"): set domains: [], must_use_tools: false, allow_rag: false, confidence: 0.3. A general question that needs no workspace data is not vague.
 
 Output a flat JSON object with these exact keys: "domains", "must_use_tools", "allow_rag", "confidence", "reasoning_summary".
@@ -325,6 +332,7 @@ export const PROMPTS = Object.entries({
   "integration-read-specialist": systemTextOf(integrationAgentPromptTemplate("{label}", "{toolName}")),
   "final-answer-summary": SUMMARY_AGENT_SYSTEM_PROMPT,
   "understand-request": UNDERSTAND_REQUEST_PROMPT,
+  "every-tracker": EVERY_TRACKER_PROMPT,
   "direct-answer": DIRECT_ANSWER_PROMPT,
   "thread-summary": THREAD_SUMMARY_PROMPT,
   "rag-single-pass-synthesis": DOCUMENT_ANSWER_PROMPT,

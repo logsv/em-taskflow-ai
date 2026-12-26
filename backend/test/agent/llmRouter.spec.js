@@ -161,6 +161,23 @@ describe('Integration reads, follow-ups and confidence', () => {
     expect(system).toContain('Vague requests');
   });
 
+  it('asks whether every tracker is meant only when one was chosen without the user naming it', async () => {
+    const calls = [];
+    const plan = (query, domains, every) => getRouterChain().invoke({ query, options: { llmTransport: async (_route, payload) => {
+      calls.push(payload);
+      return { content: JSON.stringify(calls.length === 1 ? { domains, must_use_tools: true, allow_rag: false, confidence: 0.95, reasoning_summary: 'read' } : { every_system: every }) };
+    } } });
+    expect((await plan('List all issues', ['github'], true)).domains).toEqual(['jira', 'github', 'notion']);
+    expect(calls.length).toBe(2);
+    calls.length = 0;
+    expect((await plan('Show the blocked tickets', ['jira'], false)).domains).toEqual(['jira']);
+    for (const [query, domains] of [['List all open GitHub issues', ['github']], ['What are the current blockers and WIP limits?', ['delivery']]]) {
+      calls.length = 0;
+      expect((await plan(query, domains, true)).domains).toEqual(domains);
+      expect(calls.length).toBe(1);
+    }
+  });
+
   it('drops an integration domain the planner adds next to another domain', async () => {
     const llmTransport = async () => ({ content: JSON.stringify({ domains: ['retro', 'notion', 'slack'], must_use_tools: true, allow_rag: false, confidence: 0.95, reasoning_summary: 'retro from Notion and Slack' }) });
     const plan = await getRouterChain().invoke({ query: 'Cluster retro themes from Notion notes and the Slack retro channel', options: { llmTransport } });
