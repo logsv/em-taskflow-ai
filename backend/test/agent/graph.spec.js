@@ -1,6 +1,6 @@
 import sinon from 'sinon';
 import { expect } from 'chai';
-import { initializeAgent, executeAgentQuery, resetAgent, supervisorPostModelHook, supervisorPreModelHook } from '../../src/agent/graph.js';
+import { createSupervisorLlmWrapper, initializeAgent, executeAgentQuery, resetAgent, supervisorPostModelHook, supervisorPreModelHook } from '../../src/agent/graph.js';
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import { createIntegrationReadTool } from '../../src/agent/integrationAgents.js';
 import { z } from 'zod';
@@ -202,5 +202,18 @@ describe('Agent Graph', () => {
     const routing = llmInputMessages[0].content;
     expect(routing).to.include('STOP DELEGATING');
     expect(routing).to.include('never write a link or URL that is not in the evidence');
+  });
+
+  // Direct answers to a file named "...Guidelines..." came back empty: the shared model was wrapped too.
+  it('adds handoffs for the supervisor only, never to the shared model', async () => {
+    const shared = { invoke: async () => new AIMessage('Here are five points.'), bindTools() { return this; } };
+    const supervisor = createSupervisorLlmWrapper(shared);
+    const question = [new HumanMessage('Main points of the guidelines')];
+
+    expect((await shared.invoke(question)).content).to.equal('Here are five points.');
+    for (const llm of [supervisor, supervisor.bindTools([])]) {
+      expect((await llm.invoke(question)).tool_calls[0].name).to.equal('transfer_to_sop_agent');
+    }
+    expect((await shared.invoke(question)).content).to.equal('Here are five points.');
   });
 });

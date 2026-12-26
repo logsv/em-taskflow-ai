@@ -24,7 +24,22 @@ describe('EM metrics and GitHub sync routes without PostgreSQL snapshots', () =>
     for (const r of reads) expect(r).not.toHaveBeenCalled();
   });
 
-  it('GET /em/dora reports every metric as not measured', async () => {
+  it('GET /em/dora serves the latest audit with its time and the reason for each gap', async () => {
+    spyOn(databaseService, 'getLatestAuditRun').and.resolveTo({
+      id: 61,
+      createdAt: '2026-12-26T08:34:08.896Z',
+      doraSummary: { measured: true, deploymentFrequency: 13.07, leadTimeHours: 20.71, changeFailureRate: 0, mttrHours: null, codeChurnPct: 4.2, notes: { mttr: 'No incidents.' } },
+    });
+    const { body } = await request.get('/api/v1/em/dora');
+    expect(body.rating).toBe('HIGH'); // ELITE needs MTTR too
+    expect(body.snapshot_at).toBe('2026-12-26T08:34:08.896Z');
+    expect(body.metrics.deployment_frequency.value).toBe('13.07 / week');
+    expect(body.metrics.code_churn_rate.value).toBe('4.2%');
+    expect(body.metrics.mttr).toEqual(jasmine.objectContaining({ value: null, note: 'No incidents.' }));
+  });
+
+  it('GET /em/dora reports every metric as not measured before the first audit', async () => {
+    spyOn(databaseService, 'getLatestAuditRun').and.resolveTo(null);
     const res = await request.get('/api/v1/em/dora');
     expect(res.status).toBe(200);
     expect(res.body.measured).toBe(false);

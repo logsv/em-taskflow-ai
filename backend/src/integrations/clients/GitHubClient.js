@@ -10,6 +10,23 @@ import { swallow } from '../../core/safe.js';
 import { getGithubOAuthAccess } from '../../mcp/githubOAuthProvider.js';
 
 const DORA_MAX_PAGES = 20;
+const REVIEW_MAX_PAGES = 10;
+const DIFF_MAX_PULLS = 200;
+const DIFF_PARALLEL = 10;
+const INCIDENT_LABEL = 'incident';
+
+const MERGED_PR_REVIEWS = `query($owner: String!, $repo: String!, $after: String) {
+  repository(owner: $owner, name: $repo) {
+    defaultBranchRef { name }
+    pullRequests(states: MERGED, first: 50, after: $after, orderBy: { field: UPDATED_AT, direction: DESC }) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        createdAt mergedAt updatedAt baseRefName author { login } mergedBy { login }
+        reviews(first: 30) { nodes { submittedAt author { login __typename } } }
+      }
+    }
+  }
+}`;
 
 const OPEN_PR_STATES = `query($owner: String!, $repo: String!) {
   repository(owner: $owner, name: $repo) {
@@ -245,6 +262,87 @@ export class GitHubClient extends BaseIntegrationClient {
         total_merged_prs: mergedPrs.length,
       };
     }, { owner: targetOwner, repo: targetRepo });
+  }
+
+  /**
+   * Issues labelled "incident" that were open at some point in the last `days` days, or null when
+   * the repository has no such label (then nobody records incidents there).
+   * @param {Record<string, any>} options
+   */
+  async getIncidents({ days = 30, ...options } = {}) {
+    const { authHeader, owner, repo } = await this.resolveCredentials(options);
+    if (!authHeader || !owner || !repo) throw new Error('GitHub is not configured');
+    const http = this.createAxiosInstance({ Authorization: authHeader, Accept: 'application/vnd.github.v3+json' });
+    const base = `https://api.github.com/repos/${owner}/${repo}`;
+    return this.execute('getIncidents', async () => {
+      try {
+        await http.get(`${base}/labels/${INCIDENT_LABEL}`);
+      } catch (err) {
+        if (err.response?.status === 404) return null;
+        throw err;
+      }
+      const since = new Date(Date.now() - days * 86400000).toISOString();
+      const read = async (params) => {
+        const { data } = await http.get(`${base}/issues`, { params: { labels: INCIDENT_LABEL, per_page: 100, ...params } });
+        if (data.length >= 100) throw new Error('More than 100 incidents in the time window');
+        return data.filter((i) => !i.pull_request);
+      };
+      // An open incident counts however long ago it was last updated.
+      const [open, closed] = await Promise.all([read({ state: 'open' }), read({ state: 'closed', since })]);
+      return [...open, ...closed];
+    }, { owner, repo });
+  }
+
+  /**
+   * Pull requests merged to the default branch in the last `days` days with their reviews (GraphQL nodes).
+   * @param {Record<string, any>} options
+   */
+  async getMergedPrReviews({ days = 30, ...options } = {}) {
+    const { authHeader, owner, repo } = await this.resolveCredentials(options);
+    if (!authHeader || !owner || !repo) throw new Error('GitHub is not configured');
+    const http = this.createAxiosInstance({ Authorization: authHeader });
+    const since = Date.now() - days * 86400000;
+    return this.execute('getMergedPrReviews', async () => {
+      const merged = [];
+      for (let page = 0, after = null; page < REVIEW_MAX_PAGES; page += 1) {
+        const res = await http.post('https://api.github.com/graphql', { query: MERGED_PR_REVIEWS, variables: { owner, repo, after } });
+        const { pullRequests: found, defaultBranchRef } = res.data?.data?.repository || {};
+        if (!Array.isArray(found?.nodes)) throw new Error(res.data?.errors?.[0]?.message || 'Unexpected GitHub GraphQL response');
+        merged.push(...found.nodes.filter((p) => new Date(p.mergedAt).getTime() >= since && p.baseRefName === defaultBranchRef?.name));
+        const last = found.nodes[found.nodes.length - 1];
+        if (!found.pageInfo?.hasNextPage || new Date(last.updatedAt).getTime() < since) return merged;
+        after = found.pageInfo.endCursor;
+      }
+      throw new Error(`More than ${REVIEW_MAX_PAGES * 50} pull requests in the time window`);
+    }, { owner, repo });
+  }
+
+  /**
+   * The given pull requests with their changed files and diffs.
+   * @param {Array<{ number: number, merged_at: string }>} pulls
+   * @param {Record<string, any>} options
+   */
+  async getPullRequestDiffs(pulls, options = {}) {
+    if (pulls.length > DIFF_MAX_PULLS) throw new Error(`More than ${DIFF_MAX_PULLS} pull requests in the time window`);
+    const { authHeader, owner, repo } = await this.resolveCredentials(options);
+    if (!authHeader || !owner || !repo) throw new Error('GitHub is not configured');
+    const http = this.createAxiosInstance({ Authorization: authHeader, Accept: 'application/vnd.github.v3+json' });
+    const withFiles = async ({ number, merged_at }) => {
+      const files = [];
+      for (let page = 1; page <= 30; page += 1) { // GitHub lists at most 3000 files
+        const { data } = await http.get(`https://api.github.com/repos/${owner}/${repo}/pulls/${number}/files`, { params: { per_page: 100, page } });
+        files.push(...data);
+        if (data.length < 100) break;
+      }
+      return { number, merged_at, files };
+    };
+    return this.execute('getPullRequestDiffs', async () => {
+      const read = [];
+      for (let i = 0; i < pulls.length; i += DIFF_PARALLEL) {
+        read.push(...await Promise.all(pulls.slice(i, i + DIFF_PARALLEL).map(withFiles)));
+      }
+      return read;
+    }, { owner, repo });
   }
 
   /**

@@ -15,6 +15,20 @@ function na(value, suffix = '') {
   return value === null || value === undefined || value === '' ? 'n/a' : `${value}${suffix}`;
 }
 
+/** Why a message read failed, and what to do about it, from Slack's own error code. */
+function searchFailure(err, channel) {
+  switch (err?.slackError) {
+    case 'channel_not_found':
+      return { reason: 'CHANNEL_NOT_FOUND', message: `Slack has no channel ${channel} that the bot can see. Check the name; if the channel is private, invite the bot to it.` };
+    case 'not_in_channel':
+      return { reason: 'NOT_IN_CHANNEL', message: `The Slack bot is not a member of ${channel}. Invite it to the channel to read messages.` };
+    case 'missing_scope':
+      return { reason: 'MISSING_SCOPE', message: `The Slack bot token lacks a permission${err.neededScope ? `: ${err.neededScope}` : ''}. Add it to the Slack app and reinstall the app.` };
+    default:
+      return { reason: 'SLACK_API_ERROR', message: `Slack request failed: ${err?.message || 'unknown error'}.` };
+  }
+}
+
 export async function testSlackConnection(credentials = {}) {
   return slackClient.testConnection(credentials);
 }
@@ -49,35 +63,27 @@ export async function getSlackTools() {
 
       try {
         debug({ module: 'slackMCP', action: 'slack_search_messages', query, channel: targetChannel }, `Executing slack_search_messages`);
-        const res = await slackClient.get(`https://slack.com/api/conversations.history?channel=${encodeURIComponent(targetChannel)}&limit=${limit}${oldest ? `&oldest=${encodeURIComponent(oldest)}` : ''}`, {
-          headers: { Authorization: `Bearer ${token}` },
-          timeout: 4500,
-        });
-
-        if (res.data?.ok && Array.isArray(res.data.messages)) {
-          const words = (query || '').toLowerCase().split(/\s+/).filter(Boolean);
-          const filtered = res.data.messages
-            .filter((m) => words.every((w) => (m.text || '').toLowerCase().includes(w)))
-            .map((m) => ({
-              user: m.user || 'Unknown User',
-              text: m.text,
-              ts: m.ts,
-            }));
-          return JSON.stringify({ status: 'SUCCESS', channel: targetChannel, total: filtered.length, messages: filtered }, null, 2);
-        }
+        const messages = await slackClient.getChannelMessages(targetChannel, { limit, oldest });
+        const words = (query || '').toLowerCase().split(/\s+/).filter(Boolean);
+        const filtered = messages
+          .filter((m) => words.every((w) => (m.text || '').toLowerCase().includes(w)))
+          .map((m) => ({
+            user: m.user || 'Unknown User',
+            text: m.text,
+            ts: m.ts,
+          }));
+        return JSON.stringify({ status: 'SUCCESS', channel: targetChannel, total: filtered.length, messages: filtered }, null, 2);
       } catch (err) {
-        warn({ module: 'slackMCP', action: 'slack_search_messages_error', err: err.message }, 'Slack search failed');
+        warn({ module: 'slackMCP', action: 'slack_search_messages_error', channel: targetChannel, err: err.message }, 'Slack search failed');
+        return JSON.stringify({
+          status: 'UNAVAILABLE',
+          service: 'slack',
+          channel: targetChannel,
+          query,
+          ...searchFailure(err, targetChannel),
+          messages: [],
+        }, null, 2);
       }
-
-      return JSON.stringify({
-        status: 'UNAVAILABLE',
-        service: 'slack',
-        channel: targetChannel,
-        query,
-        reason: 'SLACK_API_ERROR',
-        message: 'Slack API request failed. Verify Slack Bot Token permissions and channel access.',
-        messages: [],
-      }, null, 2);
     },
   });
 

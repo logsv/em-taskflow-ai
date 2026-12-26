@@ -672,7 +672,7 @@ async def export_benchmark_report_activity(params: Dict[str, Any]) -> Dict[str, 
     date_str = datetime.now().strftime("%Y-%m-%d")
     
     base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
-    reports_dir = os.path.join(base_dir, "reports", "evaluations")
+    reports_dir = params.get("reports_dir") or os.path.join(base_dir, "reports", "evaluations")
     os.makedirs(reports_dir, exist_ok=True)
     
     report_data = {

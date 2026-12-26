@@ -203,3 +203,8 @@ export async function sessionCleanupWorkflow() {
   const result = await activities.purgeInactiveSessionsActivity();
   return { status: 'COMPLETED', ...result };
 }
+
+/** One backend health check (`health-check-schedule`), the source of the availability figure. */
+export async function healthCheckWorkflow() {
+  return activities.checkBackendHealthActivity();
+}

@@ -5,6 +5,20 @@ import { sprintRetroTool } from '../../src/agent/retroAgent.js';
 import { sbiFeedbackTool } from '../../src/agent/sbiAgent.js';
 import { getMCPToolGroups, getMCPToolsByServer } from '../../src/mcp/index.js';
 
+const RETRO_ID = 'C0123456789';
+
+/** Answers like Slack: channel pages from conversations.list, and messages only for a channel ID. */
+function slackAnswers({ pages = [[{ id: RETRO_ID, name: 'engineering-retro' }]], messages = [], historyError = null }) {
+  axios.get = jasmine.createSpy('axios.get').and.callFake(async (url, { params = {} } = {}) => {
+    if (url.endsWith('conversations.list')) {
+      const page = Number(params.cursor || 0);
+      return { data: { ok: true, channels: pages[page], response_metadata: { next_cursor: page + 1 < pages.length ? String(page + 1) : '' } } };
+    }
+    if (historyError) return { data: { ok: false, ...historyError } };
+    return { data: params.channel === RETRO_ID ? { ok: true, messages } : { ok: false, error: 'channel_not_found' } };
+  });
+}
+
 describe('Slack MCP Tool Integration & Agent Harness Specs', () => {
   let originalPost;
   let originalGet;
@@ -116,17 +130,12 @@ describe('Slack MCP Tool Integration & Agent Harness Specs', () => {
 
     it('slack_search_messages should return filtered messages when token is present', async () => {
       spyOn(settingsService, 'getCachedSettings').and.returnValue({ mcp: { slack: { botToken: 'xoxb-mock-token' } } });
-      axios.get = jasmine.createSpy('axios.get').and.returnValue(
-        Promise.resolve({
-          data: {
-            ok: true,
-            messages: [
-              { user: 'alex.williams', text: 'Great sprint velocity and retro discussion on CI', ts: '1700000001' },
-              { user: 'sarah.chen', text: 'Unrelated message', ts: '1700000002' },
-            ],
-          },
-        })
-      );
+      slackAnswers({
+        messages: [
+          { user: 'alex.williams', text: 'Great sprint velocity and retro discussion on CI', ts: '1700000001' },
+          { user: 'sarah.chen', text: 'Unrelated message', ts: '1700000002' },
+        ],
+      });
 
       const tools = await getSlackTools();
       const searchTool = tools.find((t) => t.name === 'slack_search_messages');
@@ -137,6 +146,49 @@ describe('Slack MCP Tool Integration & Agent Harness Specs', () => {
       expect(parsed.total).toBe(1);
       expect(parsed.messages[0].user).toBe('alex.williams');
       expect(parsed.messages[0].text).toContain('retro discussion');
+    });
+
+    describe('slack_search_messages channel lookup', () => {
+      const search = async (args) => {
+        spyOn(settingsService, 'getCachedSettings').and.returnValue({ mcp: { slack: { botToken: 'xoxb-mock-token' } } });
+        const tool = (await getSlackTools()).find((t) => t.name === 'slack_search_messages');
+        return JSON.parse(await tool.invoke(args));
+      };
+      const calls = (method) => axios.get.calls.allArgs().filter(([url]) => url.endsWith(method));
+
+      it('reads a channel given by name through its ID, on any page of the channel list', async () => {
+        slackAnswers({ pages: [[{ id: 'C0000000001', name: 'general' }], [{ id: RETRO_ID, name: 'engineering-retro' }]], messages: [{ user: 'U1', text: 'hi', ts: '1' }] });
+        expect((await search({ channel: '#engineering-retro', oldest: '1700000000' })).total).toBe(1);
+        expect(calls('conversations.list').length).toBe(2);
+        expect(calls('conversations.history')[0][1].params).toEqual({ channel: RETRO_ID, limit: 10, oldest: '1700000000' });
+      });
+
+      it('uses a channel ID as given', async () => {
+        slackAnswers({ messages: [] });
+        expect((await search({ channel: RETRO_ID })).status).toBe('SUCCESS');
+        expect(calls('conversations.list').length).toBe(0);
+      });
+
+      it('says the channel does not exist instead of blaming the token', async () => {
+        slackAnswers({});
+        const res = await search({ channel: '#nope' });
+        expect([res.status, res.reason]).toEqual(['UNAVAILABLE', 'CHANNEL_NOT_FOUND']);
+        expect(res.message).toContain('#nope');
+        expect(calls('conversations.history').length).toBe(0);
+      });
+
+      [
+        ['not_in_channel', 'NOT_IN_CHANNEL', 'not a member of #engineering-retro'],
+        ['missing_scope', 'MISSING_SCOPE', 'channels:history'],
+        ['ratelimited', 'SLACK_API_ERROR', 'ratelimited'],
+      ].forEach(([error, reason, text]) => {
+        it(`reports Slack's ${error}`, async () => {
+          slackAnswers({ historyError: { error, needed: 'channels:history' } });
+          const res = await search({ channel: '#engineering-retro' });
+          expect(res.reason).toBe(reason);
+          expect(res.message).toContain(text);
+        });
+      });
     });
 
     it('slack_post_message should return PENDING_HUMAN_APPROVAL when not approved by human', async () => {

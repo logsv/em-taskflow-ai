@@ -7,6 +7,7 @@ import ActionCard from './actions/ActionCard.jsx';
 import ActionDetailsDrawer from './actions/ActionDetailsDrawer.jsx';
 import BulkActionBar from './actions/BulkActionBar.jsx';
 import WeeklyBriefModal from './actions/WeeklyBriefModal.jsx';
+import { waitForAudit } from './actions/waitForAudit.js';
 import { Button } from './ui';
 import { apiUrl } from '../services/apiClient.js';
 import logger from '../utils/logger.js';
@@ -150,8 +151,9 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin, onOpenPerson 
       });
       const data = await res.json();
       if (res.ok) {
-        setAuditMessage(data.message || 'Audit completed successfully!');
+        await waitForAudit(data.workflowId);
         await fetchActionData();
+        setAuditMessage('✅ Audit finished. The figures are up to date.');
       } else {
         setAuditMessage(`⚠️ Audit error: ${data.error || 'Unknown error'}`);
       }
@@ -842,7 +844,7 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin, onOpenPerson 
                 <h3>🚀 DORA & Delivery (last audit)</h3>
                 <div className="perf-metrics-row">
                   <div className="metric-box">
-                    <span className="metric-val">{fmtMetric(metrics.deploymentFrequency, '/day')}</span>
+                    <span className="metric-val">{fmtMetric(metrics.deploymentFrequency, '/week')}</span>
                     <span className="metric-lbl">Deployment Frequency</span>
                   </div>
                   <div className="metric-box">
@@ -1029,6 +1031,10 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin, onOpenPerson 
                   <p>🔗 <em>&lt;http://localhost:3000/actions|Open in EM Action Hub ↗&gt;</em></p>
                 </div>
               </div>
+
+              {[['Sprint Pacing', metrics?.sprintPacingNote], ['Overdue 1-on-1s', metrics?.overdue1on1sNote]].map(([label, note]) => (
+                note ? <p className="sub-note" key={label}>{label} is n/a: {note}</p> : null
+              ))}
 
               {slackDispatchResult && (
                 <div className={`modal-alert ${slackDispatchResult.success ? 'alert-success' : 'alert-error'}`}>

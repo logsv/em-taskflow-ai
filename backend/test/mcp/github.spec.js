@@ -93,3 +93,40 @@ describe('GitHubClient.getDoraEvents', () => {
     expect(out.change_failure_rate_pct).toBe(0);
   });
 });
+
+describe('GitHubClient audit reads', () => {
+  const ago = (days) => new Date(Date.now() - days * 86400000).toISOString();
+
+  beforeEach(() => {
+    spyOn(githubClient, 'resolveCredentials').and.resolveTo({ authHeader: 'Bearer t', owner: 'o', repo: 'r' });
+  });
+
+  it('reads reviews of pull requests merged to the default branch in the window', async () => {
+    const pr = (number, days, baseRefName = 'main') => ({ number, mergedAt: ago(days), updatedAt: ago(days), baseRefName });
+    const pages = [
+      { nodes: [pr(1, 1), pr(2, 1, 'feat/stacked')], pageInfo: { hasNextPage: true, endCursor: 'c' } },
+      { nodes: [pr(3, 2), pr(4, 40)], pageInfo: { hasNextPage: true, endCursor: 'd' } },
+    ];
+    const post = jasmine.createSpy('post').and.callFake(async (_url, { variables }) => ({
+      data: { data: { repository: { defaultBranchRef: { name: 'main' }, pullRequests: pages[variables.after ? 1 : 0] } } },
+    }));
+    spyOn(githubClient, 'createAxiosInstance').and.returnValue({ post });
+    expect((await githubClient.getMergedPrReviews({ days: 30 })).map((p) => p.number)).toEqual([1, 3]);
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  it('tells a repository without an incident label from one without incidents', async () => {
+    let label = true;
+    const get = async (url, { params } = {}) => {
+      if (url.includes('/labels/')) {
+        if (!label) throw Object.assign(new Error('404'), { response: { status: 404 } });
+        return { data: {} };
+      }
+      return { data: params.state === 'open' ? [{ number: 1 }, { number: 2, pull_request: {} }] : [] };
+    };
+    spyOn(githubClient, 'createAxiosInstance').and.returnValue({ get });
+    expect((await githubClient.getIncidents()).map((i) => i.number)).toEqual([1]);
+    label = false;
+    expect(await githubClient.getIncidents()).toBeNull();
+  });
+});

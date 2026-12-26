@@ -42,8 +42,11 @@ export async function baselineRetrieve(query, options = {}) {
   const startTime = Date.now();
   const cacheOptions = { domain: options.domain || 'rag', userId: options.userId, repo: options.repo };
 
+  // Cached answers are not stored per file, so a question about one file never uses them.
+  const useCache = !options.metadataFilter;
+
   // Tier 0: L1 Exact Cache Check (<2ms)
-  const l1Hit = l1ExactCache.get(query, cacheOptions);
+  const l1Hit = useCache ? l1ExactCache.get(query, cacheOptions) : null;
   if (l1Hit) {
     return {
       answer: l1Hit.answer,
@@ -56,7 +59,7 @@ export async function baselineRetrieve(query, options = {}) {
   }
 
   // Tier 1: L2 Semantic Cache Check with Dual-Gate Verification (<30ms)
-  const cached = await checkSemanticCache(query, cacheOptions);
+  const cached = useCache ? await checkSemanticCache(query, cacheOptions) : null;
   if (cached) {
     l1ExactCache.set(query, cached.answer, cached.sources, cacheOptions);
     return {
@@ -86,7 +89,7 @@ export async function baselineRetrieve(query, options = {}) {
     const rerankedDocs = await pythonAIServiceClient.rerankChunks(query, docs, topK);
     const { answer, sources } = await generateAnswer(query, rerankedDocs, options);
 
-    if (sources.length > 0) {
+    if (useCache && sources.length > 0) {
       l1ExactCache.set(query, answer, sources, cacheOptions);
       await setSemanticCache(query, answer, sources, cacheOptions);
     }

@@ -16,6 +16,9 @@ import { swallow, recordHandledError } from '../core/safe.js';
 import { buildDoraResponse } from '../domain/dora.js';
 import { oneOnOneCadence, prBlockers, ticketSignal } from '../domain/auditSignals.js';
 import { measureMergedPrs } from '../utils/doraMetrics.js';
+import { measureChurnPct, measureMttrHours, measureReviewHours } from '../domain/deliveryMetrics.js';
+import { saveAuditMetrics } from '../cache/auditMetricsCache.js';
+import { HEALTH_DAYS, readHealthHistory, recordHealthCheck, summariseHealth } from '../cache/healthHistory.js';
 import { isSuppressed } from '../domain/actionItems.js';
 import { getSessionsConfig } from '../config.js';
 
@@ -398,10 +401,10 @@ export async function postSlackMessageActivity(params = {}) {
 const OPTIONAL_READ_MS = 25000;
 
 /** Reject when an optional read takes too long, so that it is reported as not measured. */
-async function withDeadline(name, promise) {
+async function withDeadline(name, promise, ms = OPTIONAL_READ_MS) {
   let timer;
   const deadline = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`${name} took longer than ${OPTIONAL_READ_MS / 1000} s`)), OPTIONAL_READ_MS);
+    timer = setTimeout(() => reject(new Error(`${name} took longer than ${OPTIONAL_READ_MS / 1000} s`)), ms);
   });
   try {
     return await Promise.race([promise, deadline]);
@@ -435,18 +438,66 @@ async function readTicketsNeedingAttention() {
   }
 }
 
-const NO_DORA = { measured: false, tier: null, deploymentFrequency: null, leadTimeHours: null, changeFailureRate: null, mttrHours: null };
+const NO_DORA = { measured: false, tier: null, deploymentFrequency: null, leadTimeHours: null, changeFailureRate: null, mttrHours: null, availabilityPct: null, prReviewHours: null, codeChurnPct: null, notes: {} };
 
-/** DORA figures for the last 30 days, or unmeasured when GitHub does not answer. */
+const DORA_DAYS = 30;
+
+/**
+ * DORA and delivery figures for the last 30 days. Each source fails on its own: what it feeds is
+ * then not measured, and `notes` says why. All reads share one deadline.
+ */
 async function readDoraSummary(overrides) {
-  let snapshots = [];
-  try {
-    const { pull_requests: pulls } = await withDeadline('Reading DORA events', githubClient.getDoraEvents({ ...overrides, time_window: '30d' }));
-    const m = measureMergedPrs(pulls, 30);
-    snapshots = [{ deployment_frequency: m.deploymentFrequencyPerWeek, lead_time_hours: m.leadTimeHours, change_failure_rate: m.changeFailureRatePct }];
-  } catch (err) {
-    recordHandledError('temporal.activities.readDoraSummary', err);
-  }
+  const startedAt = Date.now();
+  const read = (name, promise) => withDeadline(`Reading ${name}`, promise, Math.max(0, OPTIONAL_READ_MS - (Date.now() - startedAt)))
+    .then((data) => ({ ok: true, data }))
+    .catch((err) => {
+      recordHandledError('temporal.activities.readDoraSummary', err);
+      return { ok: false, data: null };
+    });
+  const scope = { ...overrides, days: DORA_DAYS };
+  const [events, githubIncidents, jiraIncidents, reviews, history, team] = await Promise.all([
+    read('DORA events', githubClient.getDoraEvents({ ...overrides, time_window: `${DORA_DAYS}d` })),
+    read('GitHub incidents', githubClient.getIncidents(scope)),
+    read('Jira incidents', jiraClient.getIncidents({ days: DORA_DAYS })),
+    read('reviews', githubClient.getMergedPrReviews(scope)),
+    readHealthHistory(),
+    databaseService.getTeamMembers().catch(swallow('temporal.activities.readDoraSummary.team', [])),
+  ]);
+  if (!events.ok) return NO_DORA;
+  const pulls = events.data.pull_requests;
+  const diffs = await read('pull request diffs', githubClient.getPullRequestDiffs(pulls, overrides));
+
+  const m = measureMergedPrs(pulls, DORA_DAYS);
+  const health = history ? summariseHealth(history) : null;
+  const mttrHours = measureMttrHours([
+    ...(githubIncidents.data || []).map((i) => ({ start: i.created_at, end: i.closed_at })),
+    // A done issue without a resolution date has no known end, so it gives no recovery time.
+    ...(jiraIncidents.data || []).map((i) => ({ start: i.fields?.created, end: i.fields?.resolutiondate || null })),
+  ], health?.outages || [], DORA_DAYS);
+  const review = reviews.ok ? measureReviewHours(reviews.data, new Set(team.map((t) => (t.githubUsername || '').toLowerCase()).filter(Boolean))) : null;
+  const codeChurnPct = diffs.ok ? measureChurnPct(diffs.data) : null;
+  const unread = [githubIncidents.ok ? null : 'GitHub', jiraIncidents.ok ? null : 'Jira'].filter(Boolean);
+  const notes = {
+    availability_slo: !health
+      ? 'Health checks could not be read from Redis.'
+      : health.checks
+        ? `Backend health checks: ${(health.checks / 60).toFixed(1)} hours checked in the last ${HEALTH_DAYS} days.`
+        : 'No backend health checks recorded yet.',
+    ...(unread.length
+      ? { mttr: `Incidents could not be read from ${unread.join(' and ')}.` }
+      : mttrHours === null
+        ? { mttr: `No resolved incident (GitHub label or Jira type or label "incident") and no outage in the last ${DORA_DAYS} days.` }
+        : {}),
+    ...(!review
+      ? { pr_cycle_time: 'GitHub reviews could not be read.' }
+      : review.hours === null
+        ? { pr_cycle_time: `No pull request reviewed or merged by the team in the last ${DORA_DAYS} days.` }
+        : review.byMerge
+          ? { pr_cycle_time: `${review.byMerge} of ${review.reviewed} PRs had no review: time to merge is used.` }
+          : {}),
+    ...(codeChurnPct !== null ? {} : { code_churn_rate: diffs.ok ? `No lines merged in the last ${DORA_DAYS} days.` : 'Pull request diffs could not be read.' }),
+  };
+  const snapshots = [{ deployment_frequency: m.deploymentFrequencyPerWeek, lead_time_hours: m.leadTimeHours, change_failure_rate: m.changeFailureRatePct, mttr_hours: mttrHours }];
   const dora = buildDoraResponse(snapshots);
   return {
     measured: dora.measured,
@@ -455,6 +506,10 @@ async function readDoraSummary(overrides) {
     leadTimeHours: dora.lead_time_hours,
     changeFailureRate: dora.change_failure_rate_pct,
     mttrHours: dora.mttr_hours,
+    availabilityPct: health?.availabilityPct ?? null,
+    prReviewHours: review?.hours ?? null,
+    codeChurnPct,
+    notes,
   };
 }
 
@@ -547,23 +602,33 @@ export async function harvestDoraAndDeliveryActivity(params = {}) {
 const CADENCE_WINDOW_DAYS = 90;
 
 /**
- * 1-on-1 cadence from the owner's calendar; empty (not measured) when it cannot be read. Only
+ * 1-on-1 cadence from the owner's calendar; null when it cannot be read. Only
  * members who have a 1-on-1 there are judged: the roster also holds people the owner does not manage.
  */
 async function readOneOnOneCadence(members) {
   try {
     const { apiKey } = await googleCalendarClient.resolveCredentials();
-    if (!apiKey || members.length === 0) return [];
+    if (!apiKey) return null;
+    if (members.length === 0) return [];
     const at = (days) => new Date(Date.now() + days * 86400000).toISOString();
     const limit = 5000;
     const events = await googleCalendarClient.getEvents(undefined, { timeMin: at(-CADENCE_WINDOW_DAYS), timeMax: at(14), maxResults: limit });
     // A cut-off list cannot show that a 1-on-1 is missing.
-    if (events.length >= limit) return [];
+    if (events.length >= limit) return null;
     return oneOnOneCadence(events, members).filter((c) => c.lastAt || c.nextAt);
   } catch (err) {
     recordHandledError('temporal.activities.readOneOnOneCadence', err);
-    return [];
+    return null;
   }
+}
+
+/** Why no 1-on-1 could be judged, and what the owner can do about it. */
+function cadenceGap(reports, calendarRead) {
+  if (reports.length === 0) return 'No team members besides you. Add them in Admin → Team.';
+  if (!calendarRead) return 'Google Calendar could not be read.';
+  const noEmail = reports.filter((m) => !m.email && !m.gcalEmail && !m.jiraEmail).length;
+  if (noEmail) return `${noEmail} of ${reports.length} team member(s) have no email, so calendar events cannot be matched. Add it in Admin → Team.`;
+  return `No 1-on-1 with a team member in the last ${CADENCE_WINDOW_DAYS} days of your calendar.`;
 }
 
 /**
@@ -573,7 +638,9 @@ export async function harvestPeopleAndCadenceActivity(params = {}) {
   try {
     const teamMembers = databaseService.getTeamMembers ? await databaseService.getTeamMembers().catch(swallow('temporal.activities.harvestPeopleAndCadenceActivity', [])) : [];
     const owner = await identityService.getOwnerMember();
-    const cadence = await readOneOnOneCadence(teamMembers.filter((m) => m.id !== owner?.id));
+    const reports = teamMembers.filter((m) => m.id !== owner?.id);
+    const fromCalendar = await readOneOnOneCadence(reports);
+    const cadence = [...(fromCalendar || [])];
     // Members the calendar cannot judge are "not measured" unless a last 1-on-1 is recorded.
     const judged = new Set(cadence.map((c) => c.member.id));
     for (const m of teamMembers) {
@@ -598,6 +665,7 @@ export async function harvestPeopleAndCadenceActivity(params = {}) {
       cadenceHealth: measured.length ? `${Math.round(((measured.length - overdue1on1s.length) / measured.length) * 100)}%` : null,
       overdue1on1sCount: measured.length ? overdue1on1s.length : null,
       overdue1on1s,
+      note: measured.length ? null : cadenceGap(reports, fromCalendar !== null),
       measuredMembers: measured.length,
       totalTeamMembers: teamMembers.length,
       growthOpportunities: [],
@@ -618,27 +686,67 @@ export async function harvestPeopleAndCadenceActivity(params = {}) {
   }
 }
 
+/** Done and total issues of a JQL query, or null when Jira did not return them all. */
+async function countDone(jql) {
+  const res = await jiraClient.searchJql(jql, { maxResults: 100 });
+  // A partial list would give a wrong share.
+  const complete = res.issues.length === 0 || res.isLast === true || (res.isLast === undefined && res.total <= res.issues.length);
+  if (!complete) return null;
+  const done = res.issues.filter((i) => i.fields?.status?.statusCategory?.key === 'done').length;
+  return { done, total: res.issues.length, pct: res.issues.length ? Math.round((done / res.issues.length) * 100) : null };
+}
+
+/**
+ * Sprint progress from Jira. `sprintPacingPct` covers the open sprint only. `sprintDonePct` uses
+ * the best issues there are (closed sprints, the open one, then all) and its note says which.
+ */
+async function readSprintProgress() {
+  const failed = (note) => ({ sprintPacingPct: null, note, sprintDonePct: null, sprintDoneNote: note });
+  const read = async () => {
+    if (!(await jiraClient.isReadable())) return failed('Jira is not connected.');
+    const [open, closed, all] = await Promise.all(['sprint in openSprints()', 'sprint in closedSprints()', 'created is not EMPTY'].map(countDone));
+    const pacing = {
+      sprintPacingPct: open?.pct ?? null,
+      note: !open ? 'Jira did not return every issue of the open sprint.' : open.total === 0 ? 'No issues in an open Jira sprint.' : null,
+    };
+    const used = (c, text) => ({ ...pacing, sprintDonePct: c.pct, sprintDoneNote: `${c.done} of ${c.total} ${text}` });
+    if (closed?.total) return used(closed, 'issues from closed sprints are done.');
+    if (open?.total) return used(open, 'issues in the open sprint are done. Complete the sprint in Jira for a final figure.');
+    if (closed && open && all?.total) return used(all, 'Jira issues are done. These are all issues, not a sprint: start a sprint in Jira to measure this.');
+    return { ...pacing, sprintDonePct: null, sprintDoneNote: closed && open && all ? 'No issues in Jira.' : 'Too many Jira issues to count.' };
+  };
+  try {
+    return await withDeadline('Reading Jira sprints', read());
+  } catch (err) {
+    recordHandledError('temporal.activities.readSprintProgress', err);
+    return failed('Jira sprints could not be read.');
+  }
+}
+
 /**
  * Audit Activity 3: Harvest Sprint Velocity & OKR Pacing
  */
 export async function harvestSprintAndOkrActivity(params = {}) {
   try {
-    // ADR-010: sprint analytics and OKRs are no longer stored as PostgreSQL snapshots. Every figure
-    // is null (shown as n/a) until they are read live from Jira / Notion.
-    const sprintAnalytics = null;
+    // ADR-010: sprint analytics and OKRs are no longer stored as PostgreSQL snapshots. Pacing is read
+    // live from Jira; points, WIP and OKRs are null (shown as n/a) until they are read live too.
     const totalPoints = null;
     const completedPoints = null;
     const wipViolations = null;
-    const sprintPacingPct = null;
+    const { sprintPacingPct, note, sprintDonePct, sprintDoneNote } = await readSprintProgress();
     const okrsList = [];
     const atRiskOkrs = [];
 
     return {
       source: 'sprint_and_okr',
-      measured: !!sprintAnalytics,
+      // OKRs: true would let the audit close open OKR findings that it did not check.
+      measured: false,
       totalPoints,
       completedPoints,
       sprintPacingPct,
+      note,
+      sprintDonePct,
+      sprintDoneNote,
       wipViolations,
       totalOkrs: null,
       onTrackOkrs: okrsList.length ? okrsList.length - atRiskOkrs.length : null,
@@ -880,10 +988,14 @@ export async function synthesizeAuditAndActionItemsActivity(params = {}) {
     peopleSummary: {
       cadenceHealth: people.cadenceHealth ?? null,
       overdue1on1sCount: people.overdue1on1sCount ?? null,
+      note: people.note ?? null,
       totalTeamMembers: people.totalTeamMembers ?? null,
     },
     sprintOkrSummary: {
       sprintPacingPct: sprintOkr.sprintPacingPct ?? null,
+      note: sprintOkr.note ?? null,
+      sprintDonePct: sprintOkr.sprintDonePct ?? null,
+      sprintDoneNote: sprintOkr.sprintDoneNote ?? null,
       completedPoints: sprintOkr.completedPoints ?? null,
       totalPoints: sprintOkr.totalPoints ?? null,
       wipViolations: sprintOkr.wipViolations ?? null,
@@ -895,6 +1007,7 @@ export async function synthesizeAuditAndActionItemsActivity(params = {}) {
     slackStatus: { status: 'PENDING' },
   }, actionItems, { closeUnfoundPrefixes: closablePrefixes(harvestResults) });
 
+  await saveAuditMetrics(auditRun);
   info({ module: 'temporalActivities', action: 'synthesizeAuditAndActionItemsActivity', auditId: auditRun.id, healthScore: finalHealthScore, actionsCount: persistedActions.length, closedCount: closedIds.length }, 'Successfully synthesized and persisted autonomous audit run');
 
   return {
@@ -1002,4 +1115,23 @@ export async function purgeInactiveSessionsActivity({ db = databaseService, cfg 
     recordHandledError('temporal.activities.purgeInactiveSessions', err);
     return { purgedSessions: 0, error: err.message };
   }
+}
+
+/** One health check of the backend. A second failed try makes it down, so one lost packet does not. */
+export async function checkBackendHealthActivity({ fetchImpl = fetch, retryMs = 2000 } = {}) {
+  const url = process.env.HEALTH_CHECK_URL || 'http://localhost:4000/api/v1/health';
+  const attempt = async () => {
+    try {
+      return (await fetchImpl(url, { signal: AbortSignal.timeout(5000) })).ok;
+    } catch (err) {
+      recordHandledError('temporal.activities.checkBackendHealth', err);
+      return false;
+    }
+  };
+  let up = await attempt();
+  if (!up) {
+    await new Promise((resolve) => { setTimeout(resolve, retryMs); });
+    up = await attempt();
+  }
+  return { up, recorded: await recordHealthCheck(up) };
 }

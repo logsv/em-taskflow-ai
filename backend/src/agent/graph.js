@@ -312,13 +312,19 @@ export function supervisorPostModelHook(state) {
   return {};
 }
 
-function createSupervisorLlmWrapper(baseLlm) {
+/**
+ * The supervisor's view of the chat model. `baseLlm` is shared by every other caller (direct and
+ * document answers, the workers), so it is never changed: a handoff added to their replies would
+ * replace a finished answer with empty text.
+ */
+export function createSupervisorLlmWrapper(baseLlm) {
   if (!baseLlm || typeof baseLlm.invoke !== "function" || baseLlm._supervisorWrapped) return baseLlm;
 
   const originalInvoke = baseLlm.invoke.bind(baseLlm);
   const originalBindTools = baseLlm.bindTools ? baseLlm.bindTools.bind(baseLlm) : null;
 
-  baseLlm.invoke = async function (input, options) {
+  const wrapper = Object.create(baseLlm);
+  wrapper.invoke = async function (input, options) {
     const inputArr = Array.isArray(input)
       ? input
       : Array.isArray(input?.messages)
@@ -403,14 +409,14 @@ function createSupervisorLlmWrapper(baseLlm) {
   };
 
   if (originalBindTools) {
-    baseLlm.bindTools = function (tools, options) {
+    wrapper.bindTools = function (tools, options) {
       const bound = originalBindTools(tools, options);
       return createSupervisorLlmWrapper(bound);
     };
   }
 
-  baseLlm._supervisorWrapped = true;
-  return baseLlm;
+  wrapper._supervisorWrapped = true;
+  return wrapper;
 }
 
 export async function initializeAgent(options = {}) {
