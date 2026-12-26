@@ -41,7 +41,8 @@ export function toolResultKey(toolName, source, args = {}) {
   return `${KEY_PREFIX}${toolName}:${source}:${hash}`;
 }
 
-async function getClient() {
+/** The shared Redis client, or null when Redis is not reachable. */
+export async function getClient() {
   if (injected) return available ? client : null;
   if (process.env.NODE_ENV === 'test') return null;
   if (client) return available ? client : null;

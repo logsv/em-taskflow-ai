@@ -6,6 +6,7 @@ import AdminShell from './admin/AdminShell.jsx';
 import './AdminPage.css';
 import { DEFAULT_CHAT_MODEL } from '../constants/models';
 import { DoraTiles } from './admin/overview/DoraTiles.jsx';
+import { waitForAudit } from './actions/waitForAudit.js';
 import { EvalGateCard } from './admin/overview/EvalGateCard.jsx';
 import HealthTrendChart from './admin/overview/HealthTrendChart.jsx';
 
@@ -613,8 +614,9 @@ function AdminPage({ onBackToChat }) {
       });
       const data = await res.json();
       if (data.success) {
-        setAuditActionMsg(data.message || 'Audit executed successfully!');
-        fetchAuditStatus();
+        await waitForAudit(data.workflowId);
+        await Promise.all([fetchAuditStatus(), fetchDoraMetrics()]);
+        setAuditActionMsg('✅ Audit finished. The figures are up to date.');
       } else {
         setAuditActionMsg('⚠️ ' + (data.details || data.error || 'Failed to trigger audit'));
       }

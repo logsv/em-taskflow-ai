@@ -1,7 +1,8 @@
 import express from 'express';
 import databaseService from '../../db/postgres.js';
 import { sendError } from '../../middleware/errorHandler.js';
-import { buildDoraResponse } from '../../domain/dora.js';
+import { buildDoraResponse, doraResponseFromAudit } from '../../domain/dora.js';
+import { readAuditMetrics } from '../../cache/auditMetricsCache.js';
 
 export { buildDoraResponse };
 import { currentQuarter } from '../../utils/quarter.js';
@@ -11,15 +12,16 @@ const router = express.Router();
 /**
  * DORA, sprint and OKR snapshots are no longer stored (ADR-010): agents read Jira, GitHub, Notion
  * and Google Calendar live, and keep the last live result in Redis for at most 5 minutes.
- * These endpoints answer "not measured" instead of serving old database rows.
+ * /em/dora serves the latest audit's figures with their audit time; the others answer
+ * "not measured" instead of serving old database rows.
  */
 const NOT_STORED_MESSAGE = 'Not stored: this data is read live from the integrations. Ask in chat for current figures.';
 
-// GET /api/v1/em/dora - DORA metrics are not stored; every value is "not measured"
+// GET /api/v1/em/dora - DORA and delivery figures of the latest audit
 router.get('/em/dora', async (req, res) => {
   try {
     const teamId = req.query.team_id || null;
-    res.json({ ...buildDoraResponse([], teamId), data_availability: 'not_stored', message: NOT_STORED_MESSAGE, requestId: req.requestId });
+    res.json({ ...doraResponseFromAudit(await readAuditMetrics(), teamId), requestId: req.requestId });
   } catch (error) {
     return sendError(req, res, error, 'em.js');
   }
