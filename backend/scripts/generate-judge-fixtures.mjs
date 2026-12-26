@@ -132,7 +132,7 @@ Object.assign(identityService, {
   getToolUsernameForMember: () => null,
 });
 const realSettings = settingsService.getCachedSettings?.bind(settingsService);
-settingsService.getCachedSettings = () => ({ ...(realSettings?.() || {}), mcp: { github: { owner: 'acme', repo: 'payments-service' } } });
+settingsService.getCachedSettings = () => ({ ...(realSettings?.() || {}), mcp: { github: { owner: 'acme', repo: 'payments-service' }, jira: { url: 'https://acme.atlassian.net' } } });
 
 // ---- Cases (id → question + the tool call the capability pipeline would make) ------------
 const alexRatings = Object.fromEntries(COMPETENCY_DIMENSIONS.map((d) => [d.key, LEVEL_BENCHMARKS.L5_SENIOR[d.key]]));

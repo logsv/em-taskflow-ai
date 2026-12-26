@@ -197,7 +197,7 @@ export function getDeterministicFallbackPlan(query, reason = "router_llm_json_fa
     q.includes("pull request") || q.includes("review bottleneck") || q.includes("stalled code review") ||
     q.includes("commit count") || q.includes("slowest developer") || q.includes("fewest ticket") ||
     hasKeyword(q, "github") || hasKeyword(q, "jira") || q.includes("blockers and wip") || q.includes("release risk") ||
-    q.includes("jira backlog blockers") || /\b(what|what's|which|who|anything|anyone|everything)\b.*\bblocked\b/.test(q)) && (!isSbi || q.includes("pr turnaround") || q.includes("review bottleneck"))) &&
+    q.includes("jira backlog blockers") || (q.includes("bottleneck") && (q.includes("action item") || q.includes("next step")) && !/\b(retro\w*|post-?mortem)\b/.test(q)) || /\b(what|what's|which|who|anything|anyone|everything)\b.*\bblocked\b/.test(q)) && (!isSbi || q.includes("pr turnaround") || q.includes("review bottleneck"))) &&
     !q.includes("mttr across recent production incidents");
 
   // 5. People / 1-on-1 / Career / Burnout / Competency gaps

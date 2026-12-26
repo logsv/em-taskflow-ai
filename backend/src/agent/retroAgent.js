@@ -93,7 +93,7 @@ export const sprintRetroTool = createDeterministicToolHarness({
     },
     github: async (_inputArgs) => {
       try {
-        const res = await safeExecuteMCPTool('get_dora_events', { window_days: 14 });
+        const res = await safeExecuteMCPTool('get_dora_events', { time_window: '30d' });
 
         const turnaround = Number(res?.pr_turnaround_hours ?? res?.review_wait_time_hours);
         const merged = Number(res?.total_prs_merged ?? res?.pull_requests_analyzed);
@@ -178,17 +178,25 @@ export const sprintRetroTool = createDeterministicToolHarness({
 
     const hasInput = whatWentWell.length + whatNeedsImprovement.length > 0;
     if (!hasInput && mode !== 'LIST_RAW') {
+      // What each source returned, so a connected source is never reported as missing.
+      const answered = (data) => data.source || data.is_cached;
+      const checked = [
+        ['slack', answered(slackData) ? `Slack: ${slackMessages.length} message(s), none that names a win or a problem` : 'Slack: no retro messages could be read'],
+        ['jira', !answered(jiraData) ? 'Jira: did not answer' : `Jira: ${jiraData.total_incidents_reported} bug or incident ticket(s)`],
+        ['github', !answered(githubData) ? 'GitHub: did not answer' : `GitHub: ${githubData.total_prs_merged ?? 'an unknown number of'} pull request(s) merged in the last 30 days, review time not measured`],
+      ].filter(([source]) => sourceResults[source]).map(([, text]) => text);
       return {
         mode,
         target: inputArgs.target || 'ALL',
         sprint_id: sprintId,
         status: 'NEEDS_INPUT',
         data_availability: 'no_retro_input',
+        checked,
         what_went_well: [],
         what_needs_improvement: [],
         recurring_patterns: [],
         extracted_action_items: [],
-        summary: `### 🔁 Sprint Retrospective: ${sprintName}\n\n> There is no retrospective input yet. Paste the team's retro notes, or connect Slack (retro channel), Jira or GitHub in **Admin → Settings**, and I will cluster the themes and draft action items.`,
+        summary: `### 🔁 Sprint Retrospective: ${sprintName}\n\n> There is no retrospective input yet: nothing I read names what went well or what to improve. Paste the team's retro notes and I will cluster the themes and draft action items.${checked.length > 0 ? `\n\nWhat I checked:\n${checked.map((c) => `- ${c}`).join('\n')}` : ''}`,
       };
     }
 
