@@ -1,7 +1,7 @@
 """
 Official Ragas Evaluation Runner for EM TaskFlow AI
 Evaluates RAG retrieval pipelines against the local chat model and nomic-embed-text,
-syncing results into Langfuse analytics.
+optionally sending results to Langfuse (LANGFUSE_EVALS=true).
 """
 
 import os
@@ -13,6 +13,7 @@ from typing import Dict, Any, List, Optional
 from dotenv import load_dotenv
 from app.model_config import DEFAULT_LLM_MODEL
 from app.telemetry.safe import log_handled
+from evaluation.langfuse_scores import send_evaluation_scores
 
 load_dotenv()
 
@@ -227,24 +228,11 @@ def run_ragas_evaluation(
         }
 
         if sync_to_langfuse:
-            try:
-                from langfuse import Langfuse
-                host = os.getenv("LANGFUSE_HOST", "http://localhost:3001")
-                langfuse = Langfuse(
-                    public_key=os.getenv("LANGFUSE_PUBLIC_KEY"),
-                    secret_key=os.getenv("LANGFUSE_SECRET_KEY"),
-                    host=host,
-                )
-                for metric_name, score in scores_dict.items():
-                    langfuse.score(
-                        name=f"ragas_{metric_name}",
-                        value=float(score),
-                        comment="Official Ragas SDK evaluation run (local Ollama)",
-                    )
-                langfuse.flush()
-                logger.info("📊 Synced Ragas scores to Langfuse!")
-            except Exception as e:
-                logger.warning(f"⚠️ Langfuse sync skipped: {e}")
+            send_evaluation_scores(
+                "ragas_evaluation",
+                {f"ragas_{metric}": score for metric, score in scores_dict.items()},
+                comment="Official Ragas SDK evaluation run (local Ollama)",
+            )
 
         return {**scores_dict, "answers_source": answers_source, "samples": len(dataset_records)}
     except Exception as e:

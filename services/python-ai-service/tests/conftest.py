@@ -14,6 +14,10 @@ os.environ.setdefault("OTEL_ENABLED", "false")
 # Set before any app import: the service reads it when the module loads, so a fixture is too late.
 os.environ["POSTGRES_DB"] = "taskflow_ai_test"
 
+# Empty, not deleted: load_dotenv would fill a missing key from .env. Tests never send to the real Langfuse.
+os.environ["LANGFUSE_PUBLIC_KEY"] = ""
+os.environ["LANGFUSE_SECRET_KEY"] = ""
+
 # Add service root directory to sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 

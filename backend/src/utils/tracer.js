@@ -1,47 +1,18 @@
-import fs from 'fs';
-import { Langfuse } from 'langfuse';
-import { CallbackHandler as LangfuseCallbackHandler } from 'langfuse-langchain';
-import { trace as otelTrace, context as otelContext } from '@opentelemetry/api';
 import { info, warn, maskSecrets, requestContext, runWithRequestContext } from './logger.js';
 import { swallow, recordHandledError } from '../core/safe.js';
-import { usedPrompt } from '../agent/prompts.js';
+import { createLangfuse, maskAttribute, TraceCallbackHandler } from './langfuse.js';
 
 let langfuseClientInstance = null;
 
-/** Langfuse stores full prompts and answers; credentials are masked before they leave the process. */
-const mask = ({ data }) => maskSecrets(data);
-
-/**
- * Auto-detects if execution is running inside a Docker container environment.
- * @returns {boolean}
- */
-export function isDockerEnvironment() {
-  try {
-    return fs.existsSync('/.dockerenv');
-  } catch (_err) {
-    return false;
-  }
-}
-
-/**
- * Resolves the appropriate Langfuse Base URL based on environment variables
- * and execution context (Docker bridge network vs Host machine loopback).
- * @returns {string}
- */
+/** The Langfuse server: LANGFUSE_HOST, or Langfuse Cloud (US). */
 export function resolveLangfuseBaseUrl() {
-  const inDocker = isDockerEnvironment();
-  let baseUrl = process.env.LANGFUSE_HOST || (inDocker ? 'http://langfuse:3000' : 'http://localhost:3001');
-  if (inDocker && baseUrl.includes('localhost')) {
-    baseUrl = 'http://langfuse:3000';
-  }
-  return baseUrl;
+  return process.env.LANGFUSE_HOST || 'https://us.cloud.langfuse.com';
 }
 
-// Langfuse reachability. Langfuse runs only under the optional `observability` compose profile,
-// so keys can be set while the host is absent. The SDK prints every failed flush to the console
-// as a raw stack trace, so we probe the host and skip tracing/flushing while it is unreachable.
+// Langfuse reachability. The app also runs offline, so keys can be set while the host cannot be
+// reached. We probe the host and skip tracing/flushing until it responds.
 const LANGFUSE_HEALTH_RECHECK_MS = 60_000;
-const LANGFUSE_HEALTH_TIMEOUT_MS = 2_000;
+const LANGFUSE_HEALTH_TIMEOUT_MS = 5_000;
 const langfuseHealth = { baseUrl: null, reachable: null, checkedAt: 0, inFlight: null };
 
 /** Test hook: forget the cached reachability state. */
@@ -90,7 +61,7 @@ export function checkLangfuseReachable() {
       recordHandledError('utils.tracer.langfuseHealth', failure);
       warn(
         { module: 'tracer', action: 'langfuseUnreachable', baseUrl, err: failure?.cause?.message || failure?.message },
-        'Langfuse is unreachable; tracing is paused until it responds (start it with `docker compose --profile observability up -d` or unset LANGFUSE_PUBLIC_KEY)',
+        'Langfuse is unreachable; tracing is paused until it responds (check LANGFUSE_HOST and the network, or unset LANGFUSE_PUBLIC_KEY)',
       );
     } else if (reachable && previous === false) {
       info({ module: 'tracer', action: 'langfuseReachable', baseUrl }, 'Langfuse is reachable again; tracing resumed');
@@ -136,31 +107,25 @@ export async function flushTracerCallbacks(callbacks) {
 }
 
 /**
- * Returns a singleton instance of the native Langfuse JS SDK client if configured and reachable.
- * @returns {Langfuse|null}
+ * Returns the shared Langfuse client (see langfuse.js) if configured and reachable.
+ * @returns {ReturnType<typeof createLangfuse>|null}
  */
 export function getLangfuseClient() {
   if (!process.env.LANGFUSE_PUBLIC_KEY || isLangfuseUnavailable()) {
     return null;
   }
   if (!langfuseClientInstance) {
-    const baseUrl = resolveLangfuseBaseUrl();
-    langfuseClientInstance = new Langfuse({
+    langfuseClientInstance = createLangfuse({
       publicKey: process.env.LANGFUSE_PUBLIC_KEY,
       secretKey: process.env.LANGFUSE_SECRET_KEY,
-      baseUrl,
-      mask,
+      baseUrl: resolveLangfuseBaseUrl(),
     });
   }
   return langfuseClientInstance;
 }
 
-/** Adds the prompt's name and fingerprint to every LangChain model call it records. */
-class PromptAwareCallbackHandler extends LangfuseCallbackHandler {
-  handleChatModelStart(llm, messages, runId, parentRunId, extraParams, tags, metadata, name) {
-    return super.handleChatModelStart(llm, messages, runId, parentRunId, extraParams, tags, { ...metadata, ...usedPrompt(messages?.[0]) }, name);
-  }
-}
+/** Masked before it is cut: half an email address or token would no longer be recognised. */
+const requestName = (query) => `Chat Request: "${maskAttribute('query', query || '').slice(0, 40)}"`;
 
 /**
  * Creates an End-to-End Root Request Trace across Langfuse
@@ -182,7 +147,7 @@ export function createEndToEndTrace(options = {}) {
   if (client) {
     try {
       trace = client.trace({
-        name: options.name || `Chat Request: "${queryStr.slice(0, 40)}"`,
+        name: options.name || requestName(queryStr),
         sessionId: sessionId ? String(sessionId) : undefined,
         userId,
         tags: options.tags || ['em-taskflow', 'end-to-end'],
@@ -190,8 +155,7 @@ export function createEndToEndTrace(options = {}) {
         metadata: { requestId: requestContext.getStore()?.requestId, ...options.metadata },
       });
 
-      const handler = new PromptAwareCallbackHandler({ root: trace });
-      callbacks = [handler];
+      callbacks = [new TraceCallbackHandler({ root: trace, client })];
       options.trace = trace;
       options.tracerCallbacks = callbacks;
     } catch (err) {
@@ -238,10 +202,9 @@ const errorFields = (err) => (err ? { level: 'ERROR', statusMessage: String(mask
 function startObservation(describe, args) {
   try {
     const { type = 'span', outcome = (output) => ({ output }), ...body } = describe(...args);
-    // A model call outside a request (e.g. a background summary) becomes a trace of its own.
+    // Outside a request (an evaluation, a script) nothing is recorded: a lone step explains nothing.
     const { step, trace } = requestContext.getStore() || {};
-    const parent = step || trace || (type === 'generation' ? getLangfuseClient() : null);
-    const observation = parent?.[type](body);
+    const observation = (step || trace)?.[type](body);
     const end = (result, err) => {
       try {
         const { error = err, ...fields } = err ? {} : outcome(result);
@@ -281,7 +244,7 @@ export function traced(describe, fn) {
  */
 export async function tracedRequest(query, options, fn) {
   const { trace, callbacks } = createEndToEndTrace({
-    name: `Chat Request: "${(query || '').slice(0, 40)}"`,
+    name: requestName(query),
     query,
     sessionId: options.sessionId || options.threadId || 'default_session',
     userId: options.userId || undefined,
@@ -299,6 +262,9 @@ export async function tracedRequest(query, options, fn) {
     } catch (e) { recordHandledError('utils.tracer.tracedRequest', e); }
     throw err;
   } finally {
+    try {
+      trace.end();
+    } catch (e) { recordHandledError('utils.tracer.tracedRequest', e); }
     flushTracerCallbacks(callbacks).catch(swallow('utils.tracer.tracedRequest'));
   }
 }
@@ -308,7 +274,9 @@ export async function flushTraces() {
   if (!langfuseClientInstance) return;
   let timer;
   const timeout = new Promise((resolve) => { timer = setTimeout(resolve, 3000); });
-  await Promise.race([langfuseClientInstance.shutdownAsync(), timeout]).catch(swallow('utils.tracer.flushTraces'));
+  const client = langfuseClientInstance;
+  langfuseClientInstance = null;
+  await Promise.race([client.shutdownAsync(), timeout]).catch(swallow('utils.tracer.flushTraces'));
   clearTimeout(timer);
 }
 
@@ -324,8 +292,7 @@ export function getTracerCallbacks(options = {}) {
   }
   if (options.trace) {
     try {
-      const handler = new PromptAwareCallbackHandler({ root: options.trace });
-      const res = [handler];
+      const res = [new TraceCallbackHandler({ root: options.trace, client: getLangfuseClient() })];
       options.tracerCallbacks = res;
       return res;
     } catch (_err) { recordHandledError('utils.tracer.getTracerCallbacks', _err); }
@@ -333,15 +300,11 @@ export function getTracerCallbacks(options = {}) {
 
   const callbacks = [];
   try {
-    const langfuseKey = process.env.LANGFUSE_PUBLIC_KEY;
-    if (langfuseKey && !isLangfuseUnavailable()) {
-      const baseUrl = resolveLangfuseBaseUrl();
+    const client = getLangfuseClient();
+    if (client) {
       const sessionId = options.sessionId || options.threadId || (options.options && options.options.threadId) || undefined;
-      callbacks.push(new PromptAwareCallbackHandler({
-        publicKey: process.env.LANGFUSE_PUBLIC_KEY,
-        secretKey: process.env.LANGFUSE_SECRET_KEY,
-        baseUrl,
-        mask,
+      callbacks.push(new TraceCallbackHandler({
+        client,
         sessionId: sessionId ? String(sessionId) : undefined,
         userId: options.userId || 'anonymous',
         tags: options.tags || ['em-taskflow'],
@@ -356,7 +319,7 @@ export function getTracerCallbacks(options = {}) {
 }
 
 /**
- * Safely attaches evaluation metric scores to live trace spans in langfuse_db.
+ * Safely attaches evaluation metric scores to live trace spans in Langfuse.
  * @param {Object} options { traceId, name, value, comment }
  * @returns {boolean} Success status
  */

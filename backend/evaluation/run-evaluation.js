@@ -16,6 +16,7 @@ import { PreLLMProcessorChain } from './evaluators/pre-llm-eval.js';
 import { ContextualResolutionStrategy } from './evaluators/context-eval.js';
 import preRouterRewriter from '../src/services/preRouterRewriter.js';
 import { DEFAULT_CHAT_MODEL } from '../src/llm/models.js';
+import { applyLangfuseOptIn } from './langfuseOptIn.js';
 
 const __dirname = path.dirname(new URL(import.meta.url).pathname);
 
@@ -55,6 +56,8 @@ function currentCommit() {
  * Executes evaluation strategies (Multi-Agent Trajectory, RAG, Context Resolution, Pre-LLM SLA) using configured model.
  */
 async function runEvaluation() {
+  const sendToLangfuse = applyLangfuseOptIn();
+
   // 1. Initialize settings from PostgreSQL database if available
   await settingsService.initialize().catch((err) => console.warn(`Settings not loaded, using env defaults: ${err.message}`));
 
@@ -232,56 +235,33 @@ async function runEvaluation() {
     console.error('⚠️ Could not write composite_latest.json:', err.message);
   }
 
-  // Non-blocking sync to Langfuse dataset runs
-  if (!QUICK && process.env.LANGFUSE_PUBLIC_KEY && process.env.LANGFUSE_SECRET_KEY) {
+  // Non-blocking sync to Langfuse dataset runs, only when asked for (LANGFUSE_EVALS=true) and never for a quick run
+  if (sendToLangfuse && !QUICK) {
     try {
-      const { Langfuse } = await import('langfuse');
-      const langfuse = new Langfuse({
-        publicKey: process.env.LANGFUSE_PUBLIC_KEY,
-        secretKey: process.env.LANGFUSE_SECRET_KEY,
-        baseUrl: process.env.LANGFUSE_HOST || 'http://localhost:3001',
-        flushAt: 1,
-      });
-
-      const goldenDs = await langfuse.getDataset('golden-dataset');
+      const { getLangfuseClient, flushTraces } = await import('../src/utils/tracer.js');
+      const langfuse = getLangfuseClient();
+      const goldenDs = await langfuse.api.dataset.get('golden-dataset');
       const runName = [activeModel, commit, new Date().toISOString().slice(0, 16)].filter(Boolean).join(' ');
+      const resultFor = (item) => trajectoryResults.find((r) => r.eval_id === item.metadata?.eval_id);
+      const items = goldenDs.items.filter((item) => item.status !== 'ARCHIVED' && resultFor(item));
 
-      if (goldenDs && Array.isArray(goldenDs.items)) {
-        for (const res of trajectoryResults) {
-          const item = goldenDs.items.find((i) => i.status !== 'ARCHIVED' && i.metadata?.eval_id === res.eval_id);
-          if (item) {
-            const trace = langfuse.trace({
-              name: `eval-trajectory-${res.eval_id}`,
-              userId: 'evaluation_engine',
-              metadata: {
-                model: activeModel,
-                commit,
-                eval_id: res.eval_id,
-                exact_match: res.is_exact_match,
-                predicted_domains: res.predicted_domains,
-                expected_domains: res.expected_domains,
-              },
-            });
-
-            trace.score({
-              name: 'domain_accuracy',
-              value: res.is_exact_match ? 1.0 : 0.0,
-              comment: res.is_exact_match ? 'Exact match' : 'Domain mismatch',
-            });
-            trace.score({
-              name: 'tool_grounded',
-              value: res.predictedToolGrounded ? 1.0 : 0.0,
-              comment: res.predictedToolGrounded ? 'Tool grounded' : 'Unbounded',
-            });
-
-            await item.link(trace, runName, {
-              description: 'Routing evaluation on the golden dataset',
-              metadata: { model: activeModel, commit },
-            });
-          }
-        }
-        await langfuse.flushAsync();
-        console.log(`🚀 Synced ${trajectoryResults.length} items to Langfuse Dataset Run: '${runName}'!`);
+      if (items.length > 0) {
+        await langfuse.api.experiment.run({
+          name: 'Routing evaluation on the golden dataset',
+          runName,
+          metadata: { model: activeModel, commit },
+          data: items,
+          task: async (item) => ({ predicted_domains: resultFor(item).predicted_domains }),
+          evaluators: [async ({ metadata }) => {
+            const res = resultFor({ metadata });
+            return [
+              { name: 'domain_accuracy', value: res.is_exact_match ? 1 : 0, comment: res.is_exact_match ? 'Exact match' : 'Domain mismatch' },
+              { name: 'tool_grounded', value: res.predictedToolGrounded ? 1 : 0, comment: res.predictedToolGrounded ? 'Tool grounded' : 'Unbounded' },
+            ];
+          }],
+        });
+        await flushTraces();
+        console.log(`🚀 Synced ${items.length} items to Langfuse Dataset Run: '${runName}'!`);
       }
     } catch (err) {
       console.warn('⚠️ Langfuse dataset run linking notice:', err.message);

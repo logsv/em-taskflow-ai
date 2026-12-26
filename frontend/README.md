@@ -53,15 +53,15 @@ The **EM TaskFlow AI Frontend** provides an interactive, space-dark cockpit for 
 The Standalone Admin Portal (`components/AdminPage.jsx`) provides a unified operational dashboard:
 
 ### 1. 🚀 Readymade External Service Hub
-- **📊 Langfuse AI Telemetry** (`http://127.0.0.1:3001`): One-click launch to multi-agent execution traces, prompt cost metrics, and user feedback logs.
+- **📊 Langfuse Cloud** (`https://us.cloud.langfuse.com`): One-click launch to multi-agent execution traces, prompt cost metrics, and user feedback logs.
 - **🎯 Promptfoo Matrix Server** (`http://127.0.0.1:15500` & `https://www.promptfoo.app`): Matrix comparison, automated red-teaming, and shared evaluation workspace (`emtaskflow-ai`).
-- **🗄️ Adminer Postgres Explorer** (`http://127.0.0.1:8080`): Pre-configured database explorer for `taskflow_backend`, `taskflow_ai`, and `langfuse_db`.
+- **🗄️ Adminer Postgres Explorer** (`http://127.0.0.1:8080`): Pre-configured database explorer for `taskflow_backend` and `taskflow_ai`.
 - **⏳ Temporal Web UI** (`http://127.0.0.1:8233`): Durable workflow execution dashboard for RAG pipelines.
 
 ### 2. 🛠️ Native System Control Panels
 - **📄 RAG Vector Store Management**: Document inventory table with single-click chunk deletion and **Chunk Inspector Modal** (`🔍 View`).
 - **🔄 GitHub & MCP Sync & Cache**: Trigger manual GitHub repository issue synchronization and monitor cache freshness.
-- **⚡ System Health & Ollama Status**: Real-time status indicators for local Ollama (`hermes3:8b`), Primary DB (5432), and Analytics DB (5433).
+- **⚡ System Health & Ollama Status**: Real-time status indicators for local Ollama (`hermes3:8b`), and Primary DB (5432).
 - **📈 EM DORA & Sprint Metrics**: Production tier ratings (*Elite*, *High*, *Medium*, *Low*), Lead Time, Failure Rate, MTTR, and Sprint Health.
 
 ---

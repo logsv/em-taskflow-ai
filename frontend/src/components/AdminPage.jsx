@@ -172,13 +172,20 @@ export function axiomSetupText(service) {
   return null;
 }
 
+/** Whether tracing is set up on the backend. Nothing checks that traces arrive, so it is not "online". */
+export function langfuseSetupText(service) {
+  if (service?.status === 'configured') return 'Tracing set up';
+  if (service?.status === 'not_configured') return 'Not set up: add LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY';
+  return null;
+}
+
 /**
  * External tools linked from Admin → Operations. `checked` marks the ones the backend probes
  * (GET /admin/system-status → services); only those get a status dot. The rest are plain links:
  * nothing here checks them, so nothing claims they are up.
  */
 export const SERVICE_CATALOG = [
-  { key: 'langfuse', checked: true, cardClass: 'card-langfuse', icon: '📊', title: 'Langfuse AI Telemetry', url: 'http://127.0.0.1:3001', href: 'http://127.0.0.1:3001', cta: 'Launch Langfuse Dashboard ↗', desc: 'Multi-agent LangGraph traces, prompt execution latency, token cost metrics, and user feedback logs.' },
+  { key: 'langfuse', checked: false, cardClass: 'card-langfuse', icon: '📊', title: 'Langfuse Traces', url: 'https://us.cloud.langfuse.com', href: 'https://us.cloud.langfuse.com', cta: 'Open Langfuse ↗', desc: 'Every step of each chat, with prompts, answers, timing, token use and your feedback.', setupText: langfuseSetupText },
   { key: 'axiom', checked: false, cardClass: 'card-axiom', icon: '📜', title: 'Axiom Logs', url: 'https://app.axiom.co', href: 'https://app.axiom.co', cta: 'Open Axiom ↗', desc: 'Search backend, worker and Python AI service logs. Filter by `requestId` or `traceId` to follow one chat.', setupText: axiomSetupText },
   { key: 'adminer', checked: true, cardClass: 'card-db', icon: '🗄️', title: 'Adminer (Postgres Explorer)', url: 'http://127.0.0.1:8080', href: 'http://127.0.0.1:8080/', cta: 'Launch Postgres Explorer ↗', desc: 'Browse PostgreSQL tables (`pdf_chunks`, `github_issues`). Sign in with the database credentials from your environment.' },
   { key: 'temporal', checked: true, cardClass: 'card-temporal', icon: '⏳', title: 'Temporal Web UI', url: 'http://127.0.0.1:8233', href: 'http://127.0.0.1:8233', cta: 'Launch Temporal UI ↗', desc: 'Durable workflow execution dashboard for tracking RAG document ingestion activities, retries, and execution DAGs.' },
@@ -621,7 +628,7 @@ function AdminPage({ onBackToChat }) {
 
   const handleSyncDatasets = async () => {
     setIsSyncingDatasets(true);
-    setEvalActionMsg('📦 Syncing Golden & Prompt Matrix Datasets to Langfuse (:3001)...');
+    setEvalActionMsg('📦 Syncing Golden & Prompt Matrix Datasets to Langfuse...');
     try {
       const res = await fetch(apiUrl('/admin/eval/sync-datasets'), { method: 'POST' });
       const data = await res.json();
@@ -2447,12 +2454,6 @@ function AdminPage({ onBackToChat }) {
                     </span>
                   </div>
                   <div className="status-item">
-                    <span className="status-label">Analytics DB (5433)</span>
-                    <span className="status-val">
-                      {storageCheckText(systemStatus?.health?.details?.analyticsDb, 'Langfuse DB')}
-                    </span>
-                  </div>
-                  <div className="status-item">
                     <span className="status-label">Vector Store</span>
                     <span className="status-val">
                       {systemStatus?.rag?.ready === true
@@ -2572,7 +2573,7 @@ function AdminPage({ onBackToChat }) {
                   )}
                 </button>
                 <a
-                  href="http://127.0.0.1:3001"
+                  href="https://us.cloud.langfuse.com"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="langfuse-telemetry-btn"
@@ -2619,7 +2620,7 @@ function AdminPage({ onBackToChat }) {
                   </div>
                   <div className="bench-detail-item">
                     <span className="bench-label">TELEMETRY SINK</span>
-                    <span className="bench-val highlight-cyan">Langfuse DB (:5433)</span>
+                    <span className="bench-val highlight-cyan">reports/evaluations</span>
                   </div>
                 </div>
               </div>

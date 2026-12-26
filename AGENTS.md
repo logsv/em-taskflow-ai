@@ -58,7 +58,7 @@ Tickets are often incomplete. Do not fill gaps by guessing.
 ## Project-wide hard rules
 
 1. **Local LLM only.** All inference goes to Ollama (default model in `backend/src/llm/models.js`). Never add cloud LLM calls or keys, or hard-code model names.
-2. **Database per service.** `taskflow_backend` = app state; `taskflow_ai` = RAG vectors only; `temporal*` = Temporal only; `langfuse_db` (port 5433) = traces only. Tests use `taskflow_test` / `taskflow_ai_test`; evals use `taskflow_eval` / `taskflow_ai_eval`. DDL and `TRUNCATE` never run against runtime databases.
+2. **Database per service.** `taskflow_backend` = app state; `taskflow_ai` = RAG vectors only; `temporal*` = Temporal only. Traces are in Langfuse Cloud, not in a local database. Tests use `taskflow_test` / `taskflow_ai_test`; evals use `taskflow_eval` / `taskflow_ai_eval`. DDL and `TRUNCATE` never run against runtime databases.
 3. **Never drop, truncate or wipe `app_settings`** (live API keys). When saving settings, a masked value (`******`) keeps the stored secret. Never delete real users in `team_members` during test cleanup.
 4. **No fake fallbacks.** Tools read integrations live. A failed live call returns the Redis copy of the last live result (at most 5 minutes old, ADR-010) or a neutral "unavailable" status. Never read or write PostgreSQL snapshot tables (`github_issues`, `dora_snapshots`, `sprint_analytics`, `okr_tracker`), and never hard-coded users, tickets, URLs or confidence scores.
 5. **Telemetry never breaks requests.** Langfuse, logging and tracing calls are non-blocking and wrapped so failures are logged, not thrown.

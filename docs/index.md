@@ -46,7 +46,7 @@ features:
     details: Native Jira OAuth 2.0 PKCE, Notion REST API, GitHub PAT/OAuth with repo scoping, Slack Web API, and Google Calendar tool harnesses with circuit breakers.
   - icon: 🗄️
     title: Database-per-Service Isolation
-    details: Strict PostgreSQL database boundaries between taskflow_backend, taskflow_ai (vector chunks), temporal, and isolated analytics-db (langfuse_db:5433) with key preservation.
+    details: Strict PostgreSQL database boundaries between taskflow_backend, taskflow_ai (vector chunks), and temporal, with key preservation.
   - icon: 🧪
     title: 3-Phase Enterprise Evaluation
     details: Golden dataset validation, Python LLM Judge Arena, EM Tau-Bench multi-turn simulation, DeepEval trajectories, Ragas faithfulness, and Promptfoo Cloud benchmarks.

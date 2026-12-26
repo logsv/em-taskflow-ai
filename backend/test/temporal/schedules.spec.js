@@ -34,12 +34,12 @@ function fakeClient({ existing = {}, createError = null } = {}) {
 }
 
 describe('Temporal schedules (ADR-014: Temporal is the only scheduler)', () => {
-  it('registers the audit, team sync, session cleanup and trace retention schedules, and starts each job once', async () => {
+  it('registers the audit, team sync and session cleanup schedules, and starts each job once', async () => {
     const client = fakeClient();
     const res = await ensureSchedulesAndStartupRuns({ getClient: async () => client });
 
     expect(res.available).toBeTrue();
-    expect(Object.keys(client.schedules).sort()).toEqual(['em-autonomous-audit-schedule', 'session-cleanup-schedule', 'team-sync-schedule', 'trace-retention-schedule']);
+    expect(Object.keys(client.schedules).sort()).toEqual(['em-autonomous-audit-schedule', 'session-cleanup-schedule', 'team-sync-schedule']);
     const audit = client.schedules['em-autonomous-audit-schedule'];
     expect(audit.spec.cronExpressions).toEqual(['0 */4 * * *']);
     expect(audit.action).toEqual(jasmine.objectContaining({ workflowType: 'emAutonomousAuditWorkflow', taskQueue: 'team-sync-queue', args: [{ triggeredBy: 'CRON_4H' }] }));
@@ -48,10 +48,10 @@ describe('Temporal schedules (ADR-014: Temporal is the only scheduler)', () => {
     expect(client.schedules['team-sync-schedule'].action.workflowType).toBe('teamAutoDiscoveryWorkflow');
     expect(client.schedules['session-cleanup-schedule'].action.workflowType).toBe('sessionCleanupWorkflow');
 
-    expect(client.started.map((s) => s.type)).toEqual(['emAutonomousAuditWorkflow', 'teamAutoDiscoveryWorkflow', 'sessionCleanupWorkflow', 'traceRetentionWorkflow']);
+    expect(client.started.map((s) => s.type)).toEqual(['emAutonomousAuditWorkflow', 'teamAutoDiscoveryWorkflow', 'sessionCleanupWorkflow']);
     expect(client.started[0].args).toEqual([{ triggeredBy: 'STARTUP' }]);
     expect(client.started[0].workflowId).toMatch(/^em-audit-\d+$/);
-    expect(res.results.map((r) => r.schedule)).toEqual(['CREATED', 'CREATED', 'CREATED', 'CREATED']);
+    expect(res.results.map((r) => r.schedule)).toEqual(['CREATED', 'CREATED', 'CREATED']);
   });
 
   it('leaves a schedule alone when it already has the same cron', async () => {
@@ -81,8 +81,8 @@ describe('Temporal schedules (ADR-014: Temporal is the only scheduler)', () => {
   it('reports a schedule that could not be registered and still registers and starts the others', async () => {
     const client = fakeClient({ createError: new Error('namespace not found') });
     const res = await ensureSchedulesAndStartupRuns({ getClient: async () => client });
-    expect(res.results.map((r) => r.schedule)).toEqual(['ERROR', 'ERROR', 'ERROR', 'ERROR']);
-    expect(client.started.length).toBe(4);
+    expect(res.results.map((r) => r.schedule)).toEqual(['ERROR', 'ERROR', 'ERROR']);
+    expect(client.started.length).toBe(3);
   });
 
   it('runs nothing and says so when Temporal is unavailable (no in-process fallback)', async () => {

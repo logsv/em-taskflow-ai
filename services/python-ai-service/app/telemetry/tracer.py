@@ -4,6 +4,7 @@ Enforces Rule 2 (Zero-Downtime Telemetry): Tracing failures never crash API requ
 """
 
 import os
+import re
 import json
 import logging
 import threading
@@ -19,48 +20,102 @@ logger = logging.getLogger(__name__)
 LANGFUSE_ENABLED = os.getenv("LANGFUSE_ENABLED", "true").lower() in ("true", "1")
 LANGFUSE_PUBLIC_KEY = os.getenv("LANGFUSE_PUBLIC_KEY", "")
 LANGFUSE_SECRET_KEY = os.getenv("LANGFUSE_SECRET_KEY", "")
-LANGFUSE_HOST = os.getenv("LANGFUSE_HOST", "http://langfuse:3000")
+LANGFUSE_HOST = os.getenv("LANGFUSE_HOST") or "https://us.cloud.langfuse.com"
 
 PHOENIX_ENABLED = os.getenv("PHOENIX_ENABLED", "true").lower() in ("true", "1")
 PHOENIX_COLLECTOR_ENDPOINT = os.getenv("PHOENIX_COLLECTOR_ENDPOINT", "http://phoenix:6006/v1/traces")
 
 otel_tracer = None
 
-# 1. Langfuse client, connected in the background and retried, because Langfuse is optional and may
-# start after this service.
+# 1. Langfuse client, connected in the background and retried, because the app also runs offline.
 LANGFUSE_RETRY_SECONDS = 60
 _langfuse_client = None
 _langfuse_next_try = 0.0
+_EMAIL = re.compile(r"[\w.%+-]+@[\w-]+(?:\.[\w-]+)+")
+# "password=..." and the like, typed into a message.
+_LABELLED_SECRET = re.compile(r"\b(password|passwd|pwd|secret|token|api[ _-]?key)(\s*[=:]\s*)[^\s\"',;]+", re.IGNORECASE)
 
 
-def _connect_langfuse():
+def mask_for_langfuse(data):
+    """Copy of a value without credentials and email addresses."""
+    if isinstance(data, dict):
+        return {k: mask_for_langfuse(v) for k, v in redact(data).items()}
+    if isinstance(data, (list, tuple)):
+        return [mask_for_langfuse(v) for v in data]
+    if isinstance(data, str):
+        return _LABELLED_SECRET.sub(r"\1\2***", _EMAIL.sub("[email]", redact(data)))
+    return data
+
+
+def connect_langfuse():
+    """Connect now, waiting for the health check. Returns the client, or None when that is not possible."""
     global _langfuse_client
+    if _langfuse_client or not _langfuse_configured():
+        return _langfuse_client
     try:
-        httpx.get(f"{LANGFUSE_HOST}/api/public/health", timeout=1.0).raise_for_status()
+        httpx.get(f"{LANGFUSE_HOST}/api/public/health", timeout=5.0).raise_for_status()
         from langfuse import Langfuse
+        from opentelemetry.sdk.trace import TracerProvider
 
         _langfuse_client = Langfuse(
             public_key=LANGFUSE_PUBLIC_KEY,
             secret_key=LANGFUSE_SECRET_KEY,
-            host=LANGFUSE_HOST,
-            mask=lambda data: redact(data),
+            base_url=LANGFUSE_HOST,
+            mask=lambda data, **_: mask_for_langfuse(data),
+            # Its own provider: Phoenix and OTEL_ENABLED spans are not for Langfuse.
+            tracer_provider=TracerProvider(),
         )
         logger.info(f"Langfuse tracing initialized (Host: {LANGFUSE_HOST})")
     except Exception as e:
         logger.info(f"Langfuse unavailable at {LANGFUSE_HOST} ({e}); tracing is off until it responds")
+    return _langfuse_client
+
+
+def _langfuse_configured() -> bool:
+    return bool(LANGFUSE_ENABLED and LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY)
 
 
 def get_langfuse_client():
     """The Langfuse client, or None while it is not configured or not reachable. Never blocks."""
     global _langfuse_next_try
-    configured = LANGFUSE_ENABLED and LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY
-    if configured and _langfuse_client is None and time.monotonic() >= _langfuse_next_try:
+    if _langfuse_configured() and _langfuse_client is None and time.monotonic() >= _langfuse_next_try:
         _langfuse_next_try = time.monotonic() + LANGFUSE_RETRY_SECONDS
-        threading.Thread(target=_connect_langfuse, name="langfuse-connect", daemon=True).start()
+        threading.Thread(target=connect_langfuse, name="langfuse-connect", daemon=True).start()
     return _langfuse_client
 
 
 get_langfuse_client()
+
+
+def start_step(client, trace_id: str, name: str, step_input: Dict[str, Any]):
+    """Start a step inside the backend's trace, whose ID ends with the ID of its root span."""
+    from opentelemetry import baggage, context, trace
+
+    parent = trace.SpanContext(int(trace_id, 16), int(trace_id[16:], 16), is_remote=True, trace_flags=trace.TraceFlags(1))
+    # The baggage tells the SDK that this trace already has a root elsewhere.
+    parent_context = baggage.set_baggage("langfuse_trace_id", trace_id, trace.set_span_in_context(trace.NonRecordingSpan(parent), context.Context()))
+    token = context.attach(parent_context)
+    try:
+        return client.start_observation(name=name, input=step_input)
+    finally:
+        context.detach(token)
+
+
+def record_trace(client, name: str, scores=None, metadata=None, comment=None, **attributes):
+    """Record finished work as a trace of its own. `attributes` are the SDK's (user_id, tags, environment)."""
+    from langfuse import propagate_attributes
+    from opentelemetry import context
+
+    token = context.attach(context.Context())
+    try:
+        with propagate_attributes(trace_name=name, **attributes):
+            span = client.start_observation(name=name, metadata=metadata)
+            span.end()
+            for score_name, value in (scores or {}).items():
+                span.score_trace(name=score_name, value=float(value), comment=comment)
+    finally:
+        context.detach(token)
+
 
 # 2. Initialize OpenTelemetry Tracer for OpenInference / Arize Phoenix if available
 if PHOENIX_ENABLED:
@@ -91,16 +146,14 @@ def trace_observation(name: str):
             otel_span = None
 
             # Start Langfuse span
+            # Only inside a request: a step without its trace explains nothing.
+            trace_id = request_context.get().get("traceId")
             langfuse_client = get_langfuse_client()
-            if langfuse_client:
+            if langfuse_client and trace_id:
                 try:
                     # args[0] is the service object; file contents are not worth storing.
                     shown = [a for a in args[1:] if not isinstance(a, bytes)]
-                    span = langfuse_client.span(
-                        name=name,
-                        trace_id=request_context.get().get("traceId"),
-                        input={"args": str(shown)[:2000], "kwargs": str(kwargs)[:2000]},
-                    )
+                    span = start_step(langfuse_client, trace_id, name, {"args": str(mask_for_langfuse(shown))[:2000], "kwargs": str(mask_for_langfuse(kwargs))[:2000]})
                 except Exception as e:
                     logger.debug(f"Langfuse span start warning: {str(e)}")
 
@@ -126,7 +179,8 @@ def trace_observation(name: str):
                 if span:
                     try:
                         count = {"count": len(result)} if isinstance(result, list) else {}
-                        span.end(output={"success": True, **count})
+                        span.update(output={"success": True, **count})
+                        span.end()
                     except Exception as exc:
                         log_handled("app.telemetry.tracer.wrapper", exc)
 
@@ -143,7 +197,8 @@ def trace_observation(name: str):
             except Exception as err:
                 if span:
                     try:
-                        span.end(output={"success": False}, level="ERROR", status_message=redact(str(err)))
+                        span.update(output={"success": False}, level="ERROR", status_message=mask_for_langfuse(str(err)))
+                        span.end()
                     except Exception as exc:
                         log_handled("app.telemetry.tracer.wrapper", exc)
 
@@ -181,19 +236,15 @@ def log_rag_activity_telemetry(
     langfuse_client = get_langfuse_client()
     if langfuse_client:
         try:
-            trace = langfuse_client.trace(
-                name=f"temporal_rag_{activity_name}",
-                user_id="temporal_rag_worker",
+            record_trace(
+                langfuse_client,
+                f"temporal_rag_{activity_name}",
+                scores=scores,
                 metadata=meta,
+                comment="RAG activity metric",
+                user_id="temporal_rag_worker",
                 tags=["temporal", "rag_ingest", filename.split(".")[-1].lower() if "." in filename else "doc"],
             )
-            if scores:
-                for score_name, score_val in scores.items():
-                    trace.score(
-                        name=score_name,
-                        value=float(score_val),
-                        comment=f"RAG Activity Metric: {score_name}",
-                    )
             langfuse_client.flush()
         except Exception as e:
             logger.debug(f"Langfuse RAG activity telemetry warning: {str(e)}")

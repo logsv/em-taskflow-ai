@@ -1,7 +1,8 @@
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import { Langfuse } from 'langfuse';
+import { LangfuseClient } from '@langfuse/client';
 import { PROMPTS } from '../src/agent/prompts.js';
+import { resolveLangfuseBaseUrl } from '../src/utils/tracer.js';
 
 dotenv.config();
 
@@ -13,18 +14,21 @@ dotenv.config();
 export async function syncPromptsToLangfuse({ langfuse } = {}) {
   let client = langfuse;
   if (!client) {
-    const { LANGFUSE_PUBLIC_KEY: publicKey, LANGFUSE_SECRET_KEY: secretKey, LANGFUSE_HOST: baseUrl = 'http://localhost:3001' } = process.env;
+    const { LANGFUSE_PUBLIC_KEY: publicKey, LANGFUSE_SECRET_KEY: secretKey } = process.env;
     if (!publicKey || !secretKey) return { success: false, error: 'Langfuse credentials missing in environment' };
-    client = new Langfuse({ publicKey, secretKey, baseUrl });
+    client = new LangfuseClient({ publicKey, secretKey, baseUrl: resolveLangfuseBaseUrl() });
   }
 
   const published = [];
   const failures = [];
   for (const { name, text, fingerprint } of PROMPTS) {
     try {
-      const { fetchResult, data } = await client.getPromptStateless(name, undefined, 'production', 0);
-      if (fetchResult === 'success' && data.prompt === text && data.config?.fingerprint === fingerprint) continue;
-      await client.createPrompt({ name, type: 'text', prompt: text, labels: ['production'], config: { fingerprint } });
+      const current = await client.api.prompts.get(name, { label: 'production' }).catch((err) => {
+        if (err.statusCode === 404) return null;
+        throw err;
+      });
+      if (current?.prompt === text && current.config?.fingerprint === fingerprint) continue;
+      await client.prompt.create({ name, type: 'text', prompt: text, labels: ['production'], config: { fingerprint } });
       published.push(name);
     } catch (err) {
       failures.push(`${name} failed: ${err.message}`);

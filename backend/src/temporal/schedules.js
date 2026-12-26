@@ -32,13 +32,6 @@ export const SCHEDULES = [
     args: {},
     startup: { workflowIdPrefix: 'session-cleanup', args: {} },
   },
-  {
-    scheduleId: 'trace-retention-schedule',
-    cron: '30 3 * * *',
-    workflowType: 'traceRetentionWorkflow',
-    args: {},
-    startup: { workflowIdPrefix: 'trace-retention', args: {} },
-  },
 ];
 
 /** The schedule's note records its cron: Temporal stores cron expressions as calendars. */

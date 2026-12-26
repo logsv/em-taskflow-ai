@@ -66,7 +66,7 @@ Then connect your tools in **Admin → Connections**, and add your team with the
 ## Good to know
 
 - **Speed:** a local model takes several seconds to answer, and longer on a computer without a GPU.
-- **Privacy:** no cloud AI is used. The app contacts only the tools you connect, and downloads a small ranking model once.
+- **Privacy:** no cloud AI is used. The app contacts only the tools you connect, and downloads a small ranking model once. Tracing is off until you add Langfuse keys; then your full questions and answers, including what they say about people, go to Langfuse Cloud with credentials and email addresses masked.
 - **One user:** it is made for one person on their own computer. Read [SECURITY.md](SECURITY.md) before you put it on a network.
 
 ## Common commands
@@ -74,7 +74,6 @@ Then connect your tools in **Admin → Connections**, and add your team with the
 ```bash
 docker compose logs -f backend worker              # follow the logs
 docker compose down                                # stop; your data is kept
-docker compose --profile observability up -d       # optional: Langfuse traces on port 3001
 docker compose --profile tools up -d               # optional: database explorer on port 8080
 ```
 

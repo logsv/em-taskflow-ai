@@ -8,7 +8,7 @@ The **Standalone Operator Admin Portal** provides system administrators and engi
 
 The Admin Portal features a decluttered shell with:
 - **`● System Healthy` Status Pill**: Replaces bloated KPI bars with a compact status indicator in the top-right header.
-- **Slide-out System Diagnostics Drawer (`SystemStatusDrawer.jsx`)**: Real-time connectivity and health monitoring across all 10 domain micro-agents, Ollama SLM host, PostgreSQL (port 5432), Langfuse DB (port 5433), and Temporal orchestrator.
+- **Slide-out System Diagnostics Drawer (`SystemStatusDrawer.jsx`)**: Real-time connectivity and health monitoring across all 10 domain micro-agents, Ollama SLM host, PostgreSQL (port 5432), and Temporal orchestrator.
 
 ---
 
@@ -22,6 +22,6 @@ Everyday settings come first.
 | **People** | `/admin?tab=team` | Your team, with the work email and GitHub username that link each person to their work. |
 | **Documents** | `/admin?tab=storage` | Add, view and delete the documents that chat searches, or add the sample handbook. |
 | **Overview** | `/admin?tab=overview` | DORA figures and checks. |
-| **Operations** | `/admin?tab=services` | Links to the local tools (Langfuse, Temporal, Adminer, API explorer), GitHub sync and database status. |
+| **Operations** | `/admin?tab=services` | Links to the tools (Langfuse Cloud, Axiom, Temporal, Adminer, API explorer), GitHub sync and database status. |
 
 Old links to `?tab=models` and `?tab=tools` open Connections.

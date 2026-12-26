@@ -44,6 +44,6 @@ Located in [`services/python-ai-service/evaluation/ragas_runner.py`](file:///Use
 ## 🔄 Historical Trace Replay & Arena (`replay_langfuse_traces.py`)
 
 Located in [`services/python-ai-service/evaluation/replay_langfuse_traces.py`](file:///Users/logsv/Documents/agent-dev/em-taskflow-ai/services/python-ai-service/evaluation/replay_langfuse_traces.py):
-- Extracts historical production failure traces or low-rated queries from `langfuse_db`.
+- Replays a fixed set of regression cases. It does not read past traces.
 - Replays queries through the multi-agent pipeline and compares candidate responses against baseline models.
-- Dispatches evaluation results directly to Langfuse datasets.
+- Writes a report, and sends the win rate to Langfuse when `LANGFUSE_EVALS=true`.

@@ -17,6 +17,7 @@ import { getGithubTools } from '../../src/mcp/github.js';
 import { getNotionTools } from '../../src/mcp/notion.js';
 import { getGoogleTools } from '../../src/mcp/google.js';
 import { getSlackTools } from '../../src/mcp/slack.js';
+import { applyLangfuseOptIn } from '../langfuseOptIn.js';
 
 /** [integration, question, expected options]. A value may be a list of accepted values. */
 export const CASES = [
@@ -91,4 +92,7 @@ async function main(only) {
   process.exit(passed === cases.length ? 0 : 1);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await main(process.argv[2]);
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  applyLangfuseOptIn();
+  await main(process.argv[2]);
+}

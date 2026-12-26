@@ -1,6 +1,5 @@
 import sinon from 'sinon';
 import {
-  isDockerEnvironment,
   resolveLangfuseBaseUrl,
   getTracerCallbacks,
   createEndToEndTrace,
@@ -27,15 +26,12 @@ describe('Tracer Utility', () => {
     process.env = originalEnv;
   });
 
-  it('should detect docker environment safely', () => {
-    const isDocker = isDockerEnvironment();
-    expect(typeof isDocker).toBe('boolean');
-  });
-
   it('should resolve langfuse base url based on environment', () => {
     process.env.LANGFUSE_HOST = 'http://custom-langfuse:3000';
     const baseUrl = resolveLangfuseBaseUrl();
     expect(baseUrl).toBe('http://custom-langfuse:3000');
+    delete process.env.LANGFUSE_HOST;
+    expect(resolveLangfuseBaseUrl()).toBe('https://us.cloud.langfuse.com');
   });
 
   it('should return undefined callbacks if no keys configured', () => {
@@ -149,10 +145,12 @@ describe('Tracer Utility', () => {
     });
 
     it('sends queued traces at shutdown', async () => {
-      const fetchStub = sandbox.stub(globalThis, 'fetch').callsFake(async () => new Response('{}', { status: 200 }));
-      getLangfuseClient().trace({ name: 'last one' });
+      sandbox.stub(globalThis, 'fetch').callsFake(async () => new Response('{}', { status: 200 }));
+      const client = getLangfuseClient();
+      const send = sandbox.stub(client, 'shutdownAsync').resolves();
       await flushTraces();
-      expect(fetchStub.getCalls().some((c) => String(c.args[0]).includes('/api/public/ingestion'))).toBeTrue();
+      expect(send.callCount).toBe(1);
+      expect(getLangfuseClient()).not.toBe(client);
     });
 
     it('returns no flush for empty callbacks without probing', async () => {

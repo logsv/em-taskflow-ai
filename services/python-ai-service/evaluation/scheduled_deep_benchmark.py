@@ -4,7 +4,7 @@ Executes:
 1. Official Ragas Multi-Metric Suite (Faithfulness, Answer Relevancy, Context Precision/Recall)
 2. Official TruLens RAG Triad Recording (Groundedness, Context Relevance)
 3. Dual-Pass Pairwise Arena Calibration (Position-Bias Mitigated Model Comparison)
-4. Telemetry Flusher to Langfuse DB (port 5433)
+4. Optional export of the scores to Langfuse (LANGFUSE_EVALS=true)
 5. Daily Markdown & JSON Trend Report Generator
 """
 
@@ -27,6 +27,7 @@ if service_dir not in sys.path:
 
 # Import evaluation engines
 from evaluation.ragas_runner import run_ragas_evaluation
+from evaluation.langfuse_scores import send_evaluation_scores
 from evaluation.llm_judge import LLMJudgeFactory
 from app.model_config import DEFAULT_LLM_MODEL
 
@@ -91,48 +92,15 @@ def run_scheduled_deep_benchmark(
     duration_seconds = round(time.time() - start_time, 2)
 
     # 4. Sync Aggregate Benchmark Scores to Langfuse
-    try:
-        from langfuse import Langfuse
-        host = os.getenv("LANGFUSE_HOST", "http://localhost:3001")
-        langfuse = Langfuse(
-            public_key=os.getenv("LANGFUSE_PUBLIC_KEY"),
-            secret_key=os.getenv("LANGFUSE_SECRET_KEY"),
-            host=host,
-        )
-
-        trace = langfuse.trace(
-            name="scheduled_nightly_deep_benchmark",
-            user_id="system_cron",
-            metadata={
-                "model": model_name,
-                "duration_seconds": duration_seconds,
-                "timestamp": timestamp_str,
-                "em_tau_bench": tau_benchmark_res,
-            },
-        )
-
-        for metric_name, val in ragas_scores.items():
-            # Only measured numeric scores are sent (skips status/error/answers_source and None).
-            if isinstance(val, bool) or not isinstance(val, (int, float)) or metric_name == "samples":
-                continue
-            langfuse.score(
-                trace_id=trace.id,
-                name=f"nightly_ragas_{metric_name}",
-                value=float(val),
-                comment="Scheduled Deep Benchmark Ragas Metric",
-            )
-
-        langfuse.score(
-            trace_id=trace.id,
-            name="nightly_em_tau_pass_5",
-            value=float(tau_benchmark_res["pass_k_rate"]),
-            comment="Scheduled EM-τ-Bench pass^5 Reliability Rate",
-        )
-
-        langfuse.flush()
-        logger.info("🚀 Flushed Scheduled Benchmark summary trace to Langfuse DB!")
-    except Exception as e:
-        logger.warning(f"⚠️ Langfuse sync skipped: {e}")
+    send_evaluation_scores(
+        "scheduled_nightly_deep_benchmark",
+        {
+            **{f"nightly_ragas_{metric}": value for metric, value in ragas_scores.items() if metric != "samples"},
+            "nightly_em_tau_pass_5": tau_benchmark_res["pass_k_rate"],
+        },
+        metadata={"model": model_name, "duration_seconds": duration_seconds, "timestamp": timestamp_str},
+        comment="Scheduled Deep Benchmark metric",
+    )
 
     # 5. Generate Daily Markdown and JSON Artifacts
     report_data = {
@@ -165,7 +133,7 @@ def run_scheduled_deep_benchmark(
 
 ---
 
-## 📊 Ragas Multi-Metric Scores (100% Local Inference & Langfuse Sync)
+## 📊 Ragas Multi-Metric Scores (100% Local Inference)
 | Metric | Score | SLA Target | Status |
 | :--- | :--- | :--- | :--- |
 | **Faithfulness** | `{_fmt_score(ragas_scores.get('faithfulness'))}` | &ge; 0.9000 | {_gate(ragas_scores.get('faithfulness'))} |

@@ -57,7 +57,7 @@ Open **Admin → Documents**, choose **Add the sample handbook**, and ask in cha
 | <http://localhost:3000> | The app; Admin is at `/admin` | default |
 | <http://localhost:4000/api/docs> | API explorer | default |
 | <http://localhost:8233> | Background jobs (Temporal) | default |
-| <http://localhost:3001> | AI traces (Langfuse) | `docker compose --profile observability up -d` |
+| <https://us.cloud.langfuse.com> | AI traces (Langfuse Cloud) | Langfuse keys in `backend/.env` |
 | <http://localhost:8080> | Database explorer (Adminer) | `docker compose --profile tools up -d` |
 
 ## Without Docker, for development

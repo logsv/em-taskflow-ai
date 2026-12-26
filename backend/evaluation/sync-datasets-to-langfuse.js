@@ -3,7 +3,8 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import _ from 'lodash';
-import { Langfuse } from 'langfuse';
+import { LangfuseClient } from '@langfuse/client';
+import { resolveLangfuseBaseUrl } from '../src/utils/tracer.js';
 
 dotenv.config();
 
@@ -47,8 +48,8 @@ const FIELDS = ['input', 'expectedOutput', 'metadata'];
 
 /** Makes one Langfuse dataset match `cases`: adds, updates in place, and archives what is gone. */
 async function syncDataset(langfuse, { name, description, toItem }, cases) {
-  await langfuse.createDataset({ name, description });
-  const existing = (await langfuse.getDataset(name)).items;
+  await langfuse.api.datasets.create({ name, description });
+  const existing = (await langfuse.dataset.get(name)).items;
   const byKey = new Map();
   for (const item of existing) {
     const key = item.metadata?.eval_id || item.metadata?.case_id;
@@ -66,11 +67,11 @@ async function syncDataset(langfuse, { name, description, toItem }, cases) {
       counts.unchanged += 1;
       continue;
     }
-    await langfuse.createDatasetItem({ datasetName: name, id: current?.id || `${name}:${key}`, status: 'ACTIVE', ...content });
+    await langfuse.dataset.createItem({ datasetName: name, id: current?.id || `${name}:${key}`, status: 'ACTIVE', ...content });
     counts[current ? 'updated' : 'added'] += 1;
   }
   for (const item of existing.filter((i) => i.status !== 'ARCHIVED' && !kept.has(i.id))) {
-    await langfuse.createDatasetItem({ datasetName: name, id: item.id, status: 'ARCHIVED', ..._.pick(item, FIELDS) });
+    await langfuse.dataset.createItem({ datasetName: name, id: item.id, status: 'ARCHIVED', ..._.pick(item, FIELDS) });
     counts.archived += 1;
   }
   return counts;
@@ -83,9 +84,9 @@ async function syncDataset(langfuse, { name, description, toItem }, cases) {
 export async function syncDatasetsToLangfuse({ langfuse, datasets } = {}) {
   let client = langfuse;
   if (!client) {
-    const { LANGFUSE_PUBLIC_KEY: publicKey, LANGFUSE_SECRET_KEY: secretKey, LANGFUSE_HOST: baseUrl = 'http://localhost:3001' } = process.env;
+    const { LANGFUSE_PUBLIC_KEY: publicKey, LANGFUSE_SECRET_KEY: secretKey } = process.env;
     if (!publicKey || !secretKey) return { success: false, error: 'Langfuse credentials missing in environment' };
-    client = new Langfuse({ publicKey, secretKey, baseUrl });
+    client = new LangfuseClient({ publicKey, secretKey, baseUrl: resolveLangfuseBaseUrl() });
   }
 
   const results = {};

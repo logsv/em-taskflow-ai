@@ -203,9 +203,3 @@ export async function sessionCleanupWorkflow() {
   const result = await activities.purgeInactiveSessionsActivity();
   return { status: 'COMPLETED', ...result };
 }
-
-/** Daily trace retention (`trace-retention-schedule`): deletes Langfuse traces past the retention period. */
-export async function traceRetentionWorkflow() {
-  const result = await activities.purgeExpiredTracesActivity();
-  return { status: 'COMPLETED', ...result };
-}
