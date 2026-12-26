@@ -59,3 +59,20 @@ npm run eval:promptfoo
 npm run eval:promptfoo:view
 ```
 
+---
+
+## 🪝 Before a push
+
+A Git hook runs a quick routing check when the pushed commits change routing: the router, prompts, model gateway, follow-up handling or the golden evaluation itself. Any other push is not delayed. Turn it on once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+| Command | Effect |
+|---|---|
+| `git push` | Quick check of about 20 golden cases, only when routing files changed |
+| `EVAL=full git push` | Every golden case, recorded in Langfuse |
+| `EVAL=skip git push` | No check |
+
+The push stops when a score is below its target or Ollama is not running. The check tests the files in your folder, including uncommitted edits. The files that count as routing are listed in `scripts/pre-push-eval.mjs`.
