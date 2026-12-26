@@ -60,6 +60,15 @@ describe('summaryAgent', () => {
     });
   });
 
+  it('shows a request for the report as written, never as a verdict', async () => {
+    const ask = { domain: 'critic', tool: 'audit_em_report', data: { status: 'NEEDS_INPUT', summary: 'I have no report text to review yet.' } };
+    const llm = jasmine.createSpy('llm');
+    const decision = decisionFor();
+    expect(await composeFinalAnswer({ query: 'Audit our report', draft: ask.data.summary, evidence: [ask], decision, llm })).toBe(ask.data.summary);
+    expect(llm).not.toHaveBeenCalled();
+    expect(decision.summaryAgent.reason).toBe('asked_for_input');
+  });
+
   it('composes one answer for tool-backed paths and keeps links, notices and the "Not included" block', async () => {
     const llm = jasmine.createSpy('llm').and.resolveTo({ value: GOOD, attempts: 1 });
     const decision = decisionFor();

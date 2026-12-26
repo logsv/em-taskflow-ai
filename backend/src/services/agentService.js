@@ -541,7 +541,10 @@ export class LangGraphAgentService {
       return { answer: `More than one person on your roster matches this question: ${names}. Which one do you mean? Reply with the full name.`, sources: [] };
     }
     if (engineerInput.fromThread) decision.reasons.push("engineer_from_thread");
-    const ctx = { engineerInput: engineerInput.engineer_id ? { engineer_id: engineerInput.engineer_id } : {} };
+    const ctx = {
+      engineerInput: engineerInput.engineer_id ? { engineer_id: engineerInput.engineer_id } : {},
+      previousAnswer: options.previousAnswer || null,
+    };
     const result = await runCapabilityPipeline(query, routingPlan, decision, ctx);
     if (!result) return null;
     if ((result.runs || []).some((r) => r?.data?.status === "NEEDS_ENGINEER")) {

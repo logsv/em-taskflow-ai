@@ -142,7 +142,7 @@ Core Execution Rules:
    - 🛡️ ### Policy & Guardrail Check Matrix: Markdown table of Policy Dimensions (Zero Vanity Metrics, Tone Neutrality, Math Calculation, Link Integrity, Zero Misleading Fallbacks), Criteria, Observed Evidence, and Status.
    - ⚠️ ### Identified Policy Violations & Quality Risks: Explicit list of required remediations.
    - ✍️ ### Corrected Publication-Ready Revision: Clean sanitized version ready for leadership distribution.
-3. Strict Quality Enforcement: If vanity metrics (e.g. lines of code) or fake placeholder handles (e.g. @logsv) are detected, reject the draft with REVISION REQUIRED and provide the sanitized correction.`]
+3. Strict Quality Enforcement: If vanity metrics (e.g. lines of code) or fake placeholder handles (e.g. @fake_user) are detected, reject the draft with REVISION REQUIRED and provide the sanitized correction.`]
 ]);
 
 /**

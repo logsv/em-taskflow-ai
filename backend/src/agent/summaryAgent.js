@@ -84,10 +84,13 @@ export function fitTexts(texts, limit) {
 
 const TOPIC_TITLES = { dora: 'DORA metrics', delivery: 'Delivery', sbi: 'SBI feedback', people: 'People', sprint: 'Sprint', retro: 'Retrospective', roadmap: 'Roadmap', okr: 'OKRs', sop: 'SOP compliance', critic: 'Report review' };
 
-/** Tool runs that produced a summary for the answer, and the ones that instead asked who is meant. */
+// The tool asked the user for something it needs: who is meant, or the text to work on.
+const ASK_STATUSES = new Set(['NEEDS_ENGINEER', 'NEEDS_INPUT']);
+
+/** Tool runs that produced a summary for the answer, and the ones that instead asked the user for something. */
 function splitEvidence(evidence) {
   const items = (Array.isArray(evidence) ? evidence : []).filter((e) => e && typeof e === 'object' && e.domain && typeof e.data?.summary === 'string');
-  const asks = items.filter((e) => e.data.status === 'NEEDS_ENGINEER');
+  const asks = items.filter((e) => ASK_STATUSES.has(e.data.status));
   return { topics: items.filter((e) => !asks.includes(e)), asks };
 }
 
@@ -178,7 +181,7 @@ export async function composeFinalAnswer({ query, draft, evidence = [], decision
   const { topics, asks } = splitEvidence(evidence);
   if (asks.length > 0 && topics.length === 0) {
     // The answer is a question to the user; there is nothing to summarise.
-    record(false, 'asked_for_engineer');
+    record(false, asks.some((e) => e.data.status === 'NEEDS_ENGINEER') ? 'asked_for_engineer' : 'asked_for_input');
     return draft;
   }
   const evidenceTexts = evidenceToTexts(evidence);
