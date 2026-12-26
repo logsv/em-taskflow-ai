@@ -84,11 +84,14 @@ export function fitTexts(texts, limit) {
 
 const TOPIC_TITLES = { dora: 'DORA metrics', delivery: 'Delivery', sbi: 'SBI feedback', people: 'People', sprint: 'Sprint', retro: 'Retrospective', roadmap: 'Roadmap', okr: 'OKRs', sop: 'SOP compliance', critic: 'Report review' };
 
-/** Tool runs that produced a summary for the answer, and the ones that instead asked who is meant. */
+/** Shown as the tool wrote it: a question to the user, or a list of actions with their owners. */
+const isVerbatim = (e) => e.data.status === 'NEEDS_ENGINEER' || Array.isArray(e.data.action_items);
+
+/** Tool runs to summarise, and the ones whose own text is the answer. */
 function splitEvidence(evidence) {
   const items = (Array.isArray(evidence) ? evidence : []).filter((e) => e && typeof e === 'object' && e.domain && typeof e.data?.summary === 'string');
-  const asks = items.filter((e) => e.data.status === 'NEEDS_ENGINEER');
-  return { topics: items.filter((e) => !asks.includes(e)), asks };
+  const verbatim = items.filter(isVerbatim);
+  return { topics: items.filter((e) => !verbatim.includes(e)), verbatim };
 }
 
 /** The user message: every topic gets a fair share of the space, so none is cut off. */
@@ -175,10 +178,10 @@ export async function composeFinalAnswer({ query, draft, evidence = [], decision
     return draft;
   }
 
-  const { topics, asks } = splitEvidence(evidence);
-  if (asks.length > 0 && topics.length === 0) {
-    // The answer is a question to the user; there is nothing to summarise.
-    record(false, 'asked_for_engineer');
+  const { topics, verbatim } = splitEvidence(evidence);
+  if (verbatim.length > 0 && topics.length === 0) {
+    // The answer is a question to the user or a finished action list; there is nothing to summarise.
+    record(false, verbatim.some((e) => e.data.status === 'NEEDS_ENGINEER') ? 'asked_for_engineer' : 'action_items');
     return draft;
   }
   const evidenceTexts = evidenceToTexts(evidence);
@@ -195,11 +198,11 @@ export async function composeFinalAnswer({ query, draft, evidence = [], decision
         { role: 'system', content: SUMMARY_AGENT_SYSTEM_PROMPT },
         {
           role: 'user',
-          content: buildComposePrompt({ query, draft: text, evidence: evidence.filter((e) => !asks.includes(e)), topics, threadContext }),
+          content: buildComposePrompt({ query, draft: text, evidence: evidence.filter((e) => !verbatim.includes(e)), topics, threadContext }),
         },
       ],
     });
-    const answer = [renderSummary(res.value, preserved), ...asks.map((a) => a.data.summary)].join('\n\n');
+    const answer = [renderSummary(res.value, preserved), ...verbatim.map((e) => e.data.summary)].join('\n\n');
     const figures = checkComposedFigures(answer, text, evidenceTexts, decision, query);
     if (figures.length) {
       record(false, 'unsupported_figures', { unsupported: figures.slice(0, 8) });

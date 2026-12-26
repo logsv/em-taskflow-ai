@@ -25,6 +25,9 @@ describe('Capability registry', () => {
     expect(detectTarget('which pull requests are stuck')).toBe('PRS');
     expect(detectTarget('Which PRs are blocked?')).toBe('BLOCKED_PRS');
     expect(detectTarget('Which PRs and Jira tickets are blocked?')).toBe('BLOCKERS');
+    expect(detectTarget('Draft action items to clear stuck pull requests')).toBe('ACTION_ITEMS');
+    expect(detectTarget('Give me action items with owners to unblock blocked tickets')).toBe('ACTION_ITEMS');
+    expect(detectTarget('Draft action items to reduce WIP')).toBe('ACTION_ITEMS');
     expect(detectTarget('how are we doing')).toBe('ALL');
     expect(isListQuery('list all blockers')).toBeTrue();
   });

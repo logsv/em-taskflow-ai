@@ -135,6 +135,16 @@ export const doraMetricsTool = createDeterministicToolHarness({
     });
     const rating = measuredTier === 'ELITE' && notMeasured.length > 0 ? 'HIGH' : measuredTier;
 
+    // Each metric's own tier. The other three are held at Elite, so only this one decides.
+    const tierOf = (metric) => evaluateDoraTier({ deploymentFrequencyWeeks: 7, ...metric });
+    const metricTiers = {
+      deployment_frequency: tierOf({ deploymentFrequencyWeeks }),
+      lead_time: averageLeadTimeHours === null ? null : tierOf({ averageLeadTimeHours }),
+      change_failure_rate: changeFailureRatePct === null ? null : tierOf({ changeFailureRatePct }),
+      mttr: mttrHours === null ? null : tierOf({ mttrHours }),
+    };
+    const tierText = (metric) => (metricTiers[metric] ? `${metricTiers[metric]} Tier` : 'Not measured');
+
     // Identify Flow Bottlenecks
     const bottlenecks = identifyDoraBottlenecks({
       reviewWaitTimeHours: reviewWaitTimeHours ?? 0,
@@ -163,7 +173,7 @@ export const doraMetricsTool = createDeterministicToolHarness({
       let drillSummary = '';
       if (targetMetric === 'LEAD_TIME' || targetEntity === 'PRS') {
         drillSummary = `### ⏱️ Lead Time for Changes Drilldown: ${targetLabel}\n\n` +
-          `- **Average Lead Time**: **${shown(averageLeadTimeHours, ' hours')}** (${rating} Tier)\n` +
+          `- **Average Lead Time**: **${shown(averageLeadTimeHours, ' hours')}** (${tierText('lead_time')})\n` +
           `- **PR Review Queue Latency**: **${reviewWaitText}**${reviewWaitTimeHours !== null ? ` (~${Math.round((reviewWaitTimeHours / Math.max(averageLeadTimeHours, 1)) * 100)}% of lead time)` : ''}\n` +
           `- **CI/CD Pipeline Build Time**: **${ciBuildText}**\n\n` +
           (reviewWaitTimeHours !== null && reviewWaitTimeHours / Math.max(averageLeadTimeHours, 1) >= 0.5
@@ -171,17 +181,17 @@ export const doraMetricsTool = createDeterministicToolHarness({
             : `> 💡 **Next step**: ${reviewWaitTimeHours === null ? 'Review wait time is not measured, so the lead-time breakdown is unknown. Connect GitHub with PR review timestamps to break lead time down.' : 'Review wait is not the dominant share of lead time; inspect build and deploy stages next.'}`);
       } else if (targetMetric === 'DEPLOY_FREQ' || targetEntity === 'RELEASES' || targetEntity === 'DEPLOYMENTS') {
         drillSummary = `### 🚀 Deployment Frequency Drilldown: ${targetLabel}\n\n` +
-          `- **Cadence**: **${deploymentFrequencyWeeks} deploys/week** (${rating} Tier)\n` +
+          `- **Cadence**: **${deploymentFrequencyWeeks} deploys/week** (${tierText('deployment_frequency')})\n` +
           `- **Status**: ${deploymentFrequencyWeeks >= 1.0 ? '🟢 Steady production release cadence' : '🔴 Deployments occurring less than once per week'}\n\n` +
           `> 💡 **Optimization Focus**: Moving towards smaller, trunk-based feature flags allows releasing daily rather than waiting for bi-weekly batch deployments.`;
       } else if (targetMetric === 'CFR') {
         drillSummary = `### 🛡️ Change Failure Rate Drilldown: ${targetLabel}\n\n` +
-          `- **Change Failure Rate**: **${shown(changeFailureRatePct, '%')}** (${rating} Tier)\n` +
+          `- **Change Failure Rate**: **${shown(changeFailureRatePct, '%')}** (${tierText('change_failure_rate')})\n` +
           `- **Benchmark**: High-performing teams maintain CFR $< 15\%$.\n\n` +
           `> 💡 **Optimization Focus**: Add automated integration test coverage in GitHub Actions before code merge to prevent regressions reaching staging.`;
       } else if (targetMetric === 'MTTR') {
         drillSummary = `### ⏱️ Mean Time to Restore (MTTR) Drilldown: ${targetLabel}\n\n` +
-          `- **MTTR**: **${shown(mttrHours, ' hours')}** (${rating} Tier)\n` +
+          `- **MTTR**: **${shown(mttrHours, ' hours')}** (${tierText('mttr')})\n` +
           `- **Benchmark**: Elite MTTR is $< 1.0\\text{ hour}$; healthy is $< 4.0\\text{ hours}$.\n\n` +
           `> 💡 **Optimization Focus**: Verify automated rollbacks and pre-configured runbooks in incident postmortems.`;
       } else {
@@ -209,6 +219,7 @@ export const doraMetricsTool = createDeterministicToolHarness({
           ci_build_time_hours: ciBuildTimeHours,
           active_issues_count: activeIssues.length,
         },
+        tier_per_metric: metricTiers,
         bottlenecks,
         is_cached: Boolean(ghData.is_cached),
         data_source: dataSource,
@@ -239,12 +250,12 @@ ${provenanceNotice}
 
 | Metric | Measured Value | Industry Benchmark Tier | Health Status |
 | :--- | :--- | :--- | :--- |
-| **Deployment Frequency** | **${deploymentFrequencyWeeks} deploys/week** | ${rating} Tier | ${deploymentFrequencyWeeks >= 1.0 ? '🟢 Healthy' : '🔴 Needs Attention'} |
-| **Lead Time for Changes** | **${shown(averageLeadTimeHours, ' hours')}** | ${rating} Tier | ${averageLeadTimeHours === null ? '— Not measured' : averageLeadTimeHours <= 48.0 ? '🟢 Rapid' : '🟡 Review Stalls'} |
-| **Change Failure Rate** | **${shown(changeFailureRatePct, '%')}** | ${rating} Tier | ${changeFailureRatePct === null ? '— Not measured' : changeFailureRatePct <= 15.0 ? '🟢 Stable' : '🔴 High Risk'} |
-| **Time to Restore (MTTR)**| **${shown(mttrHours, ' hours')}** | ${rating} Tier | ${mttrHours === null ? '— Not measured' : mttrHours <= 4.0 ? '🟢 Fast Recovery' : '🟡 Moderate'} |
+| **Deployment Frequency** | **${deploymentFrequencyWeeks} deploys/week** | ${tierText('deployment_frequency')} | ${deploymentFrequencyWeeks >= 1.0 ? '🟢 Healthy' : '🔴 Needs Attention'} |
+| **Lead Time for Changes** | **${shown(averageLeadTimeHours, ' hours')}** | ${tierText('lead_time')} | ${averageLeadTimeHours === null ? '— Not measured' : averageLeadTimeHours <= 48.0 ? '🟢 Rapid' : '🟡 Review Stalls'} |
+| **Change Failure Rate** | **${shown(changeFailureRatePct, '%')}** | ${tierText('change_failure_rate')} | ${changeFailureRatePct === null ? '— Not measured' : changeFailureRatePct <= 15.0 ? '🟢 Stable' : '🔴 High Risk'} |
+| **Time to Restore (MTTR)**| **${shown(mttrHours, ' hours')}** | ${tierText('mttr')} | ${mttrHours === null ? '— Not measured' : mttrHours <= 4.0 ? '🟢 Fast Recovery' : '🟡 Moderate'} |
 
-> 💡 **Executive Bottom Line**: Overall operational flow is rated at **${rating} Tier** (${deploymentFrequencyWeeks >= 1.0 && averageLeadTimeHours !== null && averageLeadTimeHours <= 48 ? 'Stable velocity with rapid merge cadence' : 'Review queue latency represents primary optimization area'}).
+> 💡 **Executive Bottom Line**: The overall DORA rating is **${rating} Tier**${rating !== measuredTier ? `. An ELITE rating needs all four metrics, and ${notMeasured.join(', ')} is not measured` : ''} (${deploymentFrequencyWeeks >= 1.0 && averageLeadTimeHours !== null && averageLeadTimeHours <= 48 ? 'Stable velocity with rapid merge cadence' : 'Review queue latency represents primary optimization area'}).
 
 <details>
 <summary><b>🔍 Flow & Bottleneck Analysis (${bottlenecks.length} Key Insights)</b></summary>
@@ -278,6 +289,7 @@ ${doraRecommendations}
         ci_build_time_hours: ciBuildTimeHours,
         active_issues_count: activeIssues.length,
       },
+      tier_per_metric: metricTiers,
       bottlenecks,
       is_cached: Boolean(ghData.is_cached),
       data_source: dataSource,

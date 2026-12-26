@@ -76,6 +76,11 @@ describe('Deterministic Fallback Router (getDeterministicFallbackPlan)', () => {
     expect(plan.must_use_tools).toBeTrue();
   });
 
+  it('routes bottleneck action items to delivery, and retro action items to retro', () => {
+    expect(getDeterministicFallbackPlan('Formulate a blameless de-bottlenecking action item for this sprint with clear owners').domains).toEqual(['delivery']);
+    expect(getDeterministicFallbackPlan('Draft retro action items for our bottlenecks').domains).toEqual(['retro']);
+  });
+
   it('should route SBI feedback queries with strict precedence over delivery mentions', () => {
     const plan = getDeterministicFallbackPlan('Format an SBI feedback coaching note for Alex regarding code review turnaround');
     expect(plan.domains).toContain('sbi');

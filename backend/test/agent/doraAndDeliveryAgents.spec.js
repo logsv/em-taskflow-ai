@@ -324,5 +324,107 @@ describe('Phase 3 Core Analytics Agents Specs: DORA & Delivery Harnesses', () =>
         Object.assign(deliveryBottlenecksTool.mcpExecutors, original);
       }
     });
+
+    it('rates each DORA metric on its own benchmark', async () => {
+      const original = doraMetricsTool.mcpExecutors.github;
+      doraMetricsTool.mcpExecutors.github = async () => ({
+        deployment_frequency_per_week: 12.13, lead_time_hours: 200, change_failure_rate_pct: 0, mttr_hours: null,
+        data_source: 'github_live_mcp', synced_at: '2026-12-08T10:00:00.000Z',
+      });
+      try {
+        const { data } = await doraMetricsTool.invoke({ sources: ['github'] });
+        expect(data.rating).toBe('MEDIUM');
+        expect(data.tier_per_metric).toEqual({ deployment_frequency: 'ELITE', lead_time: 'MEDIUM', change_failure_rate: 'ELITE', mttr: null });
+        expect(data.summary).toContain('**12.13 deploys/week** | ELITE Tier');
+        expect(data.summary).toContain('**not measured** | Not measured');
+      } finally {
+        doraMetricsTool.mcpExecutors.github = original;
+      }
+    });
+  });
+
+  describe('work in progress, risk and action items', () => {
+    const ticket = (n, status, fields = {}) => ({ key: `ENG-${n}`, fields: { summary: `Work ${n}`, status: { name: status }, ...fields } });
+    const hoursAgo = (h) => new Date(Date.now() - h * 3600000).toISOString();
+    const pull = (number, hours) => ({ number, title: `Change ${number}`, state: 'open', html_url: `https://github.com/o/r/pull/${number}`, created_at: hoursAgo(hours), user: { login: 'ana' } });
+    const backlog = Array.from({ length: 20 }, (_, i) => ticket(i + 1, 'To Do'));
+    let open;
+    let inProgress;
+    let pulls;
+    let states;
+
+    beforeEach(() => {
+      setToolResultCacheClientForTests({ get: async () => null, set: async () => 'OK' });
+      open = { total: 45, issues: backlog };
+      inProgress = { total: 2, issues: [ticket(1, 'In Progress'), ticket(2, 'In Progress')] };
+      pulls = [pull(7, 11.4)];
+      states = new Map();
+      spyOn(jiraClient, 'searchJql').and.callFake(async (jql) => {
+        const answer = jql.includes('statusCategory = "In Progress"') ? inProgress : open;
+        if (answer instanceof Error) throw answer;
+        return answer;
+      });
+      spyOn(githubClient, 'searchIssues').and.resolveTo({ total_count: 0, items: [] });
+      spyOn(githubClient, 'getPullRequests').and.callFake(async () => pulls);
+      spyOn(githubClient, 'getOpenPrStates').and.callFake(async () => states);
+    });
+    afterEach(() => setToolResultCacheClientForTests(undefined));
+
+    const run = async (args = {}) => (await deliveryBottlenecksTool.invoke({ sources: ['github', 'jira'], ...args })).data;
+
+    it('does not count to-do and backlog tickets as work in progress', async () => {
+      const data = await run();
+      expect(data.metrics.wip_count).toBe(2);
+      expect(data.metrics.wip_violations).toBe(0);
+      expect(data.metrics.open_jira_tickets_count).toBe(45);
+      expect(data.delivery_risk_index).toBe('LOW');
+      expect(data.risk_reasons).toEqual([]);
+    });
+
+    it('gives only the factors that raised the risk as its reasons', async () => {
+      inProgress = { total: 9, issues: [ticket(1, 'In Progress')] };
+      const data = await run();
+      expect(data.delivery_risk_index).toBe('HIGH');
+      expect(data.risk_reasons).toEqual(['9 tickets in progress, 4 over the default limit of 5']);
+      expect(data.metrics.avg_open_pr_age_hours).toBeCloseTo(11.4, 1);
+      expect(data.summary).not.toContain('Review Latency');
+    });
+
+    it('reports work in progress as not measured when only that search fails', async () => {
+      inProgress = new Error('Jira timeout');
+      const data = await run();
+      expect(data.metrics.wip_count).toBeNull();
+      expect(data.summary).toContain('| **Tickets In Progress (WIP)** | **not available**');
+    });
+
+    it('lists only tickets in progress when asked for WIP', async () => {
+      const data = await run({ target: 'WIP_ITEMS' });
+      expect(data.items.map((t) => t.key)).toEqual(['ENG-1', 'ENG-2']);
+    });
+
+    it('drafts one owned action per bottleneck, and leaves unknown owners unassigned', async () => {
+      open = { total: 2, issues: [ticket(4, 'Blocked', { assignee: { displayName: 'Ben' } }), ticket(5, 'To Do', { duedate: '2020-01-01' })] };
+      inProgress = { total: 7, issues: [] };
+      pulls = [pull(7, 30), pull(8, 30), pull(9, 2)];
+      states = new Map([[7, { mergeable: 'CONFLICTING', baseRefName: 'main' }]]);
+      const data = await run({ target: 'ACTION_ITEMS' });
+      expect(data.action_items.map((a) => a.owner)).toEqual(['Ben', 'ana', 'ana', 'Unassigned', 'Unassigned']);
+      expect(data.action_items[1].task).toContain('Resolve the conflicts with main on');
+      expect(data.action_items[3].evidence).toBe('7 tickets are in progress against a limit of 5.');
+      expect(data.summary).not.toContain('Change 9');
+    });
+
+    it('says there is no bottleneck instead of inventing an action', async () => {
+      const data = await run({ target: 'ACTION_ITEMS' });
+      expect(data.action_items).toEqual([]);
+      expect(data.summary).toContain('there is no bottleneck to act on');
+      expect(data.summary).toContain('45 open Jira ticket(s), 2 in progress (default limit 5); 1 open pull request(s)');
+    });
+
+    it('names the sources it could not check', async () => {
+      open = new Error('Jira is down');
+      const data = await run({ target: 'ACTION_ITEMS' });
+      expect(data.summary).toContain('Not checked, because the source did not answer: Jira tickets.');
+    });
   });
 });
