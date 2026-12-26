@@ -11,6 +11,7 @@
 import { resolveDomains } from '../capabilities/registry.js';
 import { detectTarget, isListQuery } from '../capabilities/targets.js';
 import { resolveTimeWindow, timeWindowNote } from '../capabilities/timeWindow.js';
+import { runForTeam } from '../agent/teamReport.js';
 import { incCounter } from '../core/metrics.js';
 import { classifyError } from '../core/errors.js';
 import { warn } from '../utils/logger.js';
@@ -40,15 +41,19 @@ export async function executeCapabilities(query, domains, ctx = {}) {
     const started = Date.now();
     const base = { capabilityId: p.capabilityId, capabilityTitle: p.capabilityTitle, domain: p.domain, toolName: p.tool.name };
     try {
-      const input = (await p.input?.(query, ctx)) || {};
+      const forTeam = !!ctx.team && !!p.team?.accepts(query);
+      const input = forTeam ? p.team.input : (await p.input?.(query, ctx)) || {};
       const args = {
         ...(acceptsValue(p.tool, 'target', target) ? { target } : {}),
         fetch_fresh_data: true,
         ...(timeWindow && acceptsTimeWindow(p.tool) ? { time_window: timeWindow.window } : {}),
         ...input,
-        ...(mode && acceptsValue(p.tool, 'mode', mode) ? { mode } : {}),
+        ...(mode && !forTeam && acceptsValue(p.tool, 'mode', mode) ? { mode } : {}),
       };
-      const result = await withTimeout(Promise.resolve(p.tool.invoke(args)), timeoutMs, p.tool.name);
+      const invoke = (toolArgs, ms) => withTimeout(Promise.resolve(p.tool.invoke(toolArgs)), ms, p.tool.name);
+      const result = forTeam
+        ? await runForTeam({ run: (id, ms) => invoke({ ...args, engineer_id: id }, ms), report: p.team.report, team: ctx.team, timeoutMs })
+        : await invoke(args, timeoutMs);
       const status = result?.status || 'UNKNOWN';
       incCounter('capability_runs_total', { capability: p.capabilityId, domain: p.domain, status }, 1, 'Capability tool runs by status');
       return {

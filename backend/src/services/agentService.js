@@ -23,6 +23,7 @@ import {
 } from './documentFollowUp.js';
 import { findEngineerName } from './preRouterRewriter.js';
 import { whichEngineerQuestion } from '../agent/baseAgent.js';
+import { buildTeam } from '../agent/teamReport.js';
 import { DIRECT_ANSWER_PROMPT, EARLIER_ATTACHMENT_PROMPT } from "../agent/prompts.js";
 
 const VALID_DOMAINS = new Set([
@@ -36,7 +37,8 @@ function toArray(value) {
 }
 
 // The asker as the subject of the question ("my career growth", "feedback for me"), not "my team" / "my report".
-const SELF_REFERENCE_RE = /\b(me|myself)\b|\bmy\b(?!\s+(team|teams|org|organization|direct|reports?|engineers?|squad|group|devs?|developers?|people|staff)\b)/i;
+// "show me ..." asks for something; it is not about the asker.
+const SELF_REFERENCE_RE = /(?<!\b(?:show|give|tell|help|send|get|let|remind)\s)\b(me|myself)\b|\bmy\b(?!\s+(team|teams|org|organization|direct|reports?|engineers?|squad|group|devs?|developers?|people|staff)\b)/i;
 
 /** True when the text refers to the person asking (the signed-in owner). */
 export function isSelfReference(text) {
@@ -48,12 +50,34 @@ export function isSelfReference(text) {
 const PENDING_REPLY_MAX_WORDS = 6;
 
 // "our on-call lead", "a senior developer": a person described by role. The roster holds names, so this
-// is never matched to someone; the user is asked. Plain "the engineer" is a reference to the thread.
+// is never matched to someone; the answer covers the team. Plain "the engineer" is a reference to the thread.
 const ROLE_REFERENCE_RE = /\b(?:for|about|with|to|on|of|is|are|how)\s+(?:the|our|my|a|an)\s+(?!same\b|current\b)(?:(?:[\w-]+\s+){1,2}(?:engineer|developer|dev)|(?:[\w-]+\s+){0,2}(?:lead|manager|architect|designer|tester|intern))\b/i;
+
+/** The person as the text describes them ("for our senior developer"), or null. */
+function roleReference(text) {
+  return String(text || '').match(ROLE_REFERENCE_RE)?.[0] || null;
+}
 
 /** True when the text points at a person by role instead of by name. */
 export function isRoleReference(text) {
-  return ROLE_REFERENCE_RE.test(String(text || ''));
+  return roleReference(text) !== null;
+}
+
+// Capitalised words that are not a person's name, so a question containing them still names no one.
+const NOT_A_PERSON_RE = /^(on-call|situation|behaviou?r|impact|staff|senior|principal|junior|mid|engineers?|engineering|developers?|managers?|lead|team|level|people|career|growth|feedback|sprint|delivery|google|calendar|jira|github|notion|slack|(?:mon|tues|wednes|thurs|fri|satur|sun)day|january|february|march|april|may|june|july|august|september|october|november|december)$/i;
+const PERSON_PRONOUN_RE = /\b(?:he|him|his|she|her|hers)\b|\b(?:for|about|with|to) them\b/i;
+
+/** The name or handle a question gives for a person, on the roster or not, or null. */
+function personNamedIn(query) {
+  const name = findEngineerName(query);
+  return name && !NOT_A_PERSON_RE.test(name) ? name : null;
+}
+
+/** True when a question seems to be about one person, even if it is unclear who. */
+function pointsAtOnePerson(query) {
+  const text = String(query || '');
+  const capitalised = [...text.matchAll(/(?<=[\w,:]\s)[A-Z][a-z]{2,}\b/g)].map((m) => m[0]);
+  return !!personNamedIn(text) || PERSON_PRONOUN_RE.test(text) || capitalised.some((w) => !NOT_A_PERSON_RE.test(w));
 }
 
 // Replies to "which engineer?" that are not a name.
@@ -639,7 +663,9 @@ export class LangGraphAgentService {
     const ctx = {
       engineerInput: engineerInput.engineer_id ? { engineer_id: engineerInput.engineer_id } : {},
       previousAnswer: options.previousAnswer || null,
+      team: needsEngineer && !engineerInput.engineer_id ? await this.teamFor(query, options) : null,
     };
+    if (ctx.team) decision.reasons.push(`engineer_defaulted_to_team:${ctx.team.people.length}`);
     const result = await runCapabilityPipeline(query, routingPlan, decision, ctx);
     if (!result) return null;
     if ((result.runs || []).some((r) => r?.data?.status === "NEEDS_ENGINEER")) {
@@ -708,7 +734,7 @@ export class LangGraphAgentService {
       const candidates = await identityService.findMemberCandidates(String(entity || query || ''));
       if (candidates.length === 1) return { engineer_id: candidates[0].id };
       if (candidates.length > 1) return { ambiguous: candidates.map((c) => ({ id: c.id, name: c.displayName })) };
-      const unknown = entity ? null : findEngineerName(query);
+      const unknown = entity ? null : personNamedIn(query);
       if (unknown) return /^[A-Z]/.test(unknown) ? { engineer_id: unknown } : {};
       const inFocus = entity ? null : options?.contextMatrix?.engineer?.id;
       const member = inFocus ? (await identityService.getAllMembers()).find((m) => m.id === inFocus) : null;
@@ -717,6 +743,17 @@ export class LangGraphAgentService {
       warn({ module: 'agentService', action: 'resolveEngineer', err: err?.message }, 'Engineer resolution failed');
     }
     return entity ? { engineer_id: String(entity) } : {};
+  }
+
+  /**
+   * The roster to answer for when the question names no one. Null when it seems to mean one person (a
+   * name the roster does not have, "him", or "me" with no owner profile) or the roster is empty: the tool then asks.
+   */
+  async teamFor(query, options = {}) {
+    const entity = options?.entities?.engineer || options?.entities?.person || null;
+    const role = roleReference(query);
+    if (entity || pointsAtOnePerson(query) || (isSelfReference(query) && !role)) return null;
+    return buildTeam(await identityService.getAllMembers(), role);
   }
 
   async routeQueryPlan(query, runtimeMode, options = {}) {

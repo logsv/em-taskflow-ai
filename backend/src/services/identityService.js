@@ -14,14 +14,14 @@ const BOT_LOGINS = new Set([
 ]);
 const BOT_EMAILS = new Set(['noreply@anthropic.com', 'cursoragent@cursor.com']);
 
-const norm = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
+export const norm = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
 
 /** True for bots and AI coding accounts. Judged on login, account type or email, never on a person's name. */
 export function isBotAccount({ login, type, email } = {}) {
   return type === 'Bot' || norm(login).includes('[bot]') || BOT_LOGINS.has(norm(login)) || BOT_EMAILS.has(norm(email));
 }
 
-const emailsOf = (m) => [m.email, m.jiraEmail, m.gcalEmail].map(norm).filter(Boolean);
+export const emailsOf = (m) => [m.email, m.jiraEmail, m.gcalEmail].map(norm).filter(Boolean);
 
 /** How strongly two records describe the same person; 0 means they do not. */
 function matchStrength(record, entry) {

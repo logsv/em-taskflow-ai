@@ -30,9 +30,10 @@ describe('Pending request after a clarifying question', () => {
       });
       const decision = { reasons: [], toolsUsed: [], provenance: [] };
 
-      await service.runRequiredDomainRecovery(CAREER_QUERY, PEOPLE_PLAN, decision, {});
+      const query = 'Review career progression notes for Priya';
+      await service.runRequiredDomainRecovery(query, PEOPLE_PLAN, decision, {});
 
-      expect(decision.pendingRequest).toEqual(PENDING);
+      expect(decision.pendingRequest).toEqual({ ...PENDING, query });
     });
 
     it('records the question when more than one roster member matches', async () => {

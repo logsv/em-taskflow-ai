@@ -8,7 +8,7 @@
  */
 import { doraMetricsTool } from '../agent/doraAgent.js';
 import { deliveryBottlenecksTool } from '../agent/deliveryAgent.js';
-import { sbiFeedbackTool } from '../agent/sbiAgent.js';
+import { sbiFeedbackTool, holdsObservation } from '../agent/sbiAgent.js';
 import { peopleGrowthTool } from '../agent/peopleAgent.js';
 import { sprintPlanTool } from '../agent/sprintAgent.js';
 import { sprintRetroTool } from '../agent/retroAgent.js';
@@ -16,7 +16,9 @@ import { roadmapAlignmentTool } from '../agent/roadmapAgent.js';
 import { okrProgressTool } from '../agent/okrAgent.js';
 import { sopComplianceTool } from '../agent/sopAgent.js';
 import { auditReportTool } from '../agent/criticAgent.js';
+import { peopleTeamReport, sbiTeamReport } from '../agent/teamReport.js';
 import { reportToReview } from './reportSubject.js';
+import { isListQuery } from './targets.js';
 
 /**
  * @typedef {Object} CapabilityTool
@@ -25,6 +27,8 @@ import { reportToReview } from './reportSubject.js';
  *                                           empty when it can answer from the question or local data alone
  * @property {{ name: string, invoke: Function }} tool
  * @property {(query: string, ctx: object) => object | Promise<object>} [input]
+ * @property {{ accepts: (query: string) => boolean, input: object, report: Function }} [team]
+ *                                           how to answer for everyone on the roster when no engineer is named
  *
  * @typedef {Object} Capability
  * @property {string} id
@@ -52,8 +56,12 @@ export const CAPABILITIES = [
     description: 'Career growth, 1-on-1 cadence, competency gaps and SBI feedback for a named engineer.',
     examples: ['How is Priya progressing toward senior?', 'Draft SBI feedback about missed reviews'],
     tools: [
-      { domain: 'people', integrations: ['jira', 'notion'], tool: peopleGrowthTool, input: (q, ctx) => ({ mode: 'ANALYZE', ...(ctx.engineerInput || {}) }) },
-      { domain: 'sbi', integrations: [], tool: sbiFeedbackTool, input: (q, ctx) => ({ raw_draft: String(q || ''), context_type: 'coaching_request', ...(ctx.engineerInput || {}) }) },
+      { domain: 'people', integrations: ['jira', 'notion'], tool: peopleGrowthTool, input: (q, ctx) => ({ mode: 'ANALYZE', ...(ctx.engineerInput || {}) }),
+        // A list request shows the owner's calendar and needs no engineer.
+        team: { accepts: (q) => !isListQuery(q), input: { mode: 'ANALYZE' }, report: peopleTeamReport } },
+      { domain: 'sbi', integrations: [], tool: sbiFeedbackTool, input: (q, ctx) => ({ raw_draft: String(q || ''), context_type: 'coaching_request', ...(ctx.engineerInput || {}) }),
+        // The question's text is left out: it would be saved as feedback for every person.
+        team: { accepts: (q) => !holdsObservation(q), input: { mode: 'ANALYZE', context_type: 'coaching_request', sources: ['default', 'github', 'jira', 'notion'] }, report: sbiTeamReport } },
     ],
   },
   {
@@ -107,7 +115,7 @@ export function resolveDomains(domains = []) {
     const hit = BY_DOMAIN.get(d);
     if (!hit || seen.has(d)) continue;
     seen.add(d);
-    runs.push({ capabilityId: hit.capability.id, capabilityTitle: hit.capability.title, domain: d, tool: hit.entry.tool, input: hit.entry.input });
+    runs.push({ capabilityId: hit.capability.id, capabilityTitle: hit.capability.title, domain: d, tool: hit.entry.tool, input: hit.entry.input, team: hit.entry.team });
   }
   return runs;
 }
