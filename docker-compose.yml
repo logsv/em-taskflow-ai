@@ -116,6 +116,7 @@ services:
       RUNTIME_MODE: ${RUNTIME_MODE:-full}
       DATABASE_URL: postgresql://taskflow:taskflow@postgres:5432/taskflow_backend
       PYTHON_AI_SERVICE_URL: http://python-ai-service:8000
+      HEALTH_CHECK_URL: http://backend:4000/api/v1/health
       TEMPORAL_HOST: ${TEMPORAL_HOST:-temporal:7233}
       LLM_DEFAULT_PROVIDER: ${LLM_DEFAULT_PROVIDER:-ollama}
       LLM_DEFAULT_MODEL: ${LLM_DEFAULT_MODEL:-qwen3:8b}
@@ -175,6 +176,8 @@ services:
     image: redis:7-alpine
     container_name: em-taskflow-redis
     command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - redis_data:/data # 30 days of health checks survive a container rebuild
     ports:
       - "127.0.0.1:6379:6379"
     healthcheck:
@@ -246,3 +249,4 @@ networks:
 volumes:
   backend_data:
   postgres_data:
+  redis_data:

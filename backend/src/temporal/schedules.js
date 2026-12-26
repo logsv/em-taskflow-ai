@@ -32,6 +32,13 @@ export const SCHEDULES = [
     args: {},
     startup: { workflowIdPrefix: 'session-cleanup', args: {} },
   },
+  {
+    scheduleId: 'health-check-schedule',
+    cron: '* * * * *',
+    workflowType: 'healthCheckWorkflow',
+    args: {},
+    startup: { workflowIdPrefix: 'health-check', args: {} },
+  },
 ];
 
 /** The schedule's note records its cron: Temporal stores cron expressions as calendars. */

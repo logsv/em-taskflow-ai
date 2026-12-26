@@ -16,8 +16,9 @@ import { swallow, recordHandledError } from '../core/safe.js';
 import { buildDoraResponse } from '../domain/dora.js';
 import { oneOnOneCadence, prBlockers, ticketSignal } from '../domain/auditSignals.js';
 import { measureMergedPrs } from '../utils/doraMetrics.js';
-import { measureChurnPct, measureIncidents, measureReviewHours } from '../domain/deliveryMetrics.js';
+import { measureChurnPct, measureMttrHours, measureReviewHours } from '../domain/deliveryMetrics.js';
 import { saveAuditMetrics } from '../cache/auditMetricsCache.js';
+import { HEALTH_DAYS, readHealthHistory, recordHealthCheck, summariseHealth } from '../cache/healthHistory.js';
 import { isSuppressed } from '../domain/actionItems.js';
 import { getSessionsConfig } from '../config.js';
 
@@ -454,27 +455,49 @@ async function readDoraSummary(overrides) {
       return { ok: false, data: null };
     });
   const scope = { ...overrides, days: DORA_DAYS };
-  const [events, incidents, reviews] = await Promise.all([
+  const [events, githubIncidents, jiraIncidents, reviews, history, team] = await Promise.all([
     read('DORA events', githubClient.getDoraEvents({ ...overrides, time_window: `${DORA_DAYS}d` })),
-    read('incidents', githubClient.getIncidents(scope)),
+    read('GitHub incidents', githubClient.getIncidents(scope)),
+    read('Jira incidents', jiraClient.getIncidents({ days: DORA_DAYS })),
     read('reviews', githubClient.getMergedPrReviews(scope)),
+    readHealthHistory(),
+    databaseService.getTeamMembers().catch(swallow('temporal.activities.readDoraSummary.team', [])),
   ]);
   if (!events.ok) return NO_DORA;
   const pulls = events.data.pull_requests;
   const diffs = await read('pull request diffs', githubClient.getPullRequestDiffs(pulls, overrides));
 
   const m = measureMergedPrs(pulls, DORA_DAYS);
-  const outage = incidents.data ? measureIncidents(incidents.data, DORA_DAYS) : null;
-  const prReviewHours = reviews.ok ? measureReviewHours(reviews.data) : null;
+  const health = history ? summariseHealth(history) : null;
+  const mttrHours = measureMttrHours([
+    ...(githubIncidents.data || []).map((i) => ({ start: i.created_at, end: i.closed_at })),
+    // A done issue without a resolution date has no known end, so it gives no recovery time.
+    ...(jiraIncidents.data || []).map((i) => ({ start: i.fields?.created, end: i.fields?.resolutiondate || null })),
+  ], health?.outages || [], DORA_DAYS);
+  const review = reviews.ok ? measureReviewHours(reviews.data, new Set(team.map((t) => (t.githubUsername || '').toLowerCase()).filter(Boolean))) : null;
   const codeChurnPct = diffs.ok ? measureChurnPct(diffs.data) : null;
-  const noIncidentLog = incidents.ok ? 'No "incident" label in GitHub. Label incident issues to measure this.' : 'GitHub incidents could not be read.';
+  const unread = [githubIncidents.ok ? null : 'GitHub', jiraIncidents.ok ? null : 'Jira'].filter(Boolean);
   const notes = {
-    ...(outage ? {} : { availability_slo: noIncidentLog }),
-    ...(outage?.mttrHours != null ? {} : { mttr: outage ? `No incident resolved in the last ${DORA_DAYS} days.` : noIncidentLog }),
-    ...(prReviewHours !== null ? {} : { pr_cycle_time: reviews.ok ? `No merged PR was reviewed by another person in the last ${DORA_DAYS} days.` : 'GitHub reviews could not be read.' }),
+    availability_slo: !health
+      ? 'Health checks could not be read from Redis.'
+      : health.checks
+        ? `Backend health checks: ${(health.checks / 60).toFixed(1)} hours checked in the last ${HEALTH_DAYS} days.`
+        : 'No backend health checks recorded yet.',
+    ...(unread.length
+      ? { mttr: `Incidents could not be read from ${unread.join(' and ')}.` }
+      : mttrHours === null
+        ? { mttr: `No resolved incident (GitHub label or Jira type or label "incident") and no outage in the last ${DORA_DAYS} days.` }
+        : {}),
+    ...(!review
+      ? { pr_cycle_time: 'GitHub reviews could not be read.' }
+      : review.hours === null
+        ? { pr_cycle_time: `No pull request reviewed or merged by the team in the last ${DORA_DAYS} days.` }
+        : review.byMerge
+          ? { pr_cycle_time: `${review.byMerge} of ${review.reviewed} PRs had no review: time to merge is used.` }
+          : {}),
     ...(codeChurnPct !== null ? {} : { code_churn_rate: diffs.ok ? `No lines merged in the last ${DORA_DAYS} days.` : 'Pull request diffs could not be read.' }),
   };
-  const snapshots = [{ deployment_frequency: m.deploymentFrequencyPerWeek, lead_time_hours: m.leadTimeHours, change_failure_rate: m.changeFailureRatePct, mttr_hours: outage?.mttrHours }];
+  const snapshots = [{ deployment_frequency: m.deploymentFrequencyPerWeek, lead_time_hours: m.leadTimeHours, change_failure_rate: m.changeFailureRatePct, mttr_hours: mttrHours }];
   const dora = buildDoraResponse(snapshots);
   return {
     measured: dora.measured,
@@ -483,8 +506,8 @@ async function readDoraSummary(overrides) {
     leadTimeHours: dora.lead_time_hours,
     changeFailureRate: dora.change_failure_rate_pct,
     mttrHours: dora.mttr_hours,
-    availabilityPct: outage?.availabilityPct ?? null,
-    prReviewHours,
+    availabilityPct: health?.availabilityPct ?? null,
+    prReviewHours: review?.hours ?? null,
     codeChurnPct,
     notes,
   };
@@ -663,23 +686,40 @@ export async function harvestPeopleAndCadenceActivity(params = {}) {
   }
 }
 
-/** Share of the issues in the open Jira sprints that are done, or null with the reason. */
-async function readSprintPacing() {
+/** Done and total issues of a JQL query, or null when Jira did not return them all. */
+async function countDone(jql) {
+  const res = await jiraClient.searchJql(jql, { maxResults: 100 });
+  // A partial list would give a wrong share.
+  const complete = res.issues.length === 0 || res.isLast === true || (res.isLast === undefined && res.total <= res.issues.length);
+  if (!complete) return null;
+  const done = res.issues.filter((i) => i.fields?.status?.statusCategory?.key === 'done').length;
+  return { done, total: res.issues.length, pct: res.issues.length ? Math.round((done / res.issues.length) * 100) : null };
+}
+
+/**
+ * Sprint progress from Jira. `sprintPacingPct` covers the open sprint only. `sprintDonePct` uses
+ * the best issues there are (closed sprints, the open one, then all) and its note says which.
+ */
+async function readSprintProgress() {
+  const failed = (note) => ({ sprintPacingPct: null, note, sprintDonePct: null, sprintDoneNote: note });
   const read = async () => {
-    if (!(await jiraClient.isReadable())) return { pct: null, note: 'Jira is not connected.' };
-    const res = await jiraClient.searchJql('sprint in openSprints()', { maxResults: 100 });
-    if (res.issues.length === 0) return { pct: null, note: 'No issues in an open Jira sprint.' };
-    // A partial list would give a wrong share.
-    const complete = res.isLast === true || (res.isLast === undefined && res.total <= res.issues.length);
-    if (!complete) return { pct: null, note: 'Jira did not return every issue of the open sprint.' };
-    const done = res.issues.filter((i) => i.fields?.status?.statusCategory?.key === 'done').length;
-    return { pct: Math.round((done / res.issues.length) * 100), note: null };
+    if (!(await jiraClient.isReadable())) return failed('Jira is not connected.');
+    const [open, closed, all] = await Promise.all(['sprint in openSprints()', 'sprint in closedSprints()', 'created is not EMPTY'].map(countDone));
+    const pacing = {
+      sprintPacingPct: open?.pct ?? null,
+      note: !open ? 'Jira did not return every issue of the open sprint.' : open.total === 0 ? 'No issues in an open Jira sprint.' : null,
+    };
+    const used = (c, text) => ({ ...pacing, sprintDonePct: c.pct, sprintDoneNote: `${c.done} of ${c.total} ${text}` });
+    if (closed?.total) return used(closed, 'issues from closed sprints are done.');
+    if (open?.total) return used(open, 'issues in the open sprint are done. Complete the sprint in Jira for a final figure.');
+    if (closed && open && all?.total) return used(all, 'Jira issues are done. These are all issues, not a sprint: start a sprint in Jira to measure this.');
+    return { ...pacing, sprintDonePct: null, sprintDoneNote: closed && open && all ? 'No issues in Jira.' : 'Too many Jira issues to count.' };
   };
   try {
-    return await withDeadline('Reading the open sprint', read());
+    return await withDeadline('Reading Jira sprints', read());
   } catch (err) {
-    recordHandledError('temporal.activities.readSprintPacing', err);
-    return { pct: null, note: 'Jira sprints could not be read.' };
+    recordHandledError('temporal.activities.readSprintProgress', err);
+    return failed('Jira sprints could not be read.');
   }
 }
 
@@ -693,7 +733,7 @@ export async function harvestSprintAndOkrActivity(params = {}) {
     const totalPoints = null;
     const completedPoints = null;
     const wipViolations = null;
-    const { pct: sprintPacingPct, note } = await readSprintPacing();
+    const { sprintPacingPct, note, sprintDonePct, sprintDoneNote } = await readSprintProgress();
     const okrsList = [];
     const atRiskOkrs = [];
 
@@ -705,6 +745,8 @@ export async function harvestSprintAndOkrActivity(params = {}) {
       completedPoints,
       sprintPacingPct,
       note,
+      sprintDonePct,
+      sprintDoneNote,
       wipViolations,
       totalOkrs: null,
       onTrackOkrs: okrsList.length ? okrsList.length - atRiskOkrs.length : null,
@@ -952,6 +994,8 @@ export async function synthesizeAuditAndActionItemsActivity(params = {}) {
     sprintOkrSummary: {
       sprintPacingPct: sprintOkr.sprintPacingPct ?? null,
       note: sprintOkr.note ?? null,
+      sprintDonePct: sprintOkr.sprintDonePct ?? null,
+      sprintDoneNote: sprintOkr.sprintDoneNote ?? null,
       completedPoints: sprintOkr.completedPoints ?? null,
       totalPoints: sprintOkr.totalPoints ?? null,
       wipViolations: sprintOkr.wipViolations ?? null,
@@ -1071,4 +1115,23 @@ export async function purgeInactiveSessionsActivity({ db = databaseService, cfg 
     recordHandledError('temporal.activities.purgeInactiveSessions', err);
     return { purgedSessions: 0, error: err.message };
   }
+}
+
+/** One health check of the backend. A second failed try makes it down, so one lost packet does not. */
+export async function checkBackendHealthActivity({ fetchImpl = fetch, retryMs = 2000 } = {}) {
+  const url = process.env.HEALTH_CHECK_URL || 'http://localhost:4000/api/v1/health';
+  const attempt = async () => {
+    try {
+      return (await fetchImpl(url, { signal: AbortSignal.timeout(5000) })).ok;
+    } catch (err) {
+      recordHandledError('temporal.activities.checkBackendHealth', err);
+      return false;
+    }
+  };
+  let up = await attempt();
+  if (!up) {
+    await new Promise((resolve) => { setTimeout(resolve, retryMs); });
+    up = await attempt();
+  }
+  return { up, recorded: await recordHealthCheck(up) };
 }

@@ -31,7 +31,7 @@ export function DoraTiles({ doraMetrics }) {
             <div className="dora-num">{measured ? m.value : 'n/a'}</div>
             <div className="dora-label">{label}</div>
             <div className="dora-sub">{m?.benchmark || ''}</div>
-            {!measured && m?.note ? <div className="dora-sub">{m.note}</div> : null}
+            {m?.note ? <div className="dora-sub">{m.note}</div> : null}
             {measured && m.trend ? (
               <div className={`dora-trend ${String(m.trend).startsWith('-') ? 'trend-down' : 'trend-up'}`}>
                 {String(m.trend).startsWith('-') ? '↓' : '↑'} {m.trend} vs previous snapshot

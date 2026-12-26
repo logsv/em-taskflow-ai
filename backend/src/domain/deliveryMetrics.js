@@ -1,5 +1,5 @@
 /**
- * Delivery figures the audit works out from GitHub incident issues, reviews and merged diffs.
+ * Delivery figures the audit works out from incidents, reviews and merged diffs.
  * Pure functions: a figure without data behind it is null, never a default.
  */
 const DAY_MS = 86400000;
@@ -10,38 +10,42 @@ const round = (n, digits = 2) => Number(n.toFixed(digits));
 const mean = (values) => (values.length ? round(values.reduce((a, b) => a + b, 0) / values.length) : null);
 
 /**
- * An incident lasts from the time its issue is opened until it is closed.
- * MTTR averages the incidents resolved in the window. Availability is the share of the window
- * with no incident open; overlapping incidents count once.
+ * Mean hours to recover, over the incidents and outages that ended in the window. An outage that
+ * overlaps a logged incident is the same event and counts once.
+ * @param {Array<{ start: string, end: string|null }>} incidents
+ * @param {Array<{ start: string, end: string|null }>} outages
  */
-export function measureIncidents(incidents, days, now = Date.now()) {
+export function measureMttrHours(incidents, outages, days, now = Date.now()) {
   const since = now - days * DAY_MS;
-  const spans = incidents
-    .map((i) => ({ start: new Date(i.created_at).getTime(), end: i.closed_at ? new Date(i.closed_at).getTime() : null }))
-    .filter((s) => s.end === null || s.end >= since)
-    .sort((a, b) => a.start - b.start);
-  let down = 0;
-  let coveredUntil = since;
-  for (const s of spans) {
-    const end = Math.min(s.end ?? now, now);
-    down += Math.max(0, end - Math.max(s.start, coveredUntil));
-    coveredUntil = Math.max(coveredUntil, end);
-  }
-  return {
-    incidents: spans.length,
-    mttrHours: mean(spans.filter((s) => s.end !== null).map((s) => (s.end - s.start) / HOUR_MS)),
-    availabilityPct: round((1 - down / (days * DAY_MS)) * 100),
-  };
+  const span = (i) => ({ start: new Date(i.start).getTime(), end: i.end ? new Date(i.end).getTime() : null });
+  const logged = incidents.map(span);
+  const unlogged = outages.map(span).filter((o) => !logged.some((i) => i.start <= (o.end ?? now) && o.start <= (i.end ?? now)));
+  return mean([...logged, ...unlogged].filter((s) => s.end !== null && s.end >= since).map((s) => (s.end - s.start) / HOUR_MS));
 }
 
-/** Average hours from opening a pull request to its first review by another person (bots excluded). */
-export function measureReviewHours(pulls) {
-  return mean(pulls.map((pr) => {
+/**
+ * Average hours from opening a pull request to its first review, by anyone but a bot. Without a
+ * review, a merge by the author or a team member ends it: they looked at the change and took it.
+ * @param {any[]} pulls GraphQL nodes
+ * @param {Set<string>} teamLogins lower-case GitHub usernames
+ * @returns {{ hours: number|null, reviewed: number, byMerge: number }}
+ */
+export function measureReviewHours(pulls, teamLogins = new Set()) {
+  let byMerge = 0;
+  const hours = [];
+  for (const pr of pulls) {
     const reviews = (pr.reviews?.nodes || [])
-      .filter((r) => r.submittedAt && r.author?.__typename !== 'Bot' && r.author?.login !== pr.author?.login)
+      .filter((r) => r.submittedAt && r.author?.__typename !== 'Bot')
       .map((r) => new Date(r.submittedAt).getTime());
-    return reviews.length ? (Math.min(...reviews) - new Date(pr.createdAt).getTime()) / HOUR_MS : null;
-  }).filter((h) => h !== null));
+    const merger = pr.mergedBy?.login;
+    let end = reviews.length ? Math.min(...reviews) : null;
+    if (end === null && merger && (merger === pr.author?.login || teamLogins.has(merger.toLowerCase()))) {
+      end = new Date(pr.mergedAt).getTime();
+      byMerge += 1;
+    }
+    if (end !== null) hours.push((end - new Date(pr.createdAt).getTime()) / HOUR_MS);
+  }
+  return { hours: mean(hours), reviewed: hours.length, byMerge };
 }
 
 /** Lines a patch adds and removes. Lines without a word (brackets, blanks) say nothing about rework. */

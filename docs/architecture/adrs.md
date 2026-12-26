@@ -91,7 +91,12 @@ This document records the foundational architectural decisions, rationale, and t
   4. No app code writes or reads the snapshot tables. GitHub issue sync is turned off, and `/api/v1/em/{sprints,okrs}` answer "not stored". The tables stay in place (no `DROP`); removing them is a separate, agreed migration.
   5. PostgreSQL keeps app state only: settings, sessions and threads, team roster, SBI records, action items, audit runs, OAuth connections.
   6. Exception for audit figures: each audit overwrites one Redis entry (`backend/src/cache/auditMetricsCache.js`, 24-hour limit) with the figures it measured. `/api/v1/em/dora` and `/actions/summary` read it, or the same run in `em_audit_runs` on a miss. The audit time is always shown with them. Agent tools never read this entry.
-  7. Audit figures come from these sources: MTTR and availability from GitHub issues labelled `incident` (opened to closed); PR review time from the first review by another person; code churn from merged diffs (lines a later pull request removes within 21 days, matched by file and text); sprint pacing from the share of done issues in open Jira sprints. A missing source gives null and the reason.
+  7. Audit figures come from these sources. A missing source gives null and the reason.
+     - Availability: one-minute checks of the backend health endpoint (`health-check-schedule`), kept for 30 days in Redis (`backend/src/cache/healthHistory.js`). Time without checks is not counted.
+     - MTTR: GitHub issues labelled `incident`, Jira issues of type or label `incident`, and outages the health checks found. An outage that overlaps a logged incident counts once.
+     - PR review time: the first review by anyone but a bot, the author included. Without one, a merge by the author or a team member ends the review.
+     - Code churn: lines a later pull request removes within 21 days, matched by file and text.
+     - Sprint pacing: done issues in open Jira sprints. The sprint predictability tile uses closed sprints, then the open one, then all issues, and says which.
 - **Consequences**: No stale figures are presented as current. If Redis is down, a failed live call means no data. The audit reads DORA figures, pull requests, tickets and 1-on-1s live, and sprint velocity is read live from Jira boards. OKR key results, sprint points and WIP show "not measured" until they are read live.
 
 ---
@@ -141,7 +146,7 @@ This document records the foundational architectural decisions, rationale, and t
 - **Status**: Accepted
 - **Context**: Recurring jobs ran three different ways: the audit as a Temporal schedule, team sync and session cleanup as `setInterval` loops in the worker process, and the nightly eval as a macOS launchd job. Several actions also fell back to running their job inside the API or in a spawned process when Temporal was down, so a job could run twice, with different code, or without anyone seeing it.
 - **Decision**:
-  1. Every recurring job is a Temporal schedule listed in `backend/src/temporal/schedules.js`: `em-autonomous-audit-schedule` (`0 */4 * * *`), `team-sync-schedule` (`0 */6 * * *`, `teamAutoDiscoveryWorkflow`) and `session-cleanup-schedule` (`0 3 * * *`, `sessionCleanupWorkflow`). The Python service keeps `nightly-deep-benchmark-schedule`.
+  1. Every recurring job is a Temporal schedule listed in `backend/src/temporal/schedules.js`: `em-autonomous-audit-schedule` (`0 */4 * * *`), `team-sync-schedule` (`0 */6 * * *`, `teamAutoDiscoveryWorkflow`), `session-cleanup-schedule` (`0 3 * * *`, `sessionCleanupWorkflow`) and `health-check-schedule` (`* * * * *`, `healthCheckWorkflow`). The Python service keeps `nightly-deep-benchmark-schedule`.
   2. The Node Temporal worker registers them at startup, updates a schedule whose cron changed (the cron is kept in the schedule's note, since Temporal stores cron expressions as calendars), and starts each job once so a restart does not wait a full interval.
   3. There are no `setInterval` jobs and no host crons. `runWorkers.js` starts only the Temporal worker.
   4. When Temporal is not running, actions that start background work return `DEPENDENCY_UNAVAILABLE` (HTTP 503) with a message saying so. They never run the job another way.

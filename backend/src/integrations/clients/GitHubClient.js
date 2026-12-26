@@ -17,10 +17,11 @@ const INCIDENT_LABEL = 'incident';
 
 const MERGED_PR_REVIEWS = `query($owner: String!, $repo: String!, $after: String) {
   repository(owner: $owner, name: $repo) {
+    defaultBranchRef { name }
     pullRequests(states: MERGED, first: 50, after: $after, orderBy: { field: UPDATED_AT, direction: DESC }) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        createdAt mergedAt updatedAt author { login }
+        createdAt mergedAt updatedAt baseRefName author { login } mergedBy { login }
         reviews(first: 30) { nodes { submittedAt author { login __typename } } }
       }
     }
@@ -293,7 +294,7 @@ export class GitHubClient extends BaseIntegrationClient {
   }
 
   /**
-   * Pull requests merged in the last `days` days with their reviews (GraphQL nodes).
+   * Pull requests merged to the default branch in the last `days` days with their reviews (GraphQL nodes).
    * @param {Record<string, any>} options
    */
   async getMergedPrReviews({ days = 30, ...options } = {}) {
@@ -305,9 +306,9 @@ export class GitHubClient extends BaseIntegrationClient {
       const merged = [];
       for (let page = 0, after = null; page < REVIEW_MAX_PAGES; page += 1) {
         const res = await http.post('https://api.github.com/graphql', { query: MERGED_PR_REVIEWS, variables: { owner, repo, after } });
-        const found = res.data?.data?.repository?.pullRequests;
+        const { pullRequests: found, defaultBranchRef } = res.data?.data?.repository || {};
         if (!Array.isArray(found?.nodes)) throw new Error(res.data?.errors?.[0]?.message || 'Unexpected GitHub GraphQL response');
-        merged.push(...found.nodes.filter((p) => new Date(p.mergedAt).getTime() >= since));
+        merged.push(...found.nodes.filter((p) => new Date(p.mergedAt).getTime() >= since && p.baseRefName === defaultBranchRef?.name));
         const last = found.nodes[found.nodes.length - 1];
         if (!found.pageInfo?.hasNextPage || new Date(last.updatedAt).getTime() < since) return merged;
         after = found.pageInfo.endCursor;

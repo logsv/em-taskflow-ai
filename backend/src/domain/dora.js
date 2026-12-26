@@ -20,9 +20,9 @@ function deltaPct(current, previous) {
 
 /** Delivery figures beside the four DORA metrics. They have no DORA tier of their own. */
 const DELIVERY_METRICS = {
-  availability_slo: { column: 'availability_pct', suffix: '%', name: 'Operational Availability (SLO)', unit: '%', benchmark: 'Target ≥ 99.90%', description: 'Share of the last 30 days without an open incident (GitHub issues labelled "incident").' },
-  pr_cycle_time: { column: 'pr_review_hours', suffix: 'h', name: 'PR Review Cycle Time', unit: 'hours', benchmark: '< 8 Hours SLA', description: 'Time from opening a pull request to its first review by another person.' },
-  sprint_predictability: { column: null, name: 'Sprint Predictability & Velocity', unit: '%', benchmark: 'Target ≥ 85%', description: 'Committed vs completed points. Ask the Sprint capability for measured values.' },
+  availability_slo: { column: 'availability_pct', suffix: '%', name: 'Operational Availability (SLO)', unit: '%', benchmark: 'Target ≥ 99.90%', description: 'Share of the one-minute backend health checks of the last 30 days that passed.' },
+  pr_cycle_time: { column: 'pr_review_hours', suffix: 'h', name: 'PR Review Cycle Time', unit: 'hours', benchmark: '< 8 Hours SLA', description: 'Time from opening a pull request to its first review, or to its merge by the author or a team member.' },
+  sprint_predictability: { column: 'sprint_done_pct', suffix: '%', name: 'Sprint Predictability', unit: '%', benchmark: 'Target ≥ 85%', description: 'Share of sprint issues that are done. The note says which issues were counted.' },
   code_churn_rate: { column: 'code_churn_pct', suffix: '%', name: 'Code Churn / Rework Rate', unit: '%', benchmark: '< 10% Risk Limit', description: 'Share of merged lines that a later pull request removed or rewrote within 21 days.' },
 };
 
@@ -74,12 +74,12 @@ export function buildDoraResponse(snapshots = [], teamId = null) {
     mttr: { name: 'Mean Time to Recovery (MTTR)', unit: 'hours', benchmark: '< 2 Hours SLA', description: 'Time elapsed to restore healthy state after an incident', ...mttr },
   };
   for (const [key, { column, suffix, ...meta }] of Object.entries(DELIVERY_METRICS)) {
-    const v = column ? num(latest?.[column]) : null;
+    const v = num(latest?.[column]);
     metrics[key] = { ...meta, value: v === null ? null : `${v}${suffix}`, numeric: v, status: v === null ? 'NOT_MEASURED' : 'MEASURED', tier: null, trend: null };
   }
-  // Why a figure is missing, when the source said.
+  // What a figure is based on, or why it is missing.
   for (const [key, note] of Object.entries(latest?.notes || {})) {
-    if (metrics[key] && metrics[key].value === null) metrics[key].note = note;
+    if (metrics[key] && note) metrics[key].note = note;
   }
 
   return {
@@ -117,7 +117,8 @@ export function doraResponseFromAudit(run, teamId = null) {
       availability_pct: d.availabilityPct,
       pr_review_hours: d.prReviewHours,
       code_churn_pct: d.codeChurnPct,
-      notes: d.notes,
+      sprint_done_pct: run.sprintOkrSummary?.sprintDonePct,
+      notes: { ...d.notes, sprint_predictability: run.sprintOkrSummary?.sprintDoneNote },
       created_at: run.createdAt,
     }], teamId),
     data_availability: 'audit',
