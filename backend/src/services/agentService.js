@@ -18,9 +18,12 @@ import { swallow, recordHandledError } from '../core/safe.js';
 import { classifyError } from '../core/errors.js';
 import { buildAttachmentContext } from './attachmentContext.js';
 import { threadContextFor, standaloneSearchQuery } from './threadContext.js';
+import {
+  asksDocumentLibrary, attachmentPlan, documentsNamedBy, isOverviewQuestion, mentionsDocument, threadAttachmentUse,
+} from './documentFollowUp.js';
 import { findEngineerName } from './preRouterRewriter.js';
 import { whichEngineerQuestion } from '../agent/baseAgent.js';
-import { DIRECT_ANSWER_PROMPT } from "../agent/prompts.js";
+import { DIRECT_ANSWER_PROMPT, EARLIER_ATTACHMENT_PROMPT } from "../agent/prompts.js";
 
 const VALID_DOMAINS = new Set([
   "dora", "delivery", "sbi", "people", "sprint", "retro", "roadmap", "okr", "sop", "critic",
@@ -206,6 +209,9 @@ export class LangGraphAgentService {
         bypassConfidenceCheck = true;
         options.entities = { ...(options.entities || {}), engineer: resumed.engineer };
         decision.reasons.push("resumed_pending_request");
+      } else if ((result = await this.resumePendingDocument(userQuery, decision, options))) {
+        queryToRun = options.pendingRequest.query;
+        routingPlan = options.pendingRequest.routingPlan;
       } else if (options.threadId) {
         const isConfirmation = ["yes", "yeah", "sure", "ok", "yep", "confirm", "proceed", "go ahead", "y"].includes(userQuery.toLowerCase().trim());
         if (isConfirmation) {
@@ -247,24 +253,42 @@ export class LangGraphAgentService {
       this.runtimeMetrics.routerQueries += 1;
       
       if (resumed?.unknownName) routingPlan = options.pendingRequest.routingPlan;
+      // The file attached earlier in this chat, when this message brings no file of its own.
+      const threadFile = toArray(options.attachments).length === 0 ? options.threadAttachment : null;
+      if (!routingPlan && threadAttachmentUse(queryToRun, null, threadFile) === "use") {
+        routingPlan = attachmentPlan(threadFile.filename, "Overview question about the file attached in this chat");
+      }
       if (!routingPlan) {
         routingPlan = await this.routeQueryPlan(queryToRun, runtime.mode, options);
       }
+      const lowConfidence = !bypassConfidenceCheck && routingPlan.confidence < (routerRuntime.lowConfidenceThreshold ?? 0.45);
+      const fileUse = resumed || result || bypassConfidenceCheck ? null : threadAttachmentUse(queryToRun, routingPlan, threadFile, lowConfidence);
+      if (fileUse === "use") {
+        routingPlan = attachmentPlan(threadFile.filename, "Follow-up about the file attached in this chat");
+      }
       decision.routingPlan = routingPlan;
+      if (!result && !fileUse && !resumed) {
+        const unsure = lowConfidence || toArray(options.pendingRequest?.missing).includes("document");
+        result = await this.answerFromLibraryDocument(queryToRun, routingPlan, unsure, decision, options);
+      }
 
-      if (resumed?.unknownName) {
+      if (result) {
+        // Already answered from one document, or asked which one is meant.
+      } else if (resumed?.unknownName) {
         // The reply named someone the database does not have: ask again and keep the question open.
         decision.selectedPath = "clarification";
         decision.needsClarification = true;
         decision.pendingRequest = options.pendingRequest;
         result = { answer: await whichEngineerQuestion(resumed.unknownName), sources: [] };
-      } else if (!bypassConfidenceCheck && routingPlan.confidence < (routerRuntime.lowConfidenceThreshold ?? 0.45)) {
+      } else if (lowConfidence && fileUse !== "use") {
         result = await this.answerFromDocuments(queryToRun, routingPlan, decision, options);
         if (!result) {
           this.runtimeMetrics.lowConfidenceClarifications += 1;
           decision.selectedPath = "clarification";
           decision.needsClarification = true;
-          result = this.buildClarificationResult(queryToRun, routingPlan);
+          result = this.buildClarificationResult(queryToRun, routingPlan, fileUse === "ask" ? threadFile.filename : null);
+          // "Yes" re-runs the question with the plan saved here.
+          if (fileUse === "ask") decision.routingPlan = attachmentPlan(threadFile.filename, "Confirmed question about the file attached in this chat");
         }
       } else {
         result = await this.runEnforcedPolicy(queryToRun, routingPlan, decision, options);
@@ -370,6 +394,66 @@ export class LangGraphAgentService {
     return this.verifiedRagResult(query, found, decision);
   }
 
+  /** Answer with the file attached earlier in this chat in the prompt. */
+  async answerFromThreadAttachment(query, decision, options) {
+    const { filename, content } = options.threadAttachment;
+    const direct = await this.runLlmExecutor(query, { ...options, attachments: [{ filename, content }], attachmentFromEarlierTurn: true });
+    decision.reasons.push("answered_from_thread_attachment");
+    this.recordEmptyAnswer(direct, decision);
+    return direct;
+  }
+
+  /** Why the model returned no text, saved with the message: the logs are gone after a rebuild. */
+  recordEmptyAnswer(direct, decision) {
+    if (!direct.emptyAnswer) return;
+    decision.reasons.push("empty_llm_answer");
+    decision.emptyAnswer = direct.emptyAnswer;
+  }
+
+  /**
+   * An overview question that names no subject ("five main pointers") cannot be matched by meaning.
+   * Answer it from the library's only document, or ask which one is meant. Null when it does not apply.
+   */
+  async answerFromLibraryDocument(query, routingPlan, lowConfidence, decision, options) {
+    if (!this.ragEnabled || options.includeRag === false || !isOverviewQuestion(query)) return null;
+    const domains = toArray(routingPlan?.domains);
+    if (domains.some((d) => d !== "rag") || ["ATTACHMENT_DIRECT", "CONTEXTUAL_SYNTHESIS", "DIRECT_LLM"].includes(routingPlan?.intent_type)) return null;
+    if (domains.length === 0 && !lowConfidence && !mentionsDocument(query)) return null;
+    const documents = await this.libraryDocuments();
+    if (documents.length === 0) return null;
+    if (documents.length === 1) return this.answerFromNamedDocument(query, documents[0].filename, decision, options);
+    decision.selectedPath = "clarification";
+    decision.needsClarification = true;
+    decision.pendingRequest = { query, routingPlan, missing: ["document"] };
+    const shown = documents.slice(0, 10).map((d) => `- ${d.filename}`).join("\n");
+    const more = documents.length > 10 ? `\n- and ${documents.length - 10} more in **Admin → Documents**` : "";
+    return { answer: `Which document do you mean? Reply with its name.\n\n${shown}${more}`, sources: [] };
+  }
+
+  /** The reply to "which document do you mean?": answers the original question from it, or null. */
+  async resumePendingDocument(reply, decision, options) {
+    const pending = options.pendingRequest;
+    if (!pending?.query || !toArray(pending.missing).includes("document") || !this.ragEnabled) return null;
+    const named = documentsNamedBy(reply, await this.libraryDocuments());
+    if (named.length !== 1) return null;
+    decision.reasons.push("resumed_pending_request");
+    return this.answerFromNamedDocument(pending.query, named[0].filename, decision, options);
+  }
+
+  async libraryDocuments() {
+    const documents = await ragService.listDocuments().catch(swallow("services.agentService.libraryDocuments", []));
+    return toArray(documents).filter((d) => d?.filename);
+  }
+
+  async answerFromNamedDocument(query, filename, decision, options) {
+    const found = await this.tryRag(`${query} (about the document "${filename}")`, "baseline", { ...options, metadataFilter: { filename } });
+    if (!found.sources?.length) return null;
+    decision.ragHit = true;
+    decision.selectedPath = "rag+llm";
+    decision.reasons.push("answered_from_named_document");
+    return this.verifiedRagResult(query, found, decision);
+  }
+
   async runEnforcedPolicy(query, routingPlan, decision, options = {}) {
     const fromDocuments = await this.answerFromDocuments(query, routingPlan, decision, options);
     if (fromDocuments) return fromDocuments;
@@ -377,8 +461,10 @@ export class LangGraphAgentService {
     if (routingPlan?.intent_type === "DIRECT_LLM" || routingPlan?.intent_type === "ATTACHMENT_DIRECT" || routingPlan?.intent_type === "CONTEXTUAL_SYNTHESIS" || (Array.isArray(routingPlan?.domains) && routingPlan.domains.length === 0 && !routingPlan.must_use_tools && !routingPlan.allow_rag)) {
       decision.selectedPath = routingPlan?.intent_type === "CONTEXTUAL_SYNTHESIS" ? "contextual-synthesis" : "direct-llm-fastpath";
       info({ module: "agentService", action: "fastPathExecution", selectedPath: decision.selectedPath, querySnippet: query.slice(0, 40) }, `Fast-path execution (${decision.selectedPath}) for query`);
+      const useThreadFile = routingPlan?.intent_type === "ATTACHMENT_DIRECT" && toArray(options.attachments).length === 0 && options.threadAttachment;
+      if (useThreadFile) return this.answerFromThreadAttachment(query, decision, options);
       const direct = await this.runLlmExecutor(query, options);
-      if (direct.emptyAnswer) decision.reasons.push("empty_llm_answer");
+      this.recordEmptyAnswer(direct, decision);
       return direct;
     }
 
@@ -427,12 +513,21 @@ export class LangGraphAgentService {
 
     if (isPureRagIntent) {
       if (this.ragEnabled) {
-        ragResult = await this.tryRag(standaloneSearchQuery(query, options.messages), decision.ragMode, options);
+        // With a file in this chat as the alternative, only closely related library passages count.
+        const chatFile = asksDocumentLibrary(query) ? null : options.threadAttachment;
+        ragResult = chatFile
+          ? await this.tryRag(standaloneSearchQuery(query, options.messages), "baseline", { ...options, minSimilarity: RELATED_PASSAGE_SIMILARITY })
+          : await this.tryRag(standaloneSearchQuery(query, options.messages), decision.ragMode, options);
         decision.ragHit = Array.isArray(ragResult?.sources) && ragResult.sources.length > 0;
         if (decision.ragHit) {
           decision.selectedPath = "rag+llm";
           info({ module: "agentService", action: "ragHit", sourceCount: ragResult.sources.length }, `RAG hit: returning ${ragResult.sources.length} document source(s)`);
           return this.verifiedRagResult(query, ragResult, decision);
+        }
+        if (chatFile && !ragResult?.error) {
+          decision.selectedPath = "direct-llm-fastpath";
+          decision.routingPlan = attachmentPlan(chatFile.filename, "Nothing related in the document library; used the file attached in this chat");
+          return this.answerFromThreadAttachment(query, decision, options);
         }
       }
       if (ragResult?.error || !this.ragEnabled) {
@@ -842,11 +937,14 @@ export class LangGraphAgentService {
     };
   }
 
-  buildClarificationResult(query, routingPlan) {
+  buildClarificationResult(query, routingPlan, filename = null) {
     const selected = toArray(routingPlan.domains);
     const domainText = selected.length > 0 ? selected.join(", ") : "workspace systems";
+    let answer = "I am not sure what you want me to look at. Which document, person, team or topic do you mean?";
+    if (filename) answer = `Is this about **${filename}**? Reply "yes" and I will answer from it, or tell me what you mean.`;
+    else if (selected.length > 0) answer = `I am not sure I understood. Do you want me to check ${domainText}? Reply "yes", or tell me what you mean.`;
     return {
-      answer: `I have low confidence (${routingPlan.confidence.toFixed(2)}) about routing this query. Should I proceed using: ${domainText}?`,
+      answer,
       sources: [],
       clarification: {
         required: true,
@@ -941,7 +1039,9 @@ export class LangGraphAgentService {
     // pasted it into the message, it is not added twice.
     const attachmentBlock = buildAttachmentContext(options.attachments, query);
     if (attachmentBlock) {
-      systemInstructions.push("Answer from the attached file content below when the question is about it. If the answer is not in the attachment, say so.");
+      systemInstructions.push(options.attachmentFromEarlierTurn
+        ? EARLIER_ATTACHMENT_PROMPT
+        : "Answer from the attached file content below when the question is about it. If the answer is not in the attachment, say so.");
     }
     inputMessages.push(new HM(attachmentBlock ? `${attachmentBlock}\n\n${query}` : query));
 
@@ -958,25 +1058,32 @@ export class LangGraphAgentService {
       return { response, raw, answer: raw.replace(/<think>[\s\S]*?(<\/think>|$)/gi, "").trim() };
     };
 
+    const emptyDetails = ({ response, raw }, messages) => ({
+      finishReason: response?.response_metadata?.finish_reason ?? response?.response_metadata?.done_reason ?? null,
+      rawChars: raw.length,
+      reasoningChars: String(response?.additional_kwargs?.reasoning_content || "").length,
+      promptChars: messages.reduce((sum, m) => sum + String(m.content || "").length, 0),
+    });
     let reply = await ask(finalMessages);
+    const attempts = [];
     if (!reply.answer) {
-      const meta = reply.response?.response_metadata || {};
+      attempts.push(emptyDetails(reply, finalMessages));
       warn({
         module: "agentService",
         action: "emptyLlmAnswer",
-        finishReason: meta.finish_reason ?? meta.done_reason ?? null,
-        rawChars: reply.raw.length,
-        reasoningChars: String(reply.response?.additional_kwargs?.reasoning_content || "").length,
+        ...attempts[0],
         contextChars: threadContext.length,
       }, "Model returned no answer text; retrying once without the conversation history");
-      reply = await ask([new SM(systemInstructions[0]), inputMessages[inputMessages.length - 1]]);
+      const retryMessages = [new SM(systemInstructions[0]), inputMessages[inputMessages.length - 1]];
+      reply = await ask(retryMessages);
+      if (!reply.answer) attempts.push(emptyDetails(reply, retryMessages));
     }
     if (!reply.answer) {
       recordHandledError("services.agentService.runLlmExecutor", new Error("EMPTY_LLM_ANSWER: no answer text after one retry without history"));
       return {
         answer: "I could not produce an answer to this question. Please rephrase it or ask it in a new chat.",
         sources: [],
-        emptyAnswer: true,
+        emptyAnswer: { attempts },
       };
     }
     return { answer: reply.answer, sources: [] };

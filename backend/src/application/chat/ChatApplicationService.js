@@ -5,6 +5,7 @@ import messageRepository from '../../persistence/message/MessageRepository.js';
 import preRouterRewriter from '../../services/preRouterRewriter.js';
 import episodicMemoryService from '../../services/episodicMemory.js';
 import sessionFactMatrixService, { SessionFactMatrixService } from '../../services/sessionFactMatrix.js';
+import { attachmentsToSave, latestThreadAttachment, pastedAttachmentName, withoutPastedDocument } from '../../services/documentFollowUp.js';
 import threadSummaryService, { ThreadSummaryService, ACTIVE_WINDOW_MESSAGES } from '../../services/threadSummary.js';
 import { estimateTokens } from '../../services/threadContext.js';
 import { DEFAULT_CHAT_CONTEXT_TOKENS } from '../../llm/models.js';
@@ -54,10 +55,10 @@ export class ChatApplicationService {
     }
     const q = String(message);
     const parsed = [];
-    const match = q.match(/\[Attachment:\s*([^\]]+)\]/i) || q.match(/# Document Executive Context:\s*([^\n]+)/i);
-    if (match) {
+    const filename = pastedAttachmentName(q);
+    if (filename) {
       parsed.push({
-        filename: match[1].trim(),
+        filename,
         content: q,
       });
     }
@@ -120,6 +121,7 @@ export class ChatApplicationService {
       entities: extractedEntities,
       pendingRequest,
       previousAnswer,
+      threadAttachment: latestThreadAttachment(existingMessages),
     });
 
     const decision = result.meta?.decision || {};
@@ -137,6 +139,7 @@ export class ChatApplicationService {
         }))
       : [];
 
+    const savedAttachments = attachmentsToSave(normalizedAttachments, query);
     const userMessageInput = {
       threadId: ensuredThread.id,
       role: 'user',
@@ -144,7 +147,7 @@ export class ChatApplicationService {
       strategy: decision.selectedPath || null,
       executorPath: decision.selectedPath || null,
       traceId: result.meta?.traceId || null,
-      metadata: decision,
+      metadata: savedAttachments.length > 0 ? { ...decision, attachments: savedAttachments } : decision,
     };
     const assistantMessageInput = (userMessageId) => ({
       threadId: ensuredThread.id,
@@ -381,7 +384,7 @@ export function optimizeChatHistory(messages = [], maxActiveTurns = 8, maxBudget
       return { ...m, content: condensed };
     }
     if (m.role === 'user' && typeof m.content === 'string') {
-      const sanitized = sanitizeMessagePayload(m.content);
+      const sanitized = withoutPastedDocument(sanitizeMessagePayload(m.content));
       return { ...m, content: sanitized };
     }
     return m;
