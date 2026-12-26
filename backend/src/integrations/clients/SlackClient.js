@@ -8,6 +8,19 @@ import { BaseIntegrationClient } from './BaseIntegrationClient.js';
 import settingsService from '../../services/settingsService.js';
 import { swallow, recordHandledError } from '../../core/safe.js';
 
+const CHANNEL_ID_RE = /^[CG][A-Z0-9]{8,}$/;
+const MAX_CHANNEL_PAGES = 10;
+
+/** Slack answers a refused call with HTTP 200 and { ok: false, error }. */
+export class SlackApiError extends Error {
+  constructor(data) {
+    super(data?.error || 'unknown_error');
+    this.name = 'SlackApiError';
+    this.slackError = data?.error || 'unknown_error';
+    this.neededScope = data?.needed || null;
+  }
+}
+
 export class SlackClient extends BaseIntegrationClient {
   constructor() {
     super('slack', 5000);
@@ -141,6 +154,50 @@ export class SlackClient extends BaseIntegrationClient {
       });
       return res.data;
     }, { channel: targetChannel });
+  }
+
+  /**
+   * The ID of a channel given by name ("#engineering-retro") or ID. Reading messages needs the ID.
+   * Throws SlackApiError 'channel_not_found' when the bot cannot see a channel of that name.
+   * @param {string} channel
+   */
+  async resolveChannelId(channel, options = {}) {
+    const wanted = String(channel || '').trim();
+    if (CHANNEL_ID_RE.test(wanted)) return wanted;
+    const name = wanted.replace(/^#/, '').toLowerCase();
+    const { authHeader } = this.getCredentials(options);
+
+    let cursor = '';
+    for (let page = 0; page < MAX_CHANNEL_PAGES; page += 1) {
+      const res = await this.get('https://slack.com/api/conversations.list', {
+        headers: { Authorization: authHeader },
+        params: { types: 'public_channel,private_channel', exclude_archived: true, limit: 200, ...(cursor ? { cursor } : {}) },
+      });
+      if (!res.data?.ok) throw new SlackApiError(res.data);
+      const match = (res.data.channels || []).find((c) => c.name === name);
+      if (match) return match.id;
+      cursor = res.data.response_metadata?.next_cursor || '';
+      if (!cursor) break;
+    }
+    throw new SlackApiError({ error: 'channel_not_found' });
+  }
+
+  /**
+   * Latest messages of a channel, newest first.
+   * @param {string} channel name or ID
+   * @param {{ limit?: number, oldest?: string }} options
+   */
+  async getChannelMessages(channel, options = {}) {
+    const { authHeader } = this.getCredentials(options);
+    return this.execute('getChannelMessages', async () => {
+      const id = await this.resolveChannelId(channel, options);
+      const res = await this.get('https://slack.com/api/conversations.history', {
+        headers: { Authorization: authHeader },
+        params: { channel: id, limit: options.limit || 10, ...(options.oldest ? { oldest: options.oldest } : {}) },
+      });
+      if (!res.data?.ok) throw new SlackApiError(res.data);
+      return res.data.messages || [];
+    }, { channel });
   }
 
   /**
