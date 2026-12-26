@@ -3,7 +3,9 @@ import identityService from '../../src/services/identityService.js';
 import githubClient from '../../src/integrations/clients/GitHubClient.js';
 import jiraClient from '../../src/integrations/clients/JiraClient.js';
 import { googleCalendarClient } from '../../src/integrations/clients/GoogleCalendarClient.js';
-import { closablePrefixes, harvestDoraAndDeliveryActivity, harvestPeopleAndCadenceActivity, harvestSprintAndOkrActivity, synthesizeAuditAndActionItemsActivity } from '../../src/temporal/activities.js';
+import { HEALTH_HISTORY_KEY } from '../../src/cache/healthHistory.js';
+import { setToolResultCacheClientForTests } from '../../src/cache/toolResultCache.js';
+import { checkBackendHealthActivity, closablePrefixes, harvestDoraAndDeliveryActivity, harvestPeopleAndCadenceActivity, harvestSprintAndOkrActivity, synthesizeAuditAndActionItemsActivity } from '../../src/temporal/activities.js';
 
 const ago = (days) => new Date(Date.now() - days * 86400000).toISOString();
 
@@ -19,6 +21,8 @@ describe('Audit reads live delivery data', () => {
     spyOn(githubClient, 'getIncidents').and.resolveTo(null);
     spyOn(githubClient, 'getMergedPrReviews').and.resolveTo([]);
     spyOn(githubClient, 'getPullRequestDiffs').and.resolveTo([]);
+    spyOn(jiraClient, 'getIncidents').and.resolveTo([]);
+    spyOn(databaseService, 'getTeamMembers').and.resolveTo([{ githubUsername: 'Kim' }]);
     spyOn(jiraClient, 'isReadable').and.resolveTo(true);
     search = spyOn(jiraClient, 'searchJql').and.callFake(async (jql) => {
       const issues = /Flagged/.test(jql) ? [] : [ticket('SCRUM-1', { duedate: ago(5).slice(0, 10) }), ticket('SCRUM-2', { status: { name: 'Blocked', statusCategory: { key: 'indeterminate' } } }), ticket('SCRUM-3')];
@@ -46,29 +50,69 @@ describe('Audit reads live delivery data', () => {
     expect(options.closeUnfoundPrefixes).toEqual(['act_pr_', 'act_jira_']);
   });
 
-  it('measures incidents, reviews and churn, each failing on its own with a reason', async () => {
-    githubClient.getIncidents.and.resolveTo([{ created_at: ago(3), closed_at: ago(1.5) }]);
-    githubClient.getMergedPrReviews.and.rejectWith(new Error('502'));
-    githubClient.getPullRequestDiffs.and.resolveTo([
-      { merged_at: ago(5), files: [{ filename: 'a.js', patch: '+first line\n+second line' }] },
-      { merged_at: ago(2), files: [{ filename: 'a.js', patch: '-first line' }] },
-    ]);
-    const { doraSummary } = await harvestDoraAndDeliveryActivity({});
-    expect(doraSummary).toEqual(jasmine.objectContaining({ measured: true, mttrHours: 36, availabilityPct: 95, codeChurnPct: 50, prReviewHours: null }));
-    expect(doraSummary.notes).toEqual({ pr_cycle_time: 'GitHub reviews could not be read.' });
+  describe('with health checks in Redis', () => {
+    let entries;
+    beforeEach(() => {
+      entries = new Map();
+      setToolResultCacheClientForTests({ get: async (k) => entries.get(k) ?? null, set: async (k, v) => { entries.set(k, v); } });
+    });
+    afterEach(() => setToolResultCacheClientForTests(undefined));
+
+    it('measures incidents from GitHub and Jira, availability, reviews and churn', async () => {
+      entries.set(HEALTH_HISTORY_KEY, JSON.stringify({ days: { [ago(0).slice(0, 10)]: { up: 99, down: 1 } }, outages: [], lastAt: ago(0) }));
+      githubClient.getIncidents.and.resolveTo([{ created_at: ago(3), closed_at: ago(1.5) }]);
+      jiraClient.getIncidents.and.resolveTo([{ fields: { created: ago(9), resolutiondate: ago(8.5) } }, { fields: { created: ago(9) } }]);
+      githubClient.getMergedPrReviews.and.resolveTo([{ createdAt: ago(2), mergedAt: ago(1), author: { login: 'sam' }, mergedBy: { login: 'kim' }, reviews: { nodes: [] } }]);
+      githubClient.getPullRequestDiffs.and.resolveTo([
+        { merged_at: ago(5), files: [{ filename: 'a.js', patch: '+first line\n+second line' }] },
+        { merged_at: ago(2), files: [{ filename: 'a.js', patch: '-first line' }] },
+      ]);
+      const { doraSummary } = await harvestDoraAndDeliveryActivity({});
+      expect(doraSummary).toEqual(jasmine.objectContaining({ mttrHours: 24, availabilityPct: 99, codeChurnPct: 50, prReviewHours: 24 }));
+      expect(doraSummary.notes.pr_cycle_time).toBe('1 of 1 PRs had no review: time to merge is used.');
+      expect(doraSummary.notes.availability_slo).toContain('1.7 hours checked');
+    });
+
+    it('records a failed health check only when the retry fails too', async () => {
+      const answers = [{ ok: false }, { ok: true }, { ok: false }, { ok: false }];
+      const fetchImpl = async () => answers.shift();
+      expect((await checkBackendHealthActivity({ fetchImpl, retryMs: 0 })).up).toBeTrue();
+      expect((await checkBackendHealthActivity({ fetchImpl, retryMs: 0 })).up).toBeFalse();
+      const [day] = Object.values(JSON.parse(entries.get(HEALTH_HISTORY_KEY)).days);
+      expect(day).toEqual({ up: 1, down: 1 });
+    });
   });
 
-  it('reads sprint pacing from open sprints, and never from a partial list', async () => {
+  it('says which source failed, and keeps the other figures', async () => {
+    jiraClient.getIncidents.and.rejectWith(new Error('502'));
+    githubClient.getMergedPrReviews.and.rejectWith(new Error('502'));
+    const { doraSummary } = await harvestDoraAndDeliveryActivity({});
+    expect(doraSummary.leadTimeHours).toBe(24);
+    expect(doraSummary.prReviewHours).toBeNull();
+    expect(doraSummary.notes).toEqual(jasmine.objectContaining({ mttr: 'Incidents could not be read from Jira.', pr_cycle_time: 'GitHub reviews could not be read.' }));
+  });
+
+  it('uses the open sprint, else all issues, and never a partial list', async () => {
     const issue = (key) => ({ fields: { status: { statusCategory: { key } } } });
     const issues = [issue('done'), issue('new'), issue('indeterminate'), issue('new')];
-    search.and.resolveTo({ issues, total: 4, isLast: true });
-    const res = await harvestSprintAndOkrActivity({});
-    expect(res.sprintPacingPct).toBe(25);
+    const jira = (byJql, isLast = true) => search.and.callFake(async (jql) => {
+      const found = Object.entries(byJql).find(([part]) => jql.includes(part))?.[1] || [];
+      return { issues: found, total: found.length, isLast };
+    });
+    jira({ openSprints: issues, created: issues });
+    let res = await harvestSprintAndOkrActivity({});
+    expect([res.sprintPacingPct, res.sprintDonePct]).toEqual([25, 25]);
+    expect(res.sprintDoneNote).toContain('1 of 4 issues in the open sprint');
     expect(closablePrefixes({ sprintOkr: res })).toEqual([]);
-    search.and.resolveTo({ issues, total: 4, isLast: null });
-    expect((await harvestSprintAndOkrActivity({})).sprintPacingPct).toBeNull();
-    search.and.resolveTo({ issues: [], total: 0, isLast: true });
-    expect((await harvestSprintAndOkrActivity({})).note).toBe('No issues in an open Jira sprint.');
+
+    jira({ created: issues });
+    res = await harvestSprintAndOkrActivity({});
+    expect([res.sprintPacingPct, res.sprintDonePct]).toEqual([null, 25]); // never posted as sprint pacing
+    expect(res.sprintDoneNote).toContain('not a sprint');
+
+    jira({ openSprints: issues, created: issues }, null);
+    res = await harvestSprintAndOkrActivity({});
+    expect([res.sprintPacingPct, res.sprintDonePct]).toEqual([null, null]);
   });
 
   it('closes no Jira finding when Jira is not connected or was only partly read', async () => {

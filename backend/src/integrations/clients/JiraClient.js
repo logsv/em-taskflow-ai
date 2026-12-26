@@ -171,7 +171,7 @@ export class JiraClient extends BaseIntegrationClient {
       const params = {
         jql: effectiveJql,
         maxResults: options.maxResults || 20,
-        fields: 'summary,status,assignee,priority,issuetype,created,updated,duedate,issuelinks,description',
+        fields: 'summary,status,assignee,priority,issuetype,created,updated,duedate,issuelinks,resolutiondate,description',
       };
       let data;
       try {
@@ -219,6 +219,20 @@ export class JiraClient extends BaseIntegrationClient {
       // Jira Server sends a total and no isLast; null means that the source did not say.
       complete: !more && (found.isLast === true || (found.isLast === undefined && Number.isFinite(found.total))),
     };
+  }
+
+  /**
+   * Issues of type or label "incident" that are open or were closed in the last `days` days.
+   * @param {{ days?: number }} options
+   */
+  async getIncidents({ days = 30 } = {}) {
+    const find = (kind) => this.searchJql(`(${kind}) AND (statusCategory != Done OR statusCategoryChangedDate >= -${days}d)`, { maxResults: 100 });
+    // A site without the Incident issue type rejects a query that names it (400).
+    const found = await find('issuetype = Incident OR labels = incident').catch((err) => {
+      if (err.response?.status !== 400) throw err;
+      return find('labels = incident');
+    });
+    return found.issues;
   }
 
   /**

@@ -120,7 +120,7 @@ export class RemoteMcpClient extends BaseIntegrationClient {
       cloudId,
       jql,
       maxResults,
-      fields: ['summary', 'status', 'assignee', 'priority', 'issuetype', 'created', 'updated', 'duedate', 'issuelinks'],
+      fields: ['summary', 'status', 'assignee', 'priority', 'issuetype', 'created', 'updated', 'duedate', 'resolutiondate', 'issuelinks'],
     });
     if (!Array.isArray(res?.issues)) throw new Error('Unexpected Jira MCP search response');
     const counted = Number.isFinite(res.total);
