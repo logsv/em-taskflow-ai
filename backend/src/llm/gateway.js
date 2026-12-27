@@ -19,8 +19,10 @@ import Bottleneck from 'bottleneck';
 import { z } from 'zod/v4';
 import { getLlmConfig, getLlmGatewayConfig } from '../config.js';
 import { resolveOllamaBaseUrl } from './index.js';
+import { DEFAULT_CHAT_CONTEXT_TOKENS } from './models.js';
 import { AppError, classifyError } from '../core/errors.js';
 import { incCounter } from '../core/metrics.js';
+import { recordHandledError } from '../core/safe.js';
 import { info, warn } from '../utils/logger.js';
 import { traced } from '../utils/tracer.js';
 import { usedPrompt } from '../agent/prompts.js';
@@ -93,7 +95,7 @@ async function callOllama({ model, messages, jsonSchema, think, temperature, max
     stream: false,
     think,
     ...(jsonSchema ? { format: jsonSchema } : {}),
-    options: { temperature, ...(maxTokens ? { num_predict: maxTokens } : {}) },
+    options: { temperature, num_ctx: DEFAULT_CHAT_CONTEXT_TOKENS, ...(maxTokens ? { num_predict: maxTokens } : {}) },
   }, { timeoutMs });
   return { content: data?.message?.content ?? '', usage: { promptTokens: data?.prompt_eval_count, completionTokens: data?.eval_count } };
 }
@@ -108,6 +110,14 @@ async function callOpenAICompatible({ provider, model, messages, jsonSchema, tem
     ...(jsonSchema ? { response_format: { type: 'json_schema', json_schema: { name: 'response', schema: jsonSchema, strict: true } } } : {}),
   }, { timeoutMs, headers: { Authorization: `Bearer ${cfg.apiKey}` } });
   return { content: data?.choices?.[0]?.message?.content ?? '', usage: data?.usage || {} };
+}
+
+/** Count the tokens the provider reported. A provider that reports none adds nothing. */
+function countTokens(task, usage = {}) {
+  const prompt = usage.promptTokens ?? usage.prompt_tokens;
+  const completion = usage.completionTokens ?? usage.completion_tokens;
+  if (Number.isFinite(prompt)) incCounter('llm_prompt_tokens_total', { task }, prompt, 'Prompt tokens by task, as the provider reported them');
+  if (Number.isFinite(completion)) incCounter('llm_completion_tokens_total', { task }, completion, 'Completion tokens by task, as the provider reported them');
 }
 
 function parseStructured(content, schema) {
@@ -175,6 +185,7 @@ export async function llmCall({ task, messages, schema = null, temperature, maxT
       })));
       incCounter('llm_calls_total', { task, provider: route.provider, outcome: 'ok' }, 1, 'LLM calls by task and outcome');
       incCounter('llm_call_ms_total', { task }, Date.now() - started, 'Total LLM call time in ms');
+      countTokens(task, out.usage);
       return out;
     } catch (err) {
       incCounter('llm_calls_total', { task, provider: route.provider, outcome: 'error' }, 1, 'LLM calls by task and outcome');
@@ -211,6 +222,18 @@ export async function llmCall({ task, messages, schema = null, temperature, maxT
   throw new AppError('LLM_INVALID_OUTPUT', undefined, { details: { task, error: secondParse.error } });
 }
 
+/**
+ * The warm-up sends no window, so the model is loaded with the one the agents get. A smaller one
+ * than the prompt budgets assume makes Ollama cut the start of long prompts without an error.
+ */
+async function warnOnSmallWindow(model) {
+  const res = await fetch(`${ollamaBaseUrl()}/api/ps`, { signal: AbortSignal.timeout(5000) });
+  const loaded = res.ok ? (await res.json()).models?.find((m) => m.name === model) : null;
+  if (!loaded?.context_length || loaded.context_length >= DEFAULT_CHAT_CONTEXT_TOKENS) return;
+  warn({ module: 'llmGateway', action: 'warmUp', model, window: loaded.context_length, expected: DEFAULT_CHAT_CONTEXT_TOKENS },
+    `${model} runs with a ${loaded.context_length}-token window, but the app needs ${DEFAULT_CHAT_CONTEXT_TOKENS}. Run scripts/setup-ollama-models.sh`);
+}
+
 /** Load the chat model into memory at startup so the first request is not slow. Never throws. */
 export async function warmUpModel() {
   const route = resolveTaskRoute('compose');
@@ -218,6 +241,7 @@ export async function warmUpModel() {
   try {
     await postJson(`${ollamaBaseUrl()}/api/generate`, { model: route.model, keep_alive: '30m' }, { timeoutMs: 120000 });
     info({ module: 'llmGateway', action: 'warmUp', model: route.model }, `Model ${route.model} loaded`);
+    await warnOnSmallWindow(route.model).catch((err) => recordHandledError('llm.gateway.warnOnSmallWindow', err));
     return { loaded: true, model: route.model };
   } catch (err) {
     warn({ module: 'llmGateway', action: 'warmUp', model: route.model, err: err.message }, `Could not pre-load ${route.model}`);

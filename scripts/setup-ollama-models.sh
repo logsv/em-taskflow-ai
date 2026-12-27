@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Set up local Ollama models for EM TaskFlow AI on the Mac mini (M4, 16 GB).
 #
-#   1. Pulls the models the app needs: qwen3:8b (chat) and nomic-embed-text (embeddings).
+#   1. Pulls the models the app needs: qwen3:8b (chat) and nomic-embed-text (embeddings),
+#      and stores the app's context window in the chat model.
 #   2. Removes every other local Ollama model (asks first; --yes skips the prompt).
 #   3. Applies the 16 GB Ollama settings (macOS app: via launchctl).
 #   4. Points backend/.env at the new chat model.
@@ -21,6 +22,7 @@ EMBED_MODEL="${RAG_EMBEDDING_MODEL:-nomic-embed-text}"
 OLLAMA_URL="${OLLAMA_HOST_URL:-http://localhost:11434}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="$REPO_ROOT/backend/.env"
+CONTEXT_TOKENS="$(sed -n 's/^export const DEFAULT_CHAT_CONTEXT_TOKENS = \([0-9][0-9]*\);.*/\1/p' "$REPO_ROOT/backend/src/llm/models.js")"
 
 ASSUME_YES=false
 DRY_RUN=false
@@ -28,7 +30,7 @@ for arg in "$@"; do
   case "$arg" in
     --yes|-y) ASSUME_YES=true ;;
     --dry-run) DRY_RUN=true ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
     *) echo "Unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -57,6 +59,14 @@ if [ -n "$FREE_KB" ] && [ "$FREE_KB" -lt $((12 * 1024 * 1024)) ]; then
 fi
 run ollama pull "$CHAT_MODEL" || die "Failed to pull $CHAT_MODEL. No models were removed."
 run ollama pull "$EMBED_MODEL" || die "Failed to pull $EMBED_MODEL. No models were removed."
+
+# Stored in the model, not in Ollama's settings: it survives a reboot, and it also reaches the
+# agents, whose /v1 API cannot set a window per request. The weights are shared, not copied.
+[ -n "$CONTEXT_TOKENS" ] || die "DEFAULT_CHAT_CONTEXT_TOKENS not found in backend/src/llm/models.js."
+log "Setting the context window of $CHAT_MODEL to $CONTEXT_TOKENS tokens"
+run curl -fsS -m 120 -o /dev/null "$OLLAMA_URL/api/create" \
+  -d "{\"model\":\"$CHAT_MODEL\",\"from\":\"$CHAT_MODEL\",\"parameters\":{\"num_ctx\":$CONTEXT_TOKENS},\"stream\":false}" \
+  || die "Could not set the context window. No models were removed."
 
 # ---------------------------------------------------------------------------
 # 2. Remove every other local model
@@ -93,8 +103,7 @@ OLLAMA_SETTINGS="OLLAMA_NUM_PARALLEL=1
 OLLAMA_MAX_LOADED_MODELS=2
 OLLAMA_FLASH_ATTENTION=1
 OLLAMA_KV_CACHE_TYPE=q8_0
-OLLAMA_KEEP_ALIVE=30m
-OLLAMA_CONTEXT_LENGTH=8192"
+OLLAMA_KEEP_ALIVE=30m"
 if [ "$(uname -s)" = "Darwin" ]; then
   while IFS='=' read -r k v; do
     run launchctl setenv "$k" "$v"

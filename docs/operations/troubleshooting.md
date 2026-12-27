@@ -13,6 +13,11 @@ Common issues, empirical diagnostics, and resolution steps for operators and dev
   2. If inside Docker, verify `OLLAMA_BASE_URL=http://host.docker.internal:11434` and `extra_hosts` is configured in `docker-compose.yml`.
   3. Ensure required models are pulled: `ollama pull qwen3:8b && ollama pull nomic-embed-text`.
 
+### 1b. Answers Miss the Start of a Long Question or Its Data
+- **Symptom**: the backend log says the model "runs with a 4096-token window, but the app needs 8192".
+- **Cause**: `ollama pull` resets the window stored in the model. Ollama then cuts the start of long prompts without an error.
+- **Fix**: set it again: `curl http://localhost:11434/api/create -d '{"model":"qwen3:8b","from":"qwen3:8b","parameters":{"num_ctx":8192}}'`.
+
 ### 2. Database Connection or Port Conflicts
 - **Symptom**: `database "taskflow_ai" does not exist` or `port 5432 already in use`.
 - **Fix**:

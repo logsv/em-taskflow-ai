@@ -3,7 +3,7 @@
  *
  * No agent receives the thread's messages as they are. Each flow gets a short context block, placed
  * before the question, holding only what that flow uses, within its own token limit. The local
- * model's window is 4096 tokens for prompt and answer together, and Ollama silently cuts the start
+ * model's window (llm/models.js) holds prompt and answer together, and Ollama silently cuts the start
  * of a prompt that does not fit, so an oversized context loses the instructions or the evidence.
  */
 

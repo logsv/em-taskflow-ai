@@ -3896,5 +3896,245 @@
     "success_criteria_gates": {
       "min_domain_precision": 1.0
     }
+  },
+  {
+    "eval_id": "EVAL-STEPS-001",
+    "user_query": "Find the payments launch meeting on my calendar, then find its notes page in Notion.",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "calendar",
+      "notion"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "calendar_read"
+      },
+      {
+        "tool_name": "notion_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1.0
+    }
+  },
+  {
+    "eval_id": "EVAL-STEPS-002",
+    "user_query": "Find the Slack message about the deploy freeze, then open the Jira ticket it mentions.",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "slack",
+      "jira"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "slack_read"
+      },
+      {
+        "tool_name": "jira_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1.0
+    }
+  },
+  {
+    "eval_id": "EVAL-STEPS-003",
+    "user_query": "Open Jira ticket ENG-104, then show the GitHub pull request linked to it.",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "jira",
+      "github"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "jira_read"
+      },
+      {
+        "tool_name": "github_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1.0
+    }
+  },
+  {
+    "eval_id": "EVAL-STEPS-004",
+    "user_query": "Find the launch checklist page in Notion, then show the Jira tickets it lists.",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "notion",
+      "jira"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "notion_read"
+      },
+      {
+        "tool_name": "jira_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1.0
+    }
+  },
+  {
+    "eval_id": "EVAL-STEPS-005",
+    "user_query": "Show GitHub issue #12, then search Slack for what the team said about it.",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "github",
+      "slack"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "github_read"
+      },
+      {
+        "tool_name": "slack_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1.0
+    }
+  },
+  {
+    "eval_id": "EVAL-FOLLOWUP-001",
+    "user_query": "Which of those are overdue?",
+    "domain_category": "multi_turn_context",
+    "conversation_history": [
+      {
+        "role": "user",
+        "content": "Show the open Jira tickets."
+      },
+      {
+        "role": "assistant",
+        "content": "There are 3 open Jira tickets: ENG-104 Fix login timeout, ENG-110 Update billing page and ENG-112 Add audit log."
+      }
+    ],
+    "expected_domains": [
+      "jira"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "jira_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1.0
+    }
+  },
+  {
+    "eval_id": "EVAL-FOLLOWUP-002",
+    "user_query": "Which of them are waiting for my review?",
+    "domain_category": "multi_turn_context",
+    "conversation_history": [
+      {
+        "role": "user",
+        "content": "List the open GitHub pull requests."
+      },
+      {
+        "role": "assistant",
+        "content": "There are 2 open pull requests: #131 Add retry to sync and #134 Update the login form."
+      }
+    ],
+    "expected_domains": [
+      "github"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "github_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1.0
+    }
+  },
+  {
+    "eval_id": "EVAL-FOLLOWUP-003",
+    "user_query": "And on Friday?",
+    "domain_category": "multi_turn_context",
+    "conversation_history": [
+      {
+        "role": "user",
+        "content": "What meetings do I have tomorrow?"
+      },
+      {
+        "role": "assistant",
+        "content": "You have 2 meetings tomorrow: Standup at 10:00 and Roadmap review at 15:00."
+      }
+    ],
+    "expected_domains": [
+      "calendar"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "calendar_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1.0
+    }
+  },
+  {
+    "eval_id": "EVAL-FOLLOWUP-004",
+    "user_query": "Which ones are due this week?",
+    "domain_category": "multi_turn_context",
+    "conversation_history": [
+      {
+        "role": "user",
+        "content": "What are my open todos in Notion?"
+      },
+      {
+        "role": "assistant",
+        "content": "You have 3 open todos in Notion: Draft the hiring plan, Review the budget and Book the offsite."
+      }
+    ],
+    "expected_domains": [
+      "notion"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "notion_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1.0
+    }
+  },
+  {
+    "eval_id": "EVAL-FOLLOWUP-005",
+    "user_query": "What meetings do I have tomorrow?",
+    "domain_category": "multi_turn_context",
+    "conversation_history": [
+      {
+        "role": "user",
+        "content": "Show the open Jira tickets."
+      },
+      {
+        "role": "assistant",
+        "content": "There are 3 open Jira tickets: ENG-104 Fix login timeout, ENG-110 Update billing page and ENG-112 Add audit log."
+      }
+    ],
+    "expected_domains": [
+      "calendar"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "calendar_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1.0
+    }
   }
 ]

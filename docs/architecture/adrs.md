@@ -152,3 +152,23 @@ This document records the foundational architectural decisions, rationale, and t
   3. There are no `setInterval` jobs and no host crons. `runWorkers.js` starts only the Temporal worker.
   4. When Temporal is not running, actions that start background work return `DEPENDENCY_UNAVAILABLE` (HTTP 503) with a message saying so. They never run the job another way.
 - **Consequences**: One place to see and change every schedule (Temporal UI, `temporal schedule list`). Without Temporal no background job runs, so local development needs `docker compose up -d temporal`.
+
+---
+
+## 📜 ADR-015: One 8,192-Token Context Window, Stored in the Chat Model
+- **Status**: Accepted
+- **Context**: The app sized its prompts for 4,096 tokens, Ollama's default. Ollama cuts the start of a longer prompt without an error: a test prompt of about 4,700 tokens lost its first line and got a wrong answer at 4,096, and a correct one at 8,192. The routing prompt alone uses about 2,700 tokens. The agents call Ollama's `/v1` API, which ignores a window sent with the request, and a request for a different window reloads the model (about 5 s).
+- **Measured** on 2026-12-27 (Mac mini M4, 16 GB, `qwen3:8b`, all 235 routing questions):
+
+  | | 4,096 | 8,192 |
+  |---|---|---|
+  | Correct routing | 92.3% | 92.3% (same 18 misses) |
+  | Median / p95 time per question | 6.9 s / 8.7 s | 6.9 s / 8.5 s |
+  | Average / largest prompt | 2,717 / 2,872 tokens | the same |
+  | Model memory after the run | 4.8 GB | 5.4 GB |
+
+- **Decision**:
+  1. The window is 8,192 tokens: `DEFAULT_CHAT_CONTEXT_TOKENS` in `backend/src/llm/models.js`. Prompt budgets are sized from it.
+  2. `scripts/setup-ollama-models.sh` stores it in the chat model (`num_ctx`), so it survives a restart and reaches the agents. The gateway sends the same value.
+  3. At startup the backend logs a warning when the loaded model has a smaller window.
+- **Consequences**: Longer prompts keep their start, for about 0.6 GB more memory (one reading was 1.1 GB). The evals measure routing only, not the quality or speed of answers written from longer prompts. `ollama pull` resets the window, so it must be set again after each pull.
