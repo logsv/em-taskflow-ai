@@ -86,7 +86,7 @@ This document records the foundational architectural decisions, rationale, and t
 - **Context**: Agent tools fell back to PostgreSQL snapshot tables (`github_issues`, `dora_snapshots`, `sprint_analytics`, `okr_tracker`) when a live call failed. Nothing in the app kept most of them current, so answers could show old data as if it were today's.
 - **Decision**:
   1. Agent tools read Jira, Notion, GitHub, Google Calendar and Slack live (`safeExecuteMCPTool` / integration clients).
-  2. The tool harness saves every usable live result in Redis (`backend/src/cache/toolResultCache.js`, key = tool + source + arguments) for at most 300 seconds, and serves it only when the next live call fails. The answer states when that result was cached.
+  2. The tool harness saves every usable live result in Redis (`backend/src/cache/toolResultCache.js`, key = tool + source + arguments) for 300 seconds, and serves it only when the next live call fails. (Full Jira and Notion record sets use the copy first: ADR-016.) The answer states when that result was cached.
   3. With no live answer and no cached result, a source reports "unavailable". `dbCacheFallback` may only return local app state (team roster, saved SBI feedback, built-in baseline) or that marker, never a snapshot table.
   4. No app code writes or reads the snapshot tables. GitHub issue sync is turned off, and `/api/v1/em/{sprints,okrs}` answer "not stored". The tables stay in place (no `DROP`); removing them is a separate, agreed migration.
   5. PostgreSQL keeps app state only: settings, sessions and threads, team roster, SBI records, action items, audit runs, OAuth connections.
@@ -172,3 +172,16 @@ This document records the foundational architectural decisions, rationale, and t
   2. `scripts/setup-ollama-models.sh` stores it in the chat model (`num_ctx`), so it survives a restart and reaches the agents. The gateway sends the same value.
   3. At startup the backend logs a warning when the loaded model has a smaller window.
 - **Consequences**: Longer prompts keep their start, for about 0.6 GB more memory (one reading was 1.1 GB). The evals measure routing only, not the quality or speed of answers written from longer prompts. `ollama pull` resets the window, so it must be set again after each pull.
+
+---
+
+## 📜 ADR-016: Full Jira and Notion Results Are Kept Outside the Prompt
+- **Status**: Accepted
+- **Context**: Correct answers need every matching record, but the local model has an 8,192-token window (ADR-015) and counts badly. Reading again for each follow-up question costs API calls and can give different counts within one chat.
+- **Decision**:
+  1. Code reads every matching record, up to 1,000, and keeps the set in Redis for 300 seconds (`backend/src/cache/recordStore.js`). The time is fixed; no setting changes it.
+  2. Within those 5 minutes the kept set is used before a live read. This changes ADR-010 for these sets only. Each result carries the time the source was read.
+  3. The model gets exact counts and at most 50 records through `queryRecords`, which has fixed options. Code filters, groups, counts and sorts.
+  4. A set says when it is partial and why. A read that broke off is not kept. A failed read is an error, never an empty set. Without Redis, every call reads live.
+  5. Before the app proposes an action on a record, it reads that record live.
+- **Consequences**: Fewer API calls, the same counts across follow-up questions, and a prompt that does not grow with the number of records. A change made in the last 5 minutes can be missing from an answer, which is why the read time is shown.

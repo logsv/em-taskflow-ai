@@ -27,19 +27,14 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 describe('toolResultCache (Redis copy of live tool results, ADR-010)', () => {
   let redis;
-  let savedTtl;
 
   beforeEach(() => {
     redis = fakeRedis();
     setToolResultCacheClientForTests(redis);
-    savedTtl = process.env.TOOL_RESULT_CACHE_TTL_SECONDS;
-    delete process.env.TOOL_RESULT_CACHE_TTL_SECONDS;
   });
 
   afterEach(() => {
     setToolResultCacheClientForTests(undefined);
-    if (savedTtl === undefined) delete process.env.TOOL_RESULT_CACHE_TTL_SECONDS;
-    else process.env.TOOL_RESULT_CACHE_TTL_SECONDS = savedTtl;
   });
 
   it('builds the same key for the same arguments in any order', () => {
@@ -48,18 +43,10 @@ describe('toolResultCache (Redis copy of live tool results, ADR-010)', () => {
     expect(toolResultKey('t', 'jira', { a: 1 })).not.toBe(toolResultKey('t', 'github', { a: 1 }));
   });
 
-  it('stores for 5 minutes and never longer, whatever the environment says', async () => {
+  it('stores for 5 minutes', async () => {
     await saveToolResult('t', 'jira', { a: 1 }, { value: 1 });
     expect(redis.ttls.get(toolResultKey('t', 'jira', { a: 1 }))).toBe(TOOL_RESULT_TTL_SECONDS);
     expect(TOOL_RESULT_TTL_SECONDS).toBe(300);
-
-    process.env.TOOL_RESULT_CACHE_TTL_SECONDS = '3600';
-    await saveToolResult('t', 'jira', { a: 2 }, { value: 2 });
-    expect(redis.ttls.get(toolResultKey('t', 'jira', { a: 2 }))).toBe(300);
-
-    process.env.TOOL_RESULT_CACHE_TTL_SECONDS = '60';
-    await saveToolResult('t', 'jira', { a: 3 }, { value: 3 });
-    expect(redis.ttls.get(toolResultKey('t', 'jira', { a: 3 }))).toBe(60);
   });
 
   it('reads back the stored data with the time it was cached', async () => {

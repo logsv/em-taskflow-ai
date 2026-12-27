@@ -69,9 +69,10 @@ describe('Notion tasks over the zero-setup connection', () => {
 
     it('says that there are more when the next page fails', async () => {
       secondPage = async () => { throw new Error('allowance used up'); };
-      const { tasks, more } = await client.listOpenTasks();
+      const { tasks, more, partialReason } = await client.listOpenTasks();
       expect(tasks.length).toBe(1);
       expect(more).toBeTrue();
+      expect(partialReason).toBe('page_failed');
     });
   });
 

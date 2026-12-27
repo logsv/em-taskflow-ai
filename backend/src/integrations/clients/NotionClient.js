@@ -263,7 +263,7 @@ export class NotionClient extends BaseIntegrationClient {
    * is left out: nothing in it says which rows are open.
    * The zero-setup search returns at most 50 pages and databases and does not say when it found more,
    * so a task database ranked below them is missed without `more` being set.
-   * @returns {Promise<{ tasks: Array<{ title, status, priority, due, url, database }>, more: boolean, cachedAt?: string }>}
+   * @returns {Promise<{ tasks: Array<{ title, status, priority, due, url, database }>, more: boolean, cachedAt?: string, partialReason?: string }>}
    *   cachedAt: when the oldest Redis copy used was read
    */
   async listOpenTasks() {
@@ -275,7 +275,8 @@ export class NotionClient extends BaseIntegrationClient {
     const read = [];
     // One at a time: a refused call closes the shared Notion session and would fail the others too.
     for (const db of databases) read.push(authHeader ? await this.databaseRows(db) : await remoteMcpClient.notionDatabaseRows(db.id));
-    return { tasks: read.flatMap(openTasks), more: all.length > databases.length || Boolean(found?.has_more) || read.some((db) => db.more), cachedAt: read.map((db) => db.cachedAt).filter(Boolean).sort()[0] };
+    const partialReason = read.find((db) => db.partialReason === 'page_failed')?.partialReason;
+    return { tasks: read.flatMap(openTasks), more: all.length > databases.length || Boolean(found?.has_more) || read.some((db) => db.more), cachedAt: read.map((db) => db.cachedAt).filter(Boolean).sort()[0], ...(partialReason ? { partialReason } : {}) };
   }
 
   /**

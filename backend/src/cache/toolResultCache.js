@@ -1,8 +1,8 @@
 /**
  * Short-lived Redis copy of live tool results (Jira, Notion, GitHub, Google Calendar, Slack).
  *
- * The tool harness saves every usable live result here for at most 5 minutes and reads it back
- * only when the live call fails. It replaces the PostgreSQL snapshot fallback (ADR-010): nothing
+ * The tool harness saves every usable live result here for 5 minutes and reads it back only when the
+ * live call fails. The record store (recordStore.js, ADR-016) reads its copy first. It replaces the PostgreSQL snapshot fallback (ADR-010): nothing
  * here is written to a database, and an expired or missing entry means "no data", never an older copy.
  *
  * Cache failures never break a request: they are logged and treated as a miss.
@@ -20,12 +20,6 @@ let client = null;
 let available = false;
 let connecting = null;
 let injected = false;
-
-function ttlSeconds() {
-  const configured = Number(process.env.TOOL_RESULT_CACHE_TTL_SECONDS);
-  // Never longer than 5 minutes, whatever the environment says.
-  return Number.isFinite(configured) && configured > 0 ? Math.min(configured, TOOL_RESULT_TTL_SECONDS) : TOOL_RESULT_TTL_SECONDS;
-}
 
 /** JSON with sorted object keys, so the same arguments in another order hit the same entry. */
 function stableStringify(value) {
@@ -74,7 +68,7 @@ export async function saveToolResult(toolName, source, args, data) {
     const redis = await getClient();
     if (!redis) return false;
     const entry = JSON.stringify({ cachedAt: new Date().toISOString(), data });
-    await redis.set(toolResultKey(toolName, source, args), entry, 'EX', ttlSeconds());
+    await redis.set(toolResultKey(toolName, source, args), entry, 'EX', TOOL_RESULT_TTL_SECONDS);
     return true;
   } catch (err) {
     recordHandledError('cache.toolResultCache.save', err);
