@@ -5,7 +5,12 @@
  */
 
 import axios from 'axios';
+import { recordHandledError } from '../../core/safe.js';
 import { info, warn, error, debug } from '../../utils/logger.js';
+
+/** The most records one read returns, and the most Jira and Notion allow per page. */
+export const MAX_RECORDS = 1000;
+export const PAGE_SIZE = 100;
 
 export class BaseIntegrationClient {
   /**
@@ -50,6 +55,35 @@ export class BaseIntegrationClient {
         `${this.serviceName}.${operation} failed (${statusCode || 'ERR'}): ${errorMsg}`
       );
       throw err;
+    }
+  }
+
+  /**
+   * Reads page after page until the source has no more, or `limit` records were read. A failed first
+   * page throws. After that, what was read is returned with `more: true` and the reason:
+   * 'limit', 'page_failed', or 'no_next_page' when the source has more but does not say where.
+   * @param {string} operation
+   * @param {(at: { cursor: any, size: number }) => Promise<{ rows: any[], more: boolean, next?: any }>} readPage
+   * @param {{ limit?: number }} options
+   * @returns {Promise<{ rows: any[], more: boolean, partialReason?: string }>}
+   */
+  async readAllPages(operation, readPage, { limit = MAX_RECORDS } = {}) {
+    const rows = [];
+    let cursor;
+    for (;;) {
+      let page;
+      try {
+        page = await readPage({ cursor, size: Math.min(PAGE_SIZE, limit - rows.length) });
+      } catch (err) {
+        if (cursor === undefined) throw err;
+        recordHandledError(`integrations.clients.${this.serviceName}.${operation}.nextPage`, err);
+        return { rows, more: true, partialReason: 'page_failed' };
+      }
+      rows.push(...page.rows);
+      if (!page.more) return { rows, more: false };
+      if (rows.length >= limit) return { rows, more: true, partialReason: 'limit' };
+      if (page.rows.length === 0 || !page.next) return { rows, more: true, partialReason: 'no_next_page' };
+      cursor = page.next;
     }
   }
 

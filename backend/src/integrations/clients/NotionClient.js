@@ -132,7 +132,8 @@ export class NotionClient extends BaseIntegrationClient {
     if (!authHeader) {
       // No integration secret or OAuth app token: use the zero-setup Notion MCP connection (ADR-013).
       if (await remoteMcpClient.isConnected('notion')) return remoteMcpClient.notionSearch(query, { pageSize: options.pageSize || 10 });
-      return { results: [] };
+      // An empty list would read as "nothing found".
+      throw new Error('Notion is not connected');
     }
 
     const http = this.createAxiosInstance({
@@ -220,8 +221,8 @@ export class NotionClient extends BaseIntegrationClient {
     if (!databaseId) return { results: [] };
     // Without an integration secret the zero-setup connection reads it, or says it is not connected.
     if (!authHeader) {
-      const { rows, cachedAt } = await remoteMcpClient.notionDatabaseRows(databaseId);
-      return { results: rows, cachedAt };
+      const { rows, more, cachedAt } = await remoteMcpClient.notionDatabaseRows(databaseId);
+      return { results: rows, has_more: more, cachedAt };
     }
 
     const cleanDbId = databaseId.replace(/-/g, '');
@@ -236,6 +237,7 @@ export class NotionClient extends BaseIntegrationClient {
       if (options.filter) body.filter = options.filter;
       if (options.sorts) body.sorts = options.sorts;
       body.page_size = options.pageSize || 20;
+      if (options.startCursor) body.start_cursor = options.startCursor;
 
       const res = await http.post(`https://api.notion.com/v1/databases/${cleanDbId}/query`, body);
       return res.data;
@@ -244,30 +246,37 @@ export class NotionClient extends BaseIntegrationClient {
 
   /** The rows of a database found by search, in the shape remoteMcpClient.notionDatabaseRows returns. */
   async databaseRows(db) {
-    const res = await this.queryDatabase(db.id, { pageSize: 100 });
+    const { rows, ...read } = await this.readAllPages('databaseRows', async ({ cursor, size }) => {
+      const res = await this.queryDatabase(db.id, { pageSize: size, startCursor: cursor });
+      return { rows: res.results || [], more: Boolean(res.has_more), next: res.next_cursor };
+    });
     return {
       title: (db.title || []).map((t) => t.plain_text).join(''),
       properties: Object.fromEntries(Object.entries(db.properties || {}).map(([name, p]) => [name, p.type])),
-      rows: (res.results || []).map((page) => ({ url: page.url, ...Object.fromEntries(Object.entries(page.properties || {}).map(([name, p]) => [name, plainValue(p)])) })),
-      more: Boolean(res.has_more),
+      rows: rows.map((page) => ({ url: page.url, ...Object.fromEntries(Object.entries(page.properties || {}).map(([name, p]) => [name, plainValue(p)])) })),
+      ...read,
     };
   }
 
   /**
    * Rows that are not done in the databases named after tasks. A database without a status property
    * is left out: nothing in it says which rows are open.
-   * @returns {Promise<{ tasks: Array<{ title, status, priority, due, url, database }>, more: boolean, cachedAt?: string }>}
+   * The zero-setup search returns at most 50 pages and databases and does not say when it found more,
+   * so a task database ranked below them is missed without `more` being set.
+   * @returns {Promise<{ tasks: Array<{ title, status, priority, due, url, database }>, more: boolean, cachedAt?: string, partialReason?: string }>}
    *   cachedAt: when the oldest Redis copy used was read
    */
   async listOpenTasks() {
     const { authHeader } = await this.resolveCredentials();
     if (!authHeader && !(await remoteMcpClient.isConnected('notion'))) throw new Error('Notion is not connected');
     const found = await this.search('task', { pageSize: 50, filter: { property: 'object', value: 'database' } });
-    const databases = (found?.results || []).filter((r) => r.object === 'database').slice(0, MAX_TASK_DATABASES);
+    const all = (found?.results || []).filter((r) => r.object === 'database');
+    const databases = all.slice(0, MAX_TASK_DATABASES);
     const read = [];
     // One at a time: a refused call closes the shared Notion session and would fail the others too.
     for (const db of databases) read.push(authHeader ? await this.databaseRows(db) : await remoteMcpClient.notionDatabaseRows(db.id));
-    return { tasks: read.flatMap(openTasks), more: read.some((db) => db.more), cachedAt: read.map((db) => db.cachedAt).filter(Boolean).sort()[0] };
+    const partialReason = read.find((db) => db.partialReason === 'page_failed')?.partialReason;
+    return { tasks: read.flatMap(openTasks), more: all.length > databases.length || Boolean(found?.has_more) || read.some((db) => db.more), cachedAt: read.map((db) => db.cachedAt).filter(Boolean).sort()[0], ...(partialReason ? { partialReason } : {}) };
   }
 
   /**

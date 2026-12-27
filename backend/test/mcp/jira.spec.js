@@ -83,6 +83,62 @@ describe('JiraClient.getClosedSprints (Agile REST API)', () => {
   });
 });
 
+describe('JiraClient.searchAll', () => {
+  const issues = (from, n) => Array.from({ length: n }, (_, i) => ({ key: `A-${from + i}` }));
+  let search;
+  beforeEach(() => { search = spyOn(jiraClient, 'searchJql'); });
+
+  it('follows every page on Jira Cloud', async () => {
+    search.and.returnValues(
+      Promise.resolve({ issues: issues(0, 100), isLast: false, nextPageToken: 't1', total: 130 }),
+      Promise.resolve({ issues: issues(100, 30), isLast: true }),
+    );
+    const res = await jiraClient.searchAll('x');
+    expect(res.issues.length).toBe(130);
+    expect(res).toEqual(jasmine.objectContaining({ total: 130, more: false, complete: true }));
+    expect(search.calls.argsFor(1)).toEqual(['x', { maxResults: 100, nextPageToken: 't1' }]);
+  });
+
+  it('follows every page on Jira Server, which counts instead', async () => {
+    search.and.callFake(async (_, { startAt = 0 }) => ({ issues: issues(startAt, startAt ? 20 : 100), total: 120 }));
+    expect(await jiraClient.searchAll('x')).toEqual(jasmine.objectContaining({ total: 120, more: false, complete: true }));
+    expect(search.calls.argsFor(1)[1].startAt).toBe(100);
+  });
+
+  it('stops at the limit and says that there is more', async () => {
+    search.and.callFake(async (_, { maxResults }) => ({ issues: issues(search.calls.count() * 1000, maxResults), isLast: false, nextPageToken: `t${search.calls.count()}`, total: 5000 }));
+    const res = await jiraClient.searchAll('x', { limit: 250 });
+    expect(res.issues.length).toBe(250);
+    expect(res).toEqual(jasmine.objectContaining({ total: 5000, more: true, complete: false, partialReason: 'limit' }));
+  });
+
+  it('is not complete when Jira repeats a page instead of sending the next one', async () => {
+    search.and.resolveTo({ issues: issues(0, 100), total: 250 });
+    expect(await jiraClient.searchAll('x')).toEqual(jasmine.objectContaining({ total: 250, more: true, complete: false, partialReason: 'no_next_page' }));
+    expect(search).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps what it read when a later page fails, and fails when the first one does', async () => {
+    search.and.returnValues(Promise.resolve({ issues: issues(0, 100), isLast: false, nextPageToken: 't1', total: 130 }), Promise.reject(new Error('timeout')));
+    expect(await jiraClient.searchAll('x')).toEqual(jasmine.objectContaining({ total: 130, more: true, complete: false, partialReason: 'page_failed' }));
+    search.and.rejectWith(new Error('401'));
+    await expectAsync(jiraClient.searchAll('x')).toBeRejectedWithError('401');
+  });
+
+  it('sends the page position to both Jira search addresses', async () => {
+    search.and.callThrough();
+    const get = jasmine.createSpy('get').and.callFake(async (url) => {
+      if (url.endsWith('/search/jql')) throw Object.assign(new Error('404'), { response: { status: 404 } });
+      return { data: { issues: [], total: 0 } };
+    });
+    spyOn(jiraClient, 'resolveCredentials').and.resolveTo({ url: 'https://acme.atlassian.net', authHeader: 'Basic x', projectKey: '' });
+    spyOn(jiraClient, 'createAxiosInstance').and.returnValue({ get });
+    await jiraClient.searchJql('x', { nextPageToken: 't1', startAt: 100 });
+    expect(get.calls.argsFor(0)[1].params.nextPageToken).toBe('t1');
+    expect(get.calls.argsFor(1)[1].params.startAt).toBe(100);
+  });
+});
+
 describe('JiraClient.searchJql with a project key', () => {
   it('keeps ORDER BY outside the project filter and asks for due dates and links', async () => {
     const get = jasmine.createSpy('get').and.resolveTo({ data: { issues: [], total: 0 } });
@@ -125,6 +181,99 @@ describe('JiraClient.searchJql with a project key', () => {
       expect((await jiraClient.searchJql('status = Blocked')).total).toBe(3);
       get.and.rejectWith(fail(401));
       await expectAsync(jiraClient.searchJql('status = Blocked')).toBeRejected();
+    });
+  });
+});
+
+describe('jira_get_sprint_report', () => {
+  const report = async (input = {}) => JSON.parse(await createNativeJiraTools().find((t) => t.name === 'jira_get_sprint_report').invoke(input));
+  const ticket = (n, status, key, extra = {}) => ({ key: `PHX-${n}`, fields: { status: { name: status, statusCategory: { key } }, ...extra } });
+
+  describe('with API credentials', () => {
+    let routes;
+    let calls;
+    const active = (id) => ({ id, name: `PHX Sprint ${id}`, state: 'active', startDate: '2026-12-20', endDate: '2027-01-03' });
+    beforeEach(() => {
+      calls = [];
+      spyOn(jiraClient, 'resolveCredentials').and.resolveTo({ url: 'https://acme.atlassian.net', authHeader: 'Basic x', projectKey: 'PHX' });
+      spyOn(jiraClient, 'createAxiosInstance').and.returnValue({
+        get: async (url, { params = {} } = {}) => {
+          calls.push({ url, params });
+          return { data: Object.entries(routes).find(([end]) => url.endsWith(end))[1](params) };
+        },
+      });
+      routes = {
+        '/board': () => ({ values: [{ id: 7, name: 'PHX board', type: 'simple' }, { id: 8, name: 'Support', type: 'kanban' }], isLast: true }),
+        '/configuration': () => ({ estimation: { type: 'field', field: { fieldId: 'cf_9' } } }),
+        '/board/7/sprint': () => ({ values: [active(2)], isLast: true }),
+        '/issue': ({ startAt }) => ({ issues: startAt ? [ticket(100, 'To Do', 'new')] : Array.from({ length: 100 }, (_, n) => ticket(n, n < 40 ? 'Done' : 'In Review', n < 40 ? 'done' : 'indeterminate', { cf_9: 0.5 })), total: 101 }),
+      };
+    });
+
+    it('counts every ticket and sums the points the board estimates in', async () => {
+      expect((await report()).sprints).toEqual([{
+        name: 'PHX Sprint 2', start_date: '2026-12-20', end_date: '2027-01-03',
+        tickets: { total: 101, done: 40, by_status: { Done: 40, 'In Review': 60, 'To Do': 1 } },
+        points: { committed_points: 50, completed_points: 20, tickets_without_points: 1 },
+        more: false,
+      }]);
+      expect(calls.find((c) => c.url.endsWith('/board/7/sprint')).params.state).toBe('active');
+    });
+
+    it('says that points are not available when the board does not estimate', async () => {
+      routes['/configuration'] = () => ({ estimation: { type: 'none' } });
+      const out = await report();
+      expect(out.sprints[0].points).toBeNull();
+      expect(out.notes.join()).toContain('no estimation field');
+    });
+
+    it('does not guess between boards or invent a sprint', async () => {
+      routes['/board/7/sprint'] = () => ({ values: [], isLast: true });
+      expect((await report()).status).toBe('NO_ACTIVE_SPRINT');
+      routes['/board/7/sprint'] = () => { throw Object.assign(new Error('The board does not support sprints'), { response: { status: 400 } }); };
+      expect((await report()).status).toBe('NO_ACTIVE_SPRINT');
+      routes['/board'] = () => ({ values: [{ id: 7, name: 'A', type: 'scrum' }, { id: 9, name: 'B', type: 'scrum' }], isLast: true });
+      expect(await report()).toEqual(jasmine.objectContaining({ status: 'SEVERAL_BOARDS', boards: ['A', 'B'] }));
+    });
+
+    it('reports the sprint that is named, and does not pass an active one off as another', async () => {
+      routes['/board/7/sprint'] = () => ({ values: [active(2), active(3)], isLast: true });
+      expect((await report({ sprint_id: 'Sprint 3' })).sprints.map((s) => s.name)).toEqual(['PHX Sprint 3']);
+      const out = await report({ sprint_id: 'Sprint 1' });
+      expect(out).toEqual(jasmine.objectContaining({ status: 'NOT_AN_ACTIVE_SPRINT', active_sprints: ['PHX Sprint 2', 'PHX Sprint 3'] }));
+      expect(out.sprints).toBeUndefined();
+    });
+
+    it('is unavailable when Jira cannot be read', async () => {
+      routes['/board'] = () => { throw new Error('timeout'); };
+      const out = await report();
+      expect(out.status).toBe('UNAVAILABLE');
+      expect(out.sprints).toBeUndefined();
+    });
+  });
+
+  describe('with the one-click connection', () => {
+    let search;
+    beforeEach(() => {
+      spyOn(jiraClient, 'resolveCredentials').and.resolveTo({ url: '', authHeader: '' });
+      search = spyOn(jiraClient, 'searchJql');
+    });
+
+    it('reports each active sprint found on the tickets and names what is missing', async () => {
+      const cf_5 = [{ id: 1, name: 'Sprint 1', state: 'closed', boardId: 3 }, { id: 2, name: 'Sprint 2', state: 'active', boardId: 3, startDate: '2026-12-20', endDate: '2027-01-03' }];
+      search.and.resolveTo({ issues: [ticket(1, 'Done', 'done', { cf_4: ['x'], cf_5 }), ticket(2, 'To Do', 'new', { cf_5 }), ticket(3, 'To Do', 'new', { cf_5: [{ id: 9, name: 'Data 4', state: 'active', boardId: 6 }] })], isLast: true });
+      const out = await report();
+      expect(search.calls.mostRecent().args[1].fields).toEqual(['cf_5']);
+      expect(out.sprints).toEqual([
+        { name: 'Sprint 2', start_date: '2026-12-20', end_date: '2027-01-03', tickets: { total: 2, done: 1, by_status: { Done: 1, 'To Do': 1 } }, points: null, more: false },
+        { name: 'Data 4', start_date: null, end_date: null, tickets: { total: 1, done: 0, by_status: { 'To Do': 1 } }, points: null, more: false },
+      ]);
+      expect(out.notes.join()).toContain('one-click Jira connection cannot read');
+    });
+
+    it('says when no ticket is in an active sprint', async () => {
+      search.and.resolveTo({ issues: [], isLast: true });
+      expect((await report()).status).toBe('NO_ACTIVE_SPRINT');
     });
   });
 });

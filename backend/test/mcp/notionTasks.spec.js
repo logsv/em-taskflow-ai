@@ -49,6 +49,45 @@ describe('Notion tasks over the zero-setup connection', () => {
     expect((await client.queryDatabase('db')).results.length).toBe(2);
   });
 
+  describe('with more rows than one page', () => {
+    let secondPage;
+    beforeEach(() => {
+      secondPage = async () => ({ results: [{ url: 'u3', Tasks: 'Third', Status: 'To Do' }], has_more: false });
+      remoteMcpClient.callTool.and.callFake(async (name, tool, args) => {
+        if (tool === 'notion-search') return { results: [{ id: 'db', type: 'database', title: 'Tasks' }] };
+        if (tool === 'notion-fetch') return database(SCHEMA);
+        if (args.data.start_cursor) return secondPage(args.data.start_cursor);
+        return { results: [{ url: 'u1', Tasks: 'First', Status: 'To Do' }], has_more: true, next_cursor: 'c1' };
+      });
+    });
+
+    it('reads them all', async () => {
+      const { tasks, more } = await client.listOpenTasks();
+      expect(tasks.map((t) => t.title)).toEqual(['First', 'Third']);
+      expect(more).toBeFalse();
+    });
+
+    it('says that there are more when the next page fails', async () => {
+      secondPage = async () => { throw new Error('allowance used up'); };
+      const { tasks, more, partialReason } = await client.listOpenTasks();
+      expect(tasks.length).toBe(1);
+      expect(more).toBeTrue();
+      expect(partialReason).toBe('page_failed');
+    });
+  });
+
+  it('reads every page with an integration secret too', async () => {
+    client.resolveCredentials.and.resolveTo({ authHeader: 'Bearer x' });
+    const page = (name) => ({ url: name, properties: { Name: { type: 'title', title: [{ plain_text: name }] }, Status: { type: 'status', status: { name: 'To Do' } } } });
+    const post = jasmine.createSpy('post').and.callFake(async (url, body) => ({
+      data: body.start_cursor ? { results: [page('B')], has_more: false } : { results: [page('A')], has_more: true, next_cursor: 'c1' },
+    }));
+    spyOn(client, 'createAxiosInstance').and.returnValue({ post });
+    const read = await client.databaseRows({ id: 'db', title: [], properties: { Name: { type: 'title' }, Status: { type: 'status' } } });
+    expect(read.rows.map((r) => r.Name)).toEqual(['A', 'B']);
+    expect(read.more).toBeFalse();
+  });
+
   it('fails when Notion is not connected, so it is not shown as zero tasks', async () => {
     remoteMcpClient.isConnected.and.resolveTo(false);
     await expectAsync(client.listOpenTasks()).toBeRejectedWithError(/not connected/);
