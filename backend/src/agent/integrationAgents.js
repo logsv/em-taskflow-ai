@@ -19,7 +19,7 @@ import { DynamicStructuredTool } from '@langchain/core/tools';
 import { z } from 'zod';
 import { createMicroAgent } from './baseAgent.js';
 import { integrationAgentPromptTemplate } from './prompts.js';
-import { SEARCH_OPTIONS, withSelf } from './integrationOptions.js';
+import { SEARCH_OPTIONS, fitToQuestion } from './integrationOptions.js';
 import { recordHandledError } from '../core/safe.js';
 
 /**
@@ -36,7 +36,7 @@ export const INTEGRATION_READ_TOOLS = {
     reads: [
       { tool: 'jira_get_issue', when: ['issue_key'], use: 'issue_key to read one issue' },
       // `board_id` stays hidden: the model made one up for every sprint question.
-      { tool: 'jira_get_sprint_report', when: ['sprint_id'], fields: ['sprint_id'], use: 'sprint_id for a sprint report' },
+      { tool: 'jira_get_sprint_report', when: ['sprint_id'], fields: ['sprint_id'], use: 'sprint_id to see how a sprint is going: its progress, dates and points' },
       { tool: 'jira_search', options: SEARCH_OPTIONS.jira, use: 'the search fields that fit the request to find tickets' },
     ],
   },
@@ -143,7 +143,7 @@ export function createIntegrationReadTool(integration, loadedTools = []) {
     func: async (input) => {
       const store = evidenceStore.getStore();
       const filled = Object.fromEntries(Object.entries(input || {}).filter(([, v]) => isSet(v)));
-      const given = 'person' in fields ? withSelf(filled, store?.question, integration) : filled;
+      const given = 'person' in fields ? fitToQuestion(filled, store?.question, integration) : filled;
       const read = keyed.find((r) => whenFields(r).some((k) => k in given)) || fallback;
       let text;
       if (!read) {

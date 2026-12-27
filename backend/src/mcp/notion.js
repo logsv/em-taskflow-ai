@@ -6,6 +6,7 @@
 import { DynamicStructuredTool } from "@langchain/core/tools";
 import { z } from "zod";
 import notionClient from "../integrations/clients/NotionClient.js";
+import { MAX_PAGE, queryRecords, readNotionTaskRecords } from "../cache/recordStore.js";
 import { info, warn, debug } from "../utils/logger.js";
 
 export function createNativeNotionTools() {
@@ -131,8 +132,18 @@ export function createNativeNotionTools() {
     schema: z.object({}),
     func: async () => {
       try {
-        const { tasks, more, cachedAt } = await notionClient.listOpenTasks();
-        return JSON.stringify({ tasks, more, cached_at: cachedAt, source: "notion_live_api" }, null, 2);
+        // Exact counts over every open task, and the most urgent of them (ADR-016).
+        const found = queryRecords(await readNotionTaskRecords(), { group_by: ["status", "priority"], sort_by: "priority", limit: MAX_PAGE });
+        return JSON.stringify({
+          total: found.found,
+          counted: found.found,
+          more: found.more,
+          partial_reason: found.partialReason,
+          counts: found.counts,
+          read_at: found.readAt,
+          tasks: found.records.map((r) => ({ title: r.title, status: r.status, priority: r.priority, due: r.due_date, url: r.url, database: r.database })),
+          source: "notion_live_api",
+        }, null, 2);
       } catch (err) {
         warn({ module: "notionMCP", action: "notion_list_tasks_error", err: err.message }, "Notion task databases could not be read");
         return JSON.stringify({

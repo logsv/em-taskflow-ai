@@ -8,7 +8,7 @@
  */
 import { fileURLToPath } from 'node:url';
 import { createIntegrationReadTool, INTEGRATION_READ_TOOLS } from '../../src/agent/integrationAgents.js';
-import { withSelf } from '../../src/agent/integrationOptions.js';
+import { fitToQuestion } from '../../src/agent/integrationOptions.js';
 import { systemPromptText } from '../../src/agent/baseAgent.js';
 import { integrationAgentPromptTemplate } from '../../src/agent/prompts.js';
 import { getChatModel } from '../../src/llm/index.js';
@@ -42,6 +42,12 @@ export const CASES = [
   ['jira', 'What is Alex working on right now?', { status: 'in_progress', person: 'Alex' }],
   ['jira', 'List overdue tickets', { status: ['open', undefined], overdue: true }],
   ['jira', 'High priority tickets in the current sprint', { priority: 'High', current_sprint: true }],
+  ['jira', 'How is the current sprint going?', { sprint_id: /active|current/i, current_sprint: [true, undefined] }],
+  ['jira', 'How many points are done in this sprint?', { sprint_id: /active|current|this/i, current_sprint: [true, undefined] }],
+  ['jira', 'When does Sprint 2 end?', { sprint_id: /^(?:sprint )?2$/i }],
+  ['jira', 'Show the tickets in the current sprint', { current_sprint: true }],
+  ['jira', 'List all open tasks', { status: 'open' }],
+  ['jira', 'List open tickets of type Task', { status: 'open', issue_type: 'Task' }],
   ['jira', 'Which epics are still open?', { status: 'open', issue_type: 'Epic' }],
   ['jira', 'What did Sam complete this week?', { status: 'done', person: 'Sam', within_days: [5, 7] }],
   ['jira', 'Find tickets about payment retries', { text: /payment retries/i }],
@@ -88,7 +94,7 @@ async function main(only) {
     const system = systemPromptText(integrationAgentPromptTemplate(INTEGRATION_READ_TOOLS[integration].label, tool.name));
     const res = await llm.bindTools([tool]).invoke([{ role: 'system', content: system }, { role: 'user', content: question }]);
     const picked = Object.fromEntries(Object.entries(res.tool_calls?.[0]?.args || {}).filter(([, v]) => v !== '' && v !== null && v !== false));
-    const args = 'person' in tool.schema.shape ? withSelf(picked, question, integration) : picked;
+    const args = 'person' in tool.schema.shape ? fitToQuestion(picked, question, integration) : picked;
     const wrong = res.tool_calls?.length ? differences(args, expected) : ['no tool call'];
     if (wrong.length === 0) passed += 1;
     process.stdout.write(`${wrong.length ? 'FAIL' : 'ok  '} ${integration.padEnd(8)} ${question} ${JSON.stringify(args)}${wrong.length ? `  <- ${wrong.join('; ')}` : ''}\n`);

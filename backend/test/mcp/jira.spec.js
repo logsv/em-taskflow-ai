@@ -1,5 +1,8 @@
 import jiraClient from '../../src/integrations/clients/JiraClient.js';
 import { createNativeJiraTools } from '../../src/mcp/jira.js';
+import { setToolResultCacheClientForTests } from '../../src/cache/toolResultCache.js';
+import { SEARCH_OPTIONS } from '../../src/agent/integrationOptions.js';
+import { describeWorkItems, renderWorkItems, workItemsIn } from '../../src/agent/workItems.js';
 
 const jiraSearch = () => createNativeJiraTools().find((t) => t.name === 'jira_search');
 
@@ -275,5 +278,74 @@ describe('jira_get_sprint_report', () => {
       search.and.resolveTo({ issues: [], isLast: true });
       expect((await report()).status).toBe('NO_ACTIVE_SPRINT');
     });
+  });
+});
+
+describe('jira_search for a chat question (every ticket, ADR-016)', () => {
+  const open = (n, extra = {}) => ({ key: `ENG-${n}`, fields: { summary: `Ticket ${n}`, status: { name: n % 2 ? 'To Do' : 'Doing', statusCategory: { key: n % 2 ? 'new' : 'indeterminate' } }, priority: { name: 'Medium' }, issuetype: { name: 'Task' }, assignee: { displayName: 'Alex' }, ...extra } });
+  let search;
+  const ask = async (options) => jiraSearch().invoke((await SEARCH_OPTIONS.jira.build(options)).args);
+  const answer = (issues, extra = {}) => ({ issues, total: issues.length, more: false, complete: true, ...extra });
+
+  beforeEach(() => {
+    const entries = new Map();
+    setToolResultCacheClientForTests({ get: async (k) => entries.get(k) ?? null, set: async (k, v) => { entries.set(k, v); } });
+    spyOn(jiraClient, 'getCredentials').and.returnValue({ url: 'https://acme.atlassian.net', projectKey: '' });
+    const many = Array.from({ length: 430 }, (_, n) => open(n));
+    many[429] = open(429, { priority: { name: 'Highest' }, issuetype: { name: 'Bug' }, duedate: '2020-01-01' });
+    search = spyOn(jiraClient, 'searchAll').and.resolveTo(answer(many));
+  });
+  afterEach(() => setToolResultCacheClientForTests(undefined));
+
+  it('counts all 430 tickets and returns the most urgent 50', async () => {
+    const out = JSON.parse(await ask({ status: 'open' }));
+    expect(out.total).toBe(430);
+    expect(out.counts.status).toEqual({ Doing: 215, 'To Do': 215 });
+    expect(out.issues.length).toBe(50);
+    expect(out.issues[0].key).toBe('ENG-429');
+    const groups = workItemsIn([JSON.stringify(out)]);
+    expect(describeWorkItems(groups)).toContain('Jira: 430 records found.\nJira by status: 215 Doing, 215 To Do.');
+    expect(renderWorkItems(groups, true)).toContain('**Jira (50 of 430)**\n215 Doing, 215 To Do · 429 Medium priority, 1 Highest priority · 430 Alex. Read at');
+  });
+
+  it('answers follow-up questions about open work from the same read', async () => {
+    await ask({ status: 'open' });
+    expect(JSON.parse(await ask({ status: 'to_do' })).total).toBe(215);
+    expect(JSON.parse(await ask({ status: 'open', issue_type: 'Bug', priority: 'Highest' })).total).toBe(1);
+    expect(JSON.parse(await ask({ overdue: true })).issues.map((i) => i.key)).toEqual(['ENG-429']);
+    expect(search).toHaveBeenCalledTimes(1);
+  });
+
+  it('searches Jira for what the kept tickets cannot answer', async () => {
+    await ask({ status: 'done', within_days: 7 });
+    await ask({ status: 'open', text: 'login' });
+    expect(search.calls.allArgs().map(([jql]) => jql)).toEqual([
+      'statusCategory = Done AND resolved >= -7d ORDER BY updated DESC',
+      'statusCategory != Done AND text ~ "login" ORDER BY updated DESC',
+    ]);
+  });
+
+  it('searches for the question itself when there are too many open tickets to read', async () => {
+    search.and.callFake(async (jql) => (jql.includes('priority = High') ? answer([open(1, { priority: { name: 'High' } })]) : answer([open(1)], { total: 5000, more: true, complete: false, partialReason: 'limit' })));
+    expect(JSON.parse(await ask({ status: 'open', priority: 'High' }))).toEqual(jasmine.objectContaining({ total: 1, more: false }));
+    const groups = workItemsIn([await ask({ status: 'open' })]);
+    expect(describeWorkItems(groups)).toContain('at least 5000 records found. Only 1 were read');
+    expect(renderWorkItems(groups, false)).toContain('**Jira**: Jira has more than was read, so the counts cover only the 1 items read. Read at');
+  });
+
+  it('is unavailable, not empty, when Jira cannot be read, and the answer says so', async () => {
+    search.and.rejectWith(new Error('Jira is not connected'));
+    const text = await ask({ status: 'open' });
+    expect(JSON.parse(text).status).toBe('UNAVAILABLE');
+    expect(renderWorkItems(workItemsIn([text]), false)).toBe('**Jira**: could not be read, so its items are missing here.');
+  });
+
+  it('gives the model a text that does not grow with the number of tickets or people', async () => {
+    const size = async (n) => {
+      setToolResultCacheClientForTests(null);
+      search.and.resolveTo(answer(Array.from({ length: n }, (_, i) => open(i, { priority: { name: 'High' }, assignee: { displayName: `Person ${i % 60}` } }))));
+      return describeWorkItems(workItemsIn([await ask({ status: 'open' })])).length;
+    };
+    expect(await size(1000)).toBeLessThan((await size(100)) + 60);
   });
 });

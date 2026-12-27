@@ -107,7 +107,7 @@ describe('Notion tasks over the zero-setup connection', () => {
       const again = await client.listOpenTasks();
       expect(queries()).toBe(1);
       expect(ttl).toBeLessThanOrEqual(TOOL_RESULT_TTL_SECONDS);
-      const list = renderWorkItems(workItemsIn([JSON.stringify({ tasks: again.tasks, cached_at: again.cachedAt, source: 'notion_live_api' })]), true);
+      const list = renderWorkItems(workItemsIn([JSON.stringify({ tasks: again.tasks, read_at: again.cachedAt, source: 'notion_live_api' })]), true);
       expect(list).toContain(`Read at ${again.cachedAt.slice(11, 16)} UTC`);
     });
 

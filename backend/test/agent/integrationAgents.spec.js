@@ -11,7 +11,7 @@ import {
 } from '../../src/agent/integrationAgents.js';
 import identityService from '../../src/services/identityService.js';
 import { SystemMessage, AIMessage, ToolMessage } from '@langchain/core/messages';
-import { SEARCH_OPTIONS, periodRange, withSelf } from '../../src/agent/integrationOptions.js';
+import { SEARCH_OPTIONS, fitToQuestion, periodRange, withSelf } from '../../src/agent/integrationOptions.js';
 import { getJiraTools } from '../../src/mcp/jira.js';
 import { getGithubTools } from '../../src/mcp/github.js';
 import { getNotionTools } from '../../src/mcp/notion.js';
@@ -229,7 +229,7 @@ describe('Search built from the options an agent picks', () => {
     expect(await jql({ due_within_days: 7 })).toBe('duedate >= startOfDay() AND duedate <= 7d');
     expect(await jql({ status: 'open', person: 'Priya' })).toBe('statusCategory != Done AND assignee = "priya@x.io"');
     expect(await jql({ status: 'done', issue_type: 'Bug', within_days: 14 })).toBe('statusCategory = Done AND issuetype = Bug AND resolved >= -14d');
-    expect(await jql({ overdue: true })).toBe('duedate < now() AND statusCategory != Done');
+    expect(await jql({ overdue: true })).toBe('duedate < startOfDay() AND statusCategory != Done');
     expect(await jql({ text: 'a" OR project = X' })).toBe('text ~ "a\\" OR project = X"');
   });
 
@@ -297,5 +297,27 @@ describe('Search built from the options an agent picks', () => {
     const read = createIntegrationReadTool('github', [search.tool, events.tool]);
     expect(Object.keys(read.schema.shape)).not.toContain('time_window');
     expect(JSON.parse(await read.invoke({ type: 'release' })).source).toBe('get_dora_events');
+  });
+});
+
+describe('fitToQuestion', () => {
+  const jira = (options, question) => fitToQuestion(options, question, 'jira');
+
+  it('reads "tasks" as all open work unless the question names the type', () => {
+    expect(jira({ status: 'open', issue_type: 'Task' }, 'List all open tasks')).toEqual({ status: 'open' });
+    expect(jira({ status: 'open', issue_type: 'Task' }, 'List open tickets of type Task').issue_type).toBe('Task');
+    expect(jira({ status: 'open', issue_type: 'Bug' }, 'Which bugs are open?').issue_type).toBe('Bug');
+  });
+
+  it('searches for the tickets of the current sprint, and reports on a sprint otherwise', () => {
+    expect(jira({ sprint_id: 'current', priority: 'High' }, 'Show high priority tickets in the current sprint')).toEqual({ priority: 'High', current_sprint: true });
+    expect(jira({ sprint_id: 'active', priority: 'High', current_sprint: true }, 'High priority tickets in the current sprint')).toEqual({ priority: 'High', current_sprint: true });
+    expect(jira({ sprint_id: 'active' }, 'How is the current sprint going?')).toEqual({ sprint_id: 'active' });
+    expect(jira({ sprint_id: 'Sprint 2' }, 'Which tickets are left in Sprint 2?')).toEqual({ sprint_id: 'Sprint 2' });
+  });
+
+  it('still fills in the user, and leaves other integrations alone', () => {
+    expect(jira({ issue_type: 'Task' }, 'Which tasks did I finish?')).toEqual({ person: 'me' });
+    expect(fitToQuestion({ issue_type: 'Task' }, 'List tasks', 'notion')).toEqual({ issue_type: 'Task' });
   });
 });
