@@ -13,10 +13,12 @@ export const DEFAULT_CHAT_MODEL = 'qwen3:8b';
 export const DEFAULT_EMBEDDING_MODEL = 'nomic-embed-text';
 
 /**
- * Context window (tokens) the chat model runs with: Ollama's default num_ctx, which the gateway
- * does not override. Prompt budgets (e.g. chat history) are sized as a share of it.
+ * Context window (tokens) the chat model runs with, for prompt and answer together. Prompt budgets
+ * (e.g. chat history) are sized from it. The gateway sends it with each request. The agents use
+ * Ollama's /v1 API, which has no such option, so scripts/setup-ollama-models.sh reads this value
+ * and stores it in the model. Run the script again after changing it.
  */
-export const DEFAULT_CHAT_CONTEXT_TOKENS = 4096;
+export const DEFAULT_CHAT_CONTEXT_TOKENS = 8192;
 
 /** Chat models offered in the Admin settings dropdown. */
 export const DEFAULT_AVAILABLE_CHAT_MODELS = [DEFAULT_CHAT_MODEL];

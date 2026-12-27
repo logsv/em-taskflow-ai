@@ -1,4 +1,5 @@
 import { z } from 'zod/v4';
+import { DEFAULT_CHAT_CONTEXT_TOKENS } from '../../src/llm/models.js';
 import {
   SummarySchema,
   composeFinalAnswer,
@@ -41,7 +42,8 @@ describe('summaryAgent', () => {
     it('fits every topic in the model window', () => {
       const prompt = buildComposePrompt({ query: 'q'.repeat(5000), draft: 'd', evidence: topics, topics, threadContext: 'c'.repeat(480) });
       ['DORA-START', 'DELIVERY-START', 'SBI-START'].forEach((t) => expect(prompt).toContain(t));
-      expect(prompt.length / 3).toBeLessThan(2700);
+      // Room for the answer (1100 tokens) and the fixed instructions, whatever the window is.
+      expect(prompt.length / 3).toBeLessThan(DEFAULT_CHAT_CONTEXT_TOKENS - 1396);
     });
 
     it('requires a finding for each topic and shows them all', async () => {

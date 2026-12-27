@@ -16,6 +16,8 @@ import { PreLLMProcessorChain } from './evaluators/pre-llm-eval.js';
 import { ContextualResolutionStrategy } from './evaluators/context-eval.js';
 import preRouterRewriter from '../src/services/preRouterRewriter.js';
 import { DEFAULT_CHAT_MODEL } from '../src/llm/models.js';
+import { resolveTaskRoute } from '../src/llm/gateway.js';
+import { modelUsage, readLoadedModel, summariseCost } from './evaluators/model-cost.js';
 import { applyLangfuseOptIn } from './langfuseOptIn.js';
 
 const __dirname = path.dirname(new URL(import.meta.url).pathname);
@@ -67,6 +69,8 @@ async function runEvaluation() {
     const overrideModel = process.argv[modelIdx + 1];
     config.llm.defaultModel = overrideModel;
     process.env.LLM_DEFAULT_MODEL = overrideModel;
+    // A task with its own model (LLM_PLAN_MODEL, ...) would ignore the default and measure another model.
+    for (const task of Object.values(config.llmGateway.tasks)) task.model = overrideModel;
   }
 
   const activeModel = config.llm?.defaultModel || getLlmConfig().defaultModel || process.env.LLM_DEFAULT_MODEL || DEFAULT_CHAT_MODEL;
@@ -108,6 +112,7 @@ async function runEvaluation() {
   const ragResults = [];
   const slaResults = [];
   const contextResults = [];
+  const costs = [];
   let unanswered = 0;
 
   console.log(`📋 Running evaluation across ${totalPrompts} benchmark items...\n`);
@@ -119,7 +124,11 @@ async function runEvaluation() {
       const queryToRoute = wasRewritten ? rewrittenQuery : rawQuery;
 
       // 1. Evaluate Multi-Agent Trajectory Strategy
-      const plan = await router.invoke({ query: queryToRoute });
+      const before = modelUsage();
+      const startedAt = Date.now();
+      // The conversation goes along, as it does in the app.
+      const plan = await router.invoke({ query: queryToRoute, history: testCase.conversation_history || [] });
+      costs.push({ evalId: testCase.eval_id, ms: Date.now() - startedAt, before, after: modelUsage() });
       // Without the model, the router falls back to keyword rules: that measures nothing here.
       // An invalid answer from the model is a real result, so it still counts.
       if (plan.plan_source === 'rule_fallback' && plan.plan_fallback_reason !== 'LLM_INVALID_OUTPUT') unanswered += 1;
@@ -206,6 +215,14 @@ async function runEvaluation() {
     console.log(`  - Coreference Resolution Rate (>= 85%): ${(coreferenceRate * 100).toFixed(2)}% [${gateResults.coreferenceRate ? 'PASS' : 'FAIL'}]`);
   }
 
+  const cost = { ...summariseCost(costs), ...(await readLoadedModel(resolveTaskRoute('plan').model)) };
+  const shown = (value, unit = '') => (value === null ? 'not measured' : `${value}${unit}`);
+  console.log('\n⏱️  Cost (no gate):');
+  console.log(`  - Model calls: ${cost.model_calls} for ${cost.questions_with_model} of ${costs.length} questions (${shown(cost.calls_per_question)} each)`);
+  console.log(`  - Prompt tokens per call: ${shown(cost.avg_prompt_tokens)} on average, ${shown(cost.max_prompt_tokens)} for the largest question`);
+  console.log(`  - Time per question: ${shown(cost.median_ms, ' ms')} median, ${shown(cost.p95_ms, ' ms')} p95`);
+  console.log(`  - Loaded model: ${shown(cost.context_window, ' tokens')} window, ${shown(cost.model_memory_mb, ' MB')}`);
+
   if (unanswered > 0) console.error(`  - The model did not answer ${unanswered} of ${totalPrompts} questions, so this run does not count.`);
 
   // Persist latest evaluated composite metrics for Admin Portal & CI
@@ -227,6 +244,7 @@ async function runEvaluation() {
       ast_validation_rate: astValidationRate,
       coreference_resolution_rate: coreferenceRate,
       fast_path_latency_ms: slaResults.length > 0 ? Math.round(slaResults.reduce((sum, r) => sum + r.latencyMs, 0) / slaResults.length) : null,
+      cost,
       status: allPassed ? 'PASS' : 'FAIL',
     };
 

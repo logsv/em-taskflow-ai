@@ -1,9 +1,10 @@
 import { z } from 'zod/v4';
 import { config } from '../../src/config.js';
-import { llmCall, resolveTaskRoute, stripThinking, resetGatewayForTests } from '../../src/llm/gateway.js';
+import { llmCall, resolveTaskRoute, stripThinking, resetGatewayForTests, warmUpModel } from '../../src/llm/gateway.js';
 import { getRouterChain } from '../../src/agent/llmRouter.js';
 import { runWithRequestContext } from '../../src/utils/logger.js';
-import { getCounter, resetMetrics } from '../../src/core/metrics.js';
+import { DEFAULT_CHAT_CONTEXT_TOKENS } from '../../src/llm/models.js';
+import { getCounter, renderPrometheus, resetMetrics } from '../../src/core/metrics.js';
 
 const Plan = z.object({ domains: z.array(z.enum(['dora', 'sprint'])), confidence: z.number().min(0).max(1) });
 const MESSAGES = [{ role: 'user', content: 'route this' }];
@@ -62,6 +63,38 @@ describe('LLM gateway', () => {
     const { transport } = scripted([new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED 127.0.0.1:11434') })]);
     await expectAsync(llmCall({ task: 'compose', messages: MESSAGES, transport }))
       .toBeRejectedWith(jasmine.objectContaining({ code: 'LLM_UNAVAILABLE' }));
+  });
+
+  it('counts the tokens the provider reported, repair turn included, and nothing when it reported none', async () => {
+    const replies = [
+      { content: 'not json', usage: { promptTokens: 100, completionTokens: 5 } },
+      { content: '{"domains":["dora"],"confidence":0.9}', usage: { promptTokens: 130, completionTokens: 20 } },
+      { content: 'plain answer' },
+    ];
+    const transport = async () => replies.shift();
+    await llmCall({ task: 'plan', messages: MESSAGES, schema: Plan, transport });
+    await llmCall({ task: 'compose', messages: MESSAGES, transport });
+    expect(getCounter('llm_prompt_tokens_total', { task: 'plan' })).toBe(230);
+    expect(getCounter('llm_completion_tokens_total', { task: 'plan' })).toBe(25);
+    expect(renderPrometheus()).not.toContain('llm_prompt_tokens_total{task="compose"}');
+  });
+
+  it('asks Ollama for the window the prompt budgets are sized from', async () => {
+    const fetchSpy = spyOn(globalThis, 'fetch').and.resolveTo(new Response(JSON.stringify({ message: { content: 'ok' } })));
+    await llmCall({ task: 'compose', messages: MESSAGES });
+    const [url, request] = fetchSpy.calls.mostRecent().args;
+    expect(url).toContain('/api/chat');
+    expect(JSON.parse(request.body).options.num_ctx).toBe(DEFAULT_CHAT_CONTEXT_TOKENS);
+  });
+
+  it('warms the model up without a window, so the check sees the one the agents get', async () => {
+    const { model } = resolveTaskRoute('compose');
+    const fetchSpy = spyOn(globalThis, 'fetch').and.callFake(async (url) => new Response(JSON.stringify(
+      String(url).endsWith('/api/ps') ? { models: [{ name: model, context_length: 2048 }] } : {},
+    )));
+    expect(await warmUpModel()).toEqual({ loaded: true, model });
+    expect(JSON.parse(fetchSpy.calls.first().args[1].body).options).toBeUndefined();
+    expect(fetchSpy.calls.mostRecent().args[0]).toContain('/api/ps');
   });
 
   it('applies the per-task thinking setting', async () => {

@@ -28,6 +28,12 @@ You need [Docker](https://docs.docker.com/get-docker/) with Compose, [Ollama](ht
    ollama pull nomic-embed-text
    ```
 
+   Then give the chat model the context window the app expects. Do this again whenever you pull the model.
+
+   ```bash
+   curl http://localhost:11434/api/create -d '{"model":"qwen3:8b","from":"qwen3:8b","parameters":{"num_ctx":8192}}'
+   ```
+
 2. **Get the code:**
 
    ```bash

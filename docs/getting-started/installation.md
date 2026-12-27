@@ -20,6 +20,12 @@ git clone https://github.com/logsv/em-taskflow-ai.git
 cd em-taskflow-ai
 ```
 
+Then give the chat model the context window the app expects. Without it, Ollama can cut the start of long prompts. Do this again whenever you pull the model.
+
+```bash
+curl http://localhost:11434/api/create -d '{"model":"qwen3:8b","from":"qwen3:8b","parameters":{"num_ctx":8192}}'
+```
+
 ### 3. Create your two secrets
 
 The backend does not start without them:

@@ -4,6 +4,7 @@ import { MultiAgentTrajectoryStrategy } from '../evaluation/evaluators/multi-age
 import { RAGPipelineStrategy } from '../evaluation/evaluators/rag-eval.js';
 import { PreLLMProcessorChain } from '../evaluation/evaluators/pre-llm-eval.js';
 import { ContextualResolutionStrategy } from '../evaluation/evaluators/context-eval.js';
+import { readLoadedModel, summariseCost } from '../evaluation/evaluators/model-cost.js';
 import { syncDatasetsToLangfuse } from '../evaluation/sync-datasets-to-langfuse.js';
 
 describe('Enterprise Evaluation Framework Strategies', () => {
@@ -63,6 +64,35 @@ describe('Enterprise Evaluation Framework Strategies', () => {
       const result = await sync(langfuse, []);
       expect(result.success).toBeFalse();
       expect(result.message).toContain('Langfuse is down');
+    });
+  });
+
+  describe('Model cost of a run', () => {
+    const usage = (calls, promptTokens, completionTokens) => ({ calls, promptTokens, completionTokens });
+
+    it('counts only the questions that reached the model', () => {
+      const cost = summariseCost([
+        { ms: 2, before: usage(0, 0, 0), after: usage(0, 0, 0) }, // answered by a rule
+        { ms: 900, before: usage(0, 0, 0), after: usage(1, 3000, 60) },
+        { ms: 2100, before: usage(1, 3000, 60), after: usage(3, 6400, 150) },
+      ]);
+      expect(cost).toEqual({
+        questions_with_model: 2, model_calls: 3, calls_per_question: 1.5, avg_prompt_tokens: 2133,
+        max_prompt_tokens: 3000, completion_tokens: 150, median_ms: 900, p95_ms: 2100,
+      });
+    });
+
+    it('reports what was not measured as null, not zero', () => {
+      const noTokens = summariseCost([{ ms: 500, before: usage(0, 0, 0), after: usage(1, 0, 0) }]);
+      expect(noTokens.model_calls).toBe(1);
+      expect(noTokens.avg_prompt_tokens).toBeNull();
+      expect(summariseCost([]).median_ms).toBeNull();
+    });
+
+    it('reads the window and memory of the loaded model only', async () => {
+      const ps = async () => ({ ok: true, json: async () => ({ models: [{ name: 'qwen3:8b', context_length: 4096, size: 5569815510 }] }) });
+      expect(await readLoadedModel('qwen3:8b', ps)).toEqual({ context_window: 4096, model_memory_mb: 5312 });
+      expect(await readLoadedModel('other', ps)).toEqual({ context_window: null, model_memory_mb: null });
     });
   });
 
