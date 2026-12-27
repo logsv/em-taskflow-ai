@@ -1,13 +1,11 @@
 import { z } from 'zod';
-import { sprintAgentPromptTemplate } from './prompts.js';
 import { createDeterministicToolHarness } from '../mcp/baseToolHarness.js';
 import identityService from '../services/identityService.js';
-import settingsService from '../services/settingsService.js';
-import { info, warn, error } from '../utils/logger.js';
+import { warn } from '../utils/logger.js';
 import { getDirectOrFormattedJiraUrl, formatMarkdownLinkOrCode } from '../utils/urlHelper.js';
-import { createMicroAgent, safeExecuteMCPTool } from './baseAgent.js';
+import { safeExecuteMCPTool } from './baseAgent.js';
 import jiraClient from '../integrations/clients/JiraClient.js';
-import { swallow, recordHandledError } from '../core/safe.js';
+import { swallow } from '../core/safe.js';
 
 /** Planning assumptions. They are rules of thumb, shown to the user as assumptions, not data. */
 export const SPRINT_ASSUMPTIONS = {
@@ -342,13 +340,3 @@ ${candidateTickets.length > 0
     };
   },
 });
-
-export function createSprintAgent(customTools = null, options = {}) {
-  return createMicroAgent({
-    name: 'sprint_agent',
-    defaultTool: sprintPlanTool,
-    promptTemplate: sprintAgentPromptTemplate,
-    customTools,
-    options,
-  });
-}

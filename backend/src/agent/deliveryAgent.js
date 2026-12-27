@@ -1,14 +1,13 @@
 import { z } from 'zod';
-import { deliveryAgentPromptTemplate } from './prompts.js';
 import { createDeterministicToolHarness, cachedResultLabel } from '../mcp/baseToolHarness.js';
 import settingsService from '../services/settingsService.js';
 import { getDirectOrFormattedGithubUrl, getDirectOrFormattedJiraUrl, formatMarkdownLinkOrCode } from '../utils/urlHelper.js';
-import { info, warn, error } from '../utils/logger.js';
+import { warn } from '../utils/logger.js';
 import { githubClient } from '../integrations/clients/GitHubClient.js';
 import { jiraClient } from '../integrations/clients/JiraClient.js';
 import { prBlockers, ticketSignal } from '../domain/auditSignals.js';
 import { swallow } from '../core/safe.js';
-import { createMicroAgent, safeExecuteMCPTool, resolveGithubTarget, resolveMemberTarget } from './baseAgent.js';
+import { safeExecuteMCPTool, resolveGithubTarget, resolveMemberTarget } from './baseAgent.js';
 
 const hasFiniteMetric = (value) => typeof value === 'number' && Number.isFinite(value);
 
@@ -725,13 +724,3 @@ ${recommendations}
     };
   },
 });
-
-export function createDeliveryAgent(customTools = null, options = {}) {
-  return createMicroAgent({
-    name: options.name || 'delivery_agent',
-    defaultTool: deliveryBottlenecksTool,
-    promptTemplate: deliveryAgentPromptTemplate,
-    customTools,
-    options,
-  });
-}

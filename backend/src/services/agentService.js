@@ -1,19 +1,18 @@
 import ragService from "../rag/index.js";
 import { RELATED_PASSAGE_SIMILARITY } from "../rag/retriever.js";
 import { ensureLLMReady, getChatModel, getLLMStatus } from "../llm/index.js";
-import { executeAgentQuery, readIntegrations, checkAgentReadiness, getAgentTools, RAG_TOOL_NAME } from "../agent/graph.js";
+import { initializeIntegrationReader, readIntegrations } from "../agent/integrationReader.js";
 import identityService from "./identityService.js";
 import { getRuntimeConfig } from "../config.js";
-import { getRouterChain } from "../agent/llmRouter.js";
-import { getGithubMCPTools, getGoogleMCPTools, getJiraMCPTools, getNotionMCPTools } from "../mcp/index.js";
+import { getDeterministicFallbackPlan, getRouterChain, ROUTER_DOMAINS } from "../agent/llmRouter.js";
 import { composeFinalAnswer } from "../agent/summaryAgent.js";
 import { runCapabilityPipeline } from "../pipeline/capabilityPipeline.js";
 import { listCapabilities, requiredIntegrations } from "../capabilities/registry.js";
 import { checkIntegrationAccess, describeBlockedIntegrations } from "../mcp/integrationAuth.js";
+import { checkToolPolicy } from "../pipeline/toolPolicy.js";
 import { applyFigureCheck, evidenceTextsFromDocs } from "../pipeline/verifier.js";
 import { getTracerCallbacks, tracedRequest } from "../utils/tracer.js";
-import { info, warn, error } from "../utils/logger.js";
-import { hasKeyword } from "../utils/keywords.js";
+import { info, warn } from "../utils/logger.js";
 import { swallow, recordHandledError } from '../core/safe.js';
 import { classifyError } from '../core/errors.js';
 import { buildAttachmentContext } from './attachmentContext.js';
@@ -27,11 +26,10 @@ import { buildTeam } from '../agent/teamReport.js';
 import { understandRequest } from '../agent/understandRequest.js';
 import { DIRECT_ANSWER_PROMPT, EARLIER_ATTACHMENT_PROMPT } from "../agent/prompts.js";
 
-const VALID_DOMAINS = new Set([
-  "dora", "delivery", "sbi", "people", "sprint", "retro", "roadmap", "okr", "sop", "critic",
-  "jira", "github", "notion", "calendar", "slack", "rag"
-]);
-const TRANSFER_TOOL_PREFIX = "transfer_";
+const VALID_DOMAINS = new Set(ROUTER_DOMAINS);
+
+/** Shown only when the summary agent cannot write the answer. */
+const INTEGRATION_DRAFT = "I read the systems you asked about but could not write the answer. Please ask again.";
 
 function toArray(value) {
   return Array.isArray(value) ? value : [];
@@ -104,25 +102,6 @@ export class LangGraphAgentService {
     this.initialized = false;
     this.tools = [];
     this.ragEnabled = false;
-    this.domainToolNames = {
-      dora: new Set(["calculate_dora_metrics", "transfer_to_dora_agent"]),
-      delivery: new Set(["analyze_delivery_bottlenecks", "transfer_to_delivery_agent", "search_issues", "get_pull_requests"]),
-      sbi: new Set(["format_sbi_feedback", "transfer_to_sbi_agent", "slack_search_messages"]),
-      people: new Set(["analyze_personnel_growth", "transfer_to_people_agent"]),
-      sprint: new Set(["calculate_sprint_plan", "transfer_to_sprint_agent"]),
-      retro: new Set(["generate_sprint_retro", "transfer_to_retro_agent", "slack_search_messages", "slack_post_message"]),
-      roadmap: new Set(["get_roadmap_alignment", "transfer_to_roadmap_agent"]),
-      okr: new Set(["evaluate_okr_progress", "transfer_to_okr_agent"]),
-      sop: new Set(["query_sop_compliance", "transfer_to_sop_agent"]),
-      critic: new Set(["audit_em_report", "transfer_to_critic_agent"]),
-      // `<integration>_read` is the one tool of each integration worker agent (ADR-012).
-      jira: new Set(["jira_search", "jira_read", "transfer_to_jira_agent"]),
-      github: new Set(["search_issues", "issue_read", "get_pull_requests", "get_dora_events", "github_read", "transfer_to_github_agent"]),
-      notion: new Set(["notion_search", "notion_read", "transfer_to_notion_agent"]),
-      calendar: new Set(["get_calendar_events", "get_event_details", "calendar_read", "transfer_to_calendar_agent"]),
-      slack: new Set(["slack_search_messages", "slack_post_message", "slack_list_channels", "slack_read", "transfer_to_slack_agent"]),
-      rag: new Set([RAG_TOOL_NAME]),
-    };
     this.runtimeMetrics = {
       totalQueries: 0,
       routerQueries: 0,
@@ -131,7 +110,6 @@ export class LangGraphAgentService {
       offQueries: 0,
       toolGroundedRequired: 0,
       toolGroundedMet: 0,
-      unwantedRagInvocations: 0,
       lowConfidenceClarifications: 0,
     };
   }
@@ -149,13 +127,7 @@ export class LangGraphAgentService {
     this.ragEnabled = !!ragStatus.initialized;
 
     if (runtime.mode === "full") {
-      const readiness = await checkAgentReadiness();
-      if (!readiness.ready) {
-        throw new Error(`Agent not ready: ${readiness.error || "unknown error"}`);
-      }
-      const { tools } = await getAgentTools();
-      this.tools = tools;
-      this.refreshDomainToolMap();
+      this.tools = (await initializeIntegrationReader()).tools;
     }
 
     this.initialized = true;
@@ -219,8 +191,7 @@ export class LangGraphAgentService {
       this.runtimeMetrics.routerQueries += 1;
       result = await this.runRagOnlyPath(userQuery, ragMode, decision, options);
     } else {
-      // Router rollout "off"/"shadow" used to run an all-domains supervisor; the planner is now
-      // always enforced. The setting is still reported so a stale config is visible.
+      // The planner is always enforced. A stale "off" or "shadow" setting is only reported.
       if (rollout.mode !== "enforced" && rollout.mode !== "on") decision.reasons.push(`router_rollout_${rollout.mode}_ignored`);
       // Enforced mode
       const resumed = await this.resumePendingRequest(userQuery, options);
@@ -514,8 +485,7 @@ export class LangGraphAgentService {
       }
     }
 
-    const requiresWorkspaceDomains = this.requiresWorkspaceDomains(routingPlan);
-    const forceToolUse = routingPlan.must_use_tools || requiresWorkspaceDomains;
+    const forceToolUse = routingPlan.must_use_tools;
     const qLower = String(query || "").toLowerCase();
     const isDocQuery = ["rubric", "pdf", "doc", "document", "uploaded", "file", "what is in", "sop", "guide", "pointer", "summary", "policy"].some((kw) => qLower.includes(kw));
     
@@ -580,61 +550,49 @@ export class LangGraphAgentService {
 
     // Integration-only plans (jira / github / notion / calendar / slack with no capability
     // domain) still need an LLM to choose MCP tool arguments: each system's own agent is asked
-    // directly. Only a plan that names no system goes through the supervisor.
-    if (decision.mcpReady && forceToolUse) {
-      const threadContext = threadContextFor("supervisor", options.messages, query);
-      const readsSeveral = selectedDomains.length > 1;
-      const runOptions = {
+    // directly.
+    if (decision.mcpReady && selectedDomains.length > 0) {
+      const threadContext = threadContextFor("integration", options.messages, query);
+      const read = (request) => readIntegrations(selectedDomains, request, {
         ...options,
         // Context only, never the thread's messages.
         history: threadContext ? [{ role: "system", content: threadContext }] : [],
-        messages: [],
-        threadId: options.threadId,
-        routingPlan,
-        maxIterations: 25,
-      };
-      const runAgents = (request) => (selectedDomains.length > 0
-        ? readIntegrations(selectedDomains, request, runOptions)
-        : executeAgentQuery(request, runOptions));
+      });
       const askUser = (answer) => {
         decision.selectedPath = "clarification";
         decision.needsClarification = true;
         return { answer, sources: [] };
       };
-      const readNothing = (result) => !toArray(result.toolsUsed).some((t) => String(t).endsWith("_read"));
+      const readNothing = ({ toolsUsed, asks }) => toolsUsed.length === 0 && asks.length === 0;
 
-      let supervisorResult = await runAgents(query);
-      if (readNothing(supervisorResult) && toArray(supervisorResult.asks).length === 0) {
+      let result = await read(query);
+      if (readNothing(result)) {
         // The agent did not know what to read: work out what the user means, or ask.
         const understood = await understandRequest(query, threadContext);
         if (understood?.clear) {
           decision.request = understood.request;
-          supervisorResult = await runAgents(understood.request);
+          result = await read(understood.request);
         }
-        if (understood && readNothing(supervisorResult) && toArray(supervisorResult.asks).length === 0) return askUser(understood.question);
+        if (understood && readNothing(result)) return askUser(understood.question);
       }
-      decision.toolsUsed = toArray(supervisorResult.toolsUsed);
-      const asks = [...new Set(toArray(supervisorResult.asks))];
+      const { toolsUsed, asks, toolOutputs } = result;
+      decision.toolsUsed = toolsUsed;
       // Nothing was read because the request left something open: ask, do not report a failure.
-      if (asks.length > 0 && readNothing(supervisorResult)) return askUser(asks.join("\n\n"));
+      if (asks.length > 0 && toolsUsed.length === 0) return askUser(asks.join("\n\n"));
 
-      // Of several systems, one that could not be read is named in the answer; the others still count.
-      const readPlan = readsSeveral ? { ...routingPlan, domains: selectedDomains.filter((d) => decision.toolsUsed.includes(`${d}_read`)) } : routingPlan;
-      const policy = this.validatePolicy(readPlan, decision.toolsUsed, forceToolUse);
-      decision.policy = policy;
-      if (policy.violations.length === 0) {
+      decision.policy = checkToolPolicy(selectedDomains, toolsUsed);
+      // A system that could not be read is named in the answer; the others still count.
+      if (toolsUsed.length > 0) {
         this.runtimeMetrics.toolGroundedMet += 1;
-        decision.selectedPath = "integration-supervisor";
-        this.updateUnwantedRagMetric(routingPlan, policy.invokedDomains);
+        decision.selectedPath = "integration-agents";
         return {
-          answer: applyFigureCheck("integration", supervisorResult.response || "No response generated.", toArray(supervisorResult.toolOutputs), decision, { query }),
+          answer: applyFigureCheck("integration", INTEGRATION_DRAFT, toolOutputs, decision, { query }),
           sources: [],
-          evidence: toArray(supervisorResult.toolOutputs),
+          evidence: toolOutputs,
         };
       }
 
-      decision.reasons.push("policy_violations_detected");
-      decision.reasons.push(...policy.violations.map((v) => `policy:${v}`));
+      decision.reasons.push("policy_violations_detected", ...decision.policy.violations.map((v) => `policy:${v}`));
     } else if (forceToolUse && !decision.mcpReady) {
       decision.reasons.push("mcp_required_but_unavailable");
     }
@@ -695,7 +653,7 @@ export class LangGraphAgentService {
     // The engineer a tool found on the roster (it returned their id and name), for thread state.
     const member = (result.runs || []).map((r) => r?.data).find((d) => d?.engineer_id && d?.displayName);
     if (member) decision.focusEngineer = { id: String(member.engineer_id), name: String(member.displayName) };
-    decision.policy = this.validatePolicy(routingPlan, decision.toolsUsed, true);
+    decision.policy = checkToolPolicy(domains, decision.toolsUsed);
     if (result.verification.grounded && decision.policy.violations.length === 0) {
       this.runtimeMetrics.toolGroundedMet += 1;
     }
@@ -729,7 +687,7 @@ export class LangGraphAgentService {
     if (engineer) return { query: pending.query, routingPlan: pending.routingPlan, engineer };
     const reply = String(userQuery).trim().replace(/[.!?]+$/, "");
     const looksLikeName = words.length <= 2 && /^[\p{L}][\p{L}'._ -]+$/u.test(reply) && !NOT_A_NAME_RE.test(reply)
-      && this.getFallbackRoutingPlan("pending_reply", reply).domains.every((d) => d === "rag");
+      && getDeterministicFallbackPlan(reply, "pending_reply").domains.length === 0;
     return looksLikeName ? { unknownName: reply } : null;
   }
 
@@ -794,8 +752,8 @@ export class LangGraphAgentService {
       const rawPlan = await routerChain.invoke({ query, options }, { callbacks });
       return this.normalizeRoutingPlan(rawPlan);
     } catch (error) {
-      warn({ module: "agentService", action: "routerFallback", err: error }, "LLM router failed, using passthrough fallback");
-      return this.getFallbackRoutingPlan("router_failed", query, options);
+      warn({ module: "agentService", action: "routerFallback", err: error }, "LLM router failed, using the rule-based plan");
+      return this.normalizeRoutingPlan(getDeterministicFallbackPlan(query, "router_failed"));
     }
   }
 
@@ -820,181 +778,6 @@ export class LangGraphAgentService {
     };
   }
 
-  getFallbackRoutingPlan(reason, query = "", options = {}) {
-    const q = String(query).toLowerCase();
-    const attachments = Array.isArray(options?.attachments) ? options.attachments : [];
-    if (attachments.length > 0 || q.includes("[attachment:") || q.includes("[image attachment:") || q.includes("# document executive context:")) {
-      return {
-        intent_type: "ATTACHMENT_DIRECT",
-        domains: [],
-        must_use_tools: false,
-        allow_rag: false,
-        confidence: 1.0,
-        reasoning_summary: "Attachment fallback: Direct document context present in prompt.",
-      };
-    }
-    const domains = [];
-    if (hasKeyword(q, "dora") || q.includes("lead time") || hasKeyword(q, "mttr") || q.includes("deployment frequency")) {
-      domains.push("dora");
-    }
-    if (hasKeyword(q, "delivery") || hasKeyword(q, "wip") || hasKeyword(q, "throughput") || q.includes("cycle time") || hasKeyword(q, "github") || hasKeyword(q, "pr") || hasKeyword(q, "issue") || hasKeyword(q, "jira")) {
-      domains.push("delivery");
-    }
-    if (hasKeyword(q, "sbi") || hasKeyword(q, "feedback") || hasKeyword(q, "coaching")) {
-      domains.push("sbi");
-    }
-    if (hasKeyword(q, "people") || hasKeyword(q, "1-on-1") || hasKeyword(q, "career") || hasKeyword(q, "burnout") || hasKeyword(q, "calendar")) {
-      domains.push("people");
-    }
-    if (hasKeyword(q, "sprint") || hasKeyword(q, "velocity") || hasKeyword(q, "capacity")) {
-      domains.push("sprint");
-    }
-    if (hasKeyword(q, "retro") || hasKeyword(q, "retrospective")) {
-      domains.push("retro");
-    }
-    if (hasKeyword(q, "sop") || hasKeyword(q, "compliance") || hasKeyword(q, "adr")) {
-      domains.push("sop");
-    }
-    if (hasKeyword(q, "roadmap") || hasKeyword(q, "milestone") || hasKeyword(q, "drift")) {
-      domains.push("roadmap");
-    }
-    if (hasKeyword(q, "okr") || hasKeyword(q, "kpi") || hasKeyword(q, "notion")) {
-      domains.push("okr");
-    }
-    if (hasKeyword(q, "critic") || hasKeyword(q, "audit")) {
-      domains.push("critic");
-    }
-    
-    const isDocQuery = hasKeyword(q, "pdf") || hasKeyword(q, "doc") || hasKeyword(q, "file") || hasKeyword(q, "guide") || hasKeyword(q, "rubric") || hasKeyword(q, "sop") || hasKeyword(q, "pointer") || hasKeyword(q, "summary");
-    if (domains.length === 0 || isDocQuery) {
-      domains.push("rag");
-    }
-
-    const hasWorkspaceDomains = domains.some((d) => d !== "rag" && d !== "sop");
-    const allowRag = !hasWorkspaceDomains && (domains.includes("rag") || isDocQuery);
-
-    return {
-      domains,
-      must_use_tools: hasWorkspaceDomains,
-      allow_rag: allowRag,
-      confidence: 0.9,
-      reasoning_summary: `Fallback routing plan: ${reason}.`,
-      _routerFailed: true,
-    };
-  }
-
-  requiresWorkspaceDomains(plan) {
-    return toArray(plan?.domains).some((domain) => domain !== "rag" && domain !== "sop");
-  }
-
-  hasMeaningfulToolCalls(toolsUsed) {
-    const arr = toArray(toolsUsed);
-    if (arr.length === 0) return false;
-    return arr.some((toolName) =>
-      typeof toolName === "string" &&
-      (toolName === RAG_TOOL_NAME ||
-        Object.entries(this.domainToolNames).some(([domain, names]) =>
-          domain !== "rag" && !toolName.startsWith(TRANSFER_TOOL_PREFIX) && names.has(toolName),
-        )),
-    );
-  }
-
-  mapInvokedDomains(toolsUsed = []) {
-    this.refreshDomainToolMap();
-    const invoked = new Set();
-    for (const toolName of toArray(toolsUsed)) {
-      if (typeof toolName !== "string") {
-        continue;
-      }
-      if (toolName.startsWith(TRANSFER_TOOL_PREFIX)) {
-        const domain = toolName.replace(/^transfer_to_|^transfer_/, "").replace(/_agent$/, "");
-        if (VALID_DOMAINS.has(domain)) {
-          invoked.add(domain);
-        }
-        continue;
-      }
-      if (toolName === RAG_TOOL_NAME) {
-        invoked.add("rag");
-        continue;
-      }
-      let mapped = false;
-      for (const [domain, names] of Object.entries(this.domainToolNames)) {
-        if (domain === "rag") continue;
-        if (names.has(toolName)) {
-          invoked.add(domain);
-          mapped = true;
-        }
-      }
-      if (!mapped) {
-        for (const domain of Object.keys(this.domainToolNames)) {
-          if (domain === "rag") continue;
-          if (toolName.includes(domain)) {
-            invoked.add(domain);
-          }
-        }
-      }
-    }
-    return invoked;
-  }
-
-  domainHasTools(domain) {
-    if (!this.domainToolNames[domain]) return false;
-    return this.domainToolNames[domain].size > 0;
-  }
-
-  hasExecutedDomainTool(domain, toolsUsed) {
-    const names = this.domainToolNames[domain];
-    if (!names) return false;
-    return toArray(toolsUsed).some(
-      (toolName) => typeof toolName === "string" && (names.has(toolName) || toolName.includes(domain)),
-    );
-  }
-
-  validatePolicy(routingPlan, toolsUsed, forceToolUse) {
-    const invokedDomains = this.mapInvokedDomains(toolsUsed);
-    const selectedDomains = toArray(routingPlan?.domains);
-    const selectedWorkspaceDomains = selectedDomains.filter((domain) => domain !== "rag" && domain !== "sop");
-    const violations = [];
-    const missingDomains = [];
-    const unexpectedDomains = [];
-
-    if (forceToolUse && !this.hasMeaningfulToolCalls(toolsUsed)) {
-      violations.push("required_tool_call_missing");
-    }
-
-    for (const domain of selectedWorkspaceDomains) {
-      if (this.domainHasTools(domain) && !this.hasExecutedDomainTool(domain, toolsUsed)) {
-        missingDomains.push(domain);
-      }
-    }
-
-    for (const domain of invokedDomains) {
-      if (domain === "rag") {
-        if (!routingPlan.allow_rag) {
-          violations.push("rag_invoked_when_disallowed");
-        }
-        continue;
-      }
-      if (!selectedWorkspaceDomains.includes(domain)) {
-        unexpectedDomains.push(domain);
-      }
-    }
-
-    if (missingDomains.length > 0) {
-      violations.push(`missing_selected_domains:${missingDomains.join(",")}`);
-    }
-    if (unexpectedDomains.length > 0) {
-      violations.push(`unexpected_domains:${unexpectedDomains.join(",")}`);
-    }
-
-    return {
-      violations,
-      missingDomains,
-      unexpectedDomains,
-      invokedDomains: Array.from(invokedDomains),
-    };
-  }
-
   buildClarificationResult(query, routingPlan, filename = null) {
     const selected = toArray(routingPlan.domains);
     const domainText = selected.length > 0 ? selected.join(", ") : "workspace systems";
@@ -1013,58 +796,27 @@ export class LangGraphAgentService {
     };
   }
 
-  updateUnwantedRagMetric(routingPlan, invokedDomains) {
-    const domainArray = toArray(invokedDomains);
-    if (!routingPlan?.allow_rag && domainArray.includes("rag")) {
-      this.runtimeMetrics.unwantedRagInvocations += 1;
-    }
-  }
-
   computeSuccessGates(gateConfig = {}) {
-    const routerQueries = this.runtimeMetrics.routerQueries || 1;
     const toolGroundedRequired = this.runtimeMetrics.toolGroundedRequired || 1;
-    const unwantedRagRate = this.runtimeMetrics.unwantedRagInvocations / routerQueries;
     const toolGroundedRate = this.runtimeMetrics.toolGroundedMet / toolGroundedRequired;
 
     return {
       thresholds: {
         domainSelectionAccuracyMin: gateConfig.domainSelectionAccuracyMin ?? 0.9,
-        unwantedRagRateMax: gateConfig.unwantedRagRateMax ?? 0.05,
         toolGroundedRateMin: gateConfig.toolGroundedRateMin ?? 0.95,
         emUsefulnessMin: gateConfig.emUsefulnessMin ?? 0.8,
       },
       runtime: {
-        unwantedRagRate,
         toolGroundedRate,
         domainSelectionAccuracy: null,
         emUsefulness: null,
       },
       pass: {
-        unwantedRagRate: unwantedRagRate <= (gateConfig.unwantedRagRateMax ?? 0.05),
         toolGroundedRate: toolGroundedRate >= (gateConfig.toolGroundedRateMin ?? 0.95),
         domainSelectionAccuracy: null,
         emUsefulness: null,
       },
     };
-  }
-
-  refreshDomainToolMap() {
-    const jiraTools = toArray(getJiraMCPTools()).map((tool) => tool?.name).filter(Boolean);
-    const githubTools = toArray(getGithubMCPTools()).map((tool) => tool?.name).filter(Boolean);
-    const notionTools = toArray(getNotionMCPTools()).map((tool) => tool?.name).filter(Boolean);
-    const calendarTools = toArray(getGoogleMCPTools()).map((tool) => tool?.name).filter(Boolean);
-
-    this.domainToolNames.dora = new Set(["calculate_dora_metrics", "transfer_to_dora_agent"]);
-    this.domainToolNames.delivery = new Set(["analyze_delivery_bottlenecks", "transfer_to_delivery_agent", ...githubTools, ...jiraTools]);
-    this.domainToolNames.sbi = new Set(["format_sbi_feedback", "transfer_to_sbi_agent"]);
-    this.domainToolNames.people = new Set(["analyze_personnel_growth", "transfer_to_people_agent", ...calendarTools]);
-    this.domainToolNames.sprint = new Set(["calculate_sprint_plan", "transfer_to_sprint_agent"]);
-    this.domainToolNames.retro = new Set(["generate_sprint_retro", "transfer_to_retro_agent"]);
-    this.domainToolNames.roadmap = new Set(["get_roadmap_alignment", "transfer_to_roadmap_agent"]);
-    this.domainToolNames.okr = new Set(["evaluate_okr_progress", "transfer_to_okr_agent", ...notionTools]);
-    this.domainToolNames.sop = new Set(["query_sop_compliance", "transfer_to_sop_agent"]);
-    this.domainToolNames.critic = new Set(["audit_em_report", "transfer_to_critic_agent"]);
-    this.domainToolNames.rag = new Set([RAG_TOOL_NAME]);
   }
 
   getRolloutDecision(seed, routerRuntime = {}) {
@@ -1179,15 +931,13 @@ export class LangGraphAgentService {
     const runtimeConfig = getRuntimeConfig();
     const runtimeMode = runtimeConfig.mode;
     const llmStatus = await getLLMStatus().catch(swallow('services.agentService', { initialized: false }));
-    const readiness = this.initialized
-      ? { ready: true, toolCount: this.tools.length }
-      : (runtimeMode === "full"
-          ? await checkAgentReadiness().catch(swallow('services.agentService', { ready: false, toolCount: 0 }))
-          : { ready: false, toolCount: 0 });
+    const tools = this.initialized || runtimeMode !== "full"
+      ? this.tools
+      : (await initializeIntegrationReader().catch(swallow('services.agentService', { tools: [] }))).tools;
     return {
       ready: this.initialized,
-      mcpReady: readiness.ready,
-      toolCount: this.tools.length || readiness.toolCount || 0,
+      mcpReady: tools.length > 0,
+      toolCount: tools.length,
       ragEnabled: this.ragEnabled,
       llmReady: !!llmStatus.initialized,
       runtimeMode,
@@ -1198,23 +948,6 @@ export class LangGraphAgentService {
         successGates: this.computeSuccessGates(runtimeConfig.router?.successGates || {}),
       },
     };
-  }
-
-  async getAvailableTools() {
-    if (!this.initialized) {
-      await this.initialize();
-    }
-    if (getRuntimeConfig().mode !== "full") {
-      return [];
-    }
-    if (this.tools.length > 0) {
-      return this.tools.map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-      }));
-    }
-    const { toolInfo } = await getAgentTools();
-    return toolInfo;
   }
 
   async ensureLlmReadyForQuery() {

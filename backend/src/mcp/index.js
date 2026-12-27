@@ -148,7 +148,7 @@ const describeMCPCall = (toolName, parameters) => ({ name: `mcp_${toolName}`, in
 
 export const executeMCPTool = traced(describeMCPCall, async (toolName, parameters) => {
   try {
-    // Domain harnesses can be invoked outside the supervisor during recovery.
+    // Domain tools can run before start-up has finished.
     // Ensure their MCP dependencies have been loaded before resolving a tool.
     await ensureMCPReady();
     info(`Executing MCP tool`, { toolName });

@@ -1,69 +1,30 @@
-/**
- * Base Micro-Agent Factory & Shared Utilities (GoF Factory Method & Utility Pattern)
- * Standardizes agent compilation, MCP tool invocation with timeouts,
- * identity resolution, and repository config extraction across all 10 EM domain agents.
- */
+/** Shared by the domain tools and the integration agents: the agent factory, MCP calls, and repository and person lookup. */
 
 import { createAgent } from 'langchain';
-import { renderTemplate } from '@langchain/core/prompts';
 import { getChatModel } from '../llm/index.js';
 import settingsService from '../services/settingsService.js';
 import identityService from '../services/identityService.js';
-import { info, warn, debug } from '../utils/logger.js';
+import { debug } from '../utils/logger.js';
 import { recordHandledError, swallow } from '../core/safe.js';
 import { AppError } from '../core/errors.js';
 import { cachedResultLabel, formatSnapshotTime } from '../mcp/baseToolHarness.js';
 
 /**
- * GoF Factory Method: Instantiates and compiles a LangGraph domain micro-agent
- * with 1-tool bounding, custom tool support, and fallback model resiliency.
- *
- * @param {Object} config
- * @param {string} config.name - e.g. 'dora_agent', 'delivery_agent'
- * @param {import('@langchain/core/tools').StructuredTool} config.defaultTool
- * @param {any} config.promptTemplate
- * @param {Array<import('@langchain/core/tools').StructuredTool>} [config.customTools]
- * @param {Object} [config.options]
- * @returns {any} Compiled LangGraph agent
+ * Build an agent with exactly one tool (ADR-002: a small local model picks worse from more).
+ * @param {{ name: string, tool: import('@langchain/core/tools').StructuredTool, systemPrompt: string, llm?: object }} config
+ * @returns {any} compiled LangGraph agent
  */
-export function createMicroAgent({ name, defaultTool, promptTemplate, customTools = null, options = {} }) {
-  let llm = options.llm;
-  if (!llm) {
+export function createMicroAgent({ name, tool, systemPrompt, llm }) {
+  let model = llm;
+  if (!model) {
     try {
-      llm = getChatModel();
+      model = getChatModel();
     } catch (e) {
       recordHandledError(`agent.baseAgent.createMicroAgent.${name}`, e);
-      llm = createUnavailableModel(e);
+      model = createUnavailableModel(e);
     }
   }
-
-  const tools = customTools && customTools.length > 0 ? customTools : [defaultTool];
-
-  const agent = createAgent({
-    model: llm,
-    tools,
-    name,
-    // createAgent reads only systemPrompt; a `prompt` option is silently ignored.
-    systemPrompt: systemPromptText(promptTemplate),
-    ...(options.middleware ? { middleware: options.middleware } : {}),
-  });
-
-  return agent.graph;
-}
-
-/**
- * The agent's system prompt as text. Agent prompts are single system-message templates
- * without variables; a variable left unfilled throws here instead of reaching the model.
- * @param {any} promptTemplate a ChatPromptTemplate or a string
- * @returns {string | undefined}
- */
-export function systemPromptText(promptTemplate) {
-  if (!promptTemplate) return undefined;
-  if (typeof promptTemplate === 'string') return promptTemplate;
-  const parts = (promptTemplate.promptMessages || [])
-    .map((m) => (m?.prompt?.template ? renderTemplate(m.prompt.template, m.prompt.templateFormat, {}) : ''))
-    .filter(Boolean);
-  return parts.length > 0 ? parts.join('\n\n') : undefined;
+  return createAgent({ model, tools: [tool], name, systemPrompt }).graph;
 }
 
 /**
@@ -192,11 +153,3 @@ export function createProvenanceNotice(isCached, syncedAt, liveSourceName = 'Liv
     ? `> ⚠️ **Notice**: Live source unavailable. ${cachedResultLabel(syncedAt)} (kept for at most 5 minutes).`
     : `> ✅ **Notice**: Fresh operational telemetry retrieved via ${liveSourceName} at \`${formatSnapshotTime(syncedAt) || 'an unrecorded time'}\`.`;
 }
-
-export default {
-  createMicroAgent,
-  safeExecuteMCPTool,
-  resolveGithubTarget,
-  resolveMemberTarget,
-  createProvenanceNotice,
-};

@@ -1,6 +1,6 @@
 /**
  * Summary agent: writes the one final chat answer for tool-backed paths (capability pipeline,
- * integration supervisor) from the domain agents' drafts and the tools' structured data.
+ * integration agents) from the tools' drafts and the tools' structured data.
  *
  * - Local LLM only, through llm/gateway.js (task 'compose', model from llm/models.js) with a schema.
  * - Every figure in the composed answer must appear in the draft, the evidence or the question
@@ -22,7 +22,7 @@ import { RECORD_LIST_RULES, SUMMARY_AGENT_SYSTEM_PROMPT } from './prompts.js';
 import { describeWorkItems, isShortList, onlyWorkItems, renderWorkItems, workItemsIn } from './workItems.js';
 
 /** Paths whose answer is assembled from several tools and gets one composed answer. */
-export const COMPOSED_PATHS = new Set(['capability-pipeline', 'integration-supervisor']);
+export const COMPOSED_PATHS = new Set(['capability-pipeline', 'integration-agents']);
 
 // The whole prompt must fit the model's window with room for the answer: Ollama cuts the start of a
 // longer prompt without an error, which dropped the first topics of multi-topic answers.

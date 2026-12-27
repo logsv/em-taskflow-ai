@@ -1,11 +1,10 @@
 import { z } from 'zod';
-import { sbiAgentPromptTemplate } from './prompts.js';
 import { createDeterministicToolHarness } from '../mcp/baseToolHarness.js';
 import databaseService from '../db/postgres.js';
 import settingsService from '../services/settingsService.js';
 import identityService from '../services/identityService.js';
 import { warn } from '../utils/logger.js';
-import { createMicroAgent, safeExecuteMCPTool, resolveMemberTarget, whichEngineerQuestion } from './baseAgent.js';
+import { safeExecuteMCPTool, resolveMemberTarget, whichEngineerQuestion } from './baseAgent.js';
 import { swallow, recordHandledError } from '../core/safe.js';
 
 // Subjective labels are not observations. They are taken out and the manager is asked to
@@ -509,13 +508,3 @@ ${gapsLine}${artifactsSection}
     };
   },
 });
-
-export function createSbiAgent(customTools = null, options = {}) {
-  return createMicroAgent({
-    name: 'sbi_agent',
-    defaultTool: sbiFeedbackTool,
-    promptTemplate: sbiAgentPromptTemplate,
-    customTools,
-    options,
-  });
-}

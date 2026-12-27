@@ -2,7 +2,7 @@ import _ from 'lodash';
 
 /**
  * MultiAgentTrajectoryStrategy
- * Strategy Pattern implementation for evaluating supervisor domain routing,
+ * Strategy Pattern implementation for evaluating domain routing,
  * trajectory step efficiency, and 1-tool SLM constraint adherence on the local chat model.
  */
 export class MultiAgentTrajectoryStrategy {

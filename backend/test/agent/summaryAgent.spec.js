@@ -112,7 +112,7 @@ describe('summaryAgent', () => {
 
   it('drops the draft\'s unverified-figure warning once the composed answer no longer has those figures', async () => {
     const draft = `${DRAFT}\n\n> ⚠️ **Unverified figures:** 114 does not appear in the sources this answer was written from. Treat it as unconfirmed.`;
-    const decision = { ...decisionFor('integration-supervisor'), verification: { figures: { checked: 3, unsupported: ['114'], supported: false } } };
+    const decision = { ...decisionFor('integration-agents'), verification: { figures: { checked: 3, unsupported: ['114'], supported: false } } };
     const llm = jasmine.createSpy('llm').and.resolveTo({ value: GOOD, attempts: 1 });
     const answer = await composeFinalAnswer({ query: 'How is delivery?', draft, evidence: EVIDENCE, decision, llm });
     expect(answer).not.toContain('Unverified');
@@ -123,7 +123,7 @@ describe('summaryAgent', () => {
 
   it('returns the draft with its warning when the composed answer repeats a figure the draft check flagged', async () => {
     const draft = `${DRAFT.replace('is open.', 'is open. 114 issues are unverified.')}\n\n> ⚠️ **Unverified figures:** 114 does not appear in the sources this answer was written from. Treat it as unconfirmed.`;
-    const decision = { ...decisionFor('integration-supervisor'), verification: { figures: { checked: 3, unsupported: ['114'], supported: false } } };
+    const decision = { ...decisionFor('integration-agents'), verification: { figures: { checked: 3, unsupported: ['114'], supported: false } } };
     const llm = jasmine.createSpy('llm').and.resolveTo({ value: { ...GOOD, answer: `${GOOD.answer} There are 114 open issues.` }, attempts: 1 });
     const answer = await composeFinalAnswer({ query: 'How is delivery?', draft, evidence: EVIDENCE, decision, llm });
     expect(answer).toBe(draft);
@@ -132,7 +132,7 @@ describe('summaryAgent', () => {
 
   it('keeps a flagged figure when the evidence the summary agent sees does contain it', async () => {
     const draft = `${DRAFT}\n\n> ⚠️ **Unverified figures:** 114 does not appear in the sources this answer was written from. Treat it as unconfirmed.`;
-    const decision = { ...decisionFor('integration-supervisor'), verification: { figures: { checked: 3, unsupported: ['114'], supported: false } } };
+    const decision = { ...decisionFor('integration-agents'), verification: { figures: { checked: 3, unsupported: ['114'], supported: false } } };
     const llm = jasmine.createSpy('llm').and.resolveTo({ value: { ...GOOD, answer: `${GOOD.answer} There are 114 open issues.` }, attempts: 1 });
     const evidence = [...EVIDENCE, { domain: 'github', tool: 'search_issues', data: { total_count: 114 } }];
     const answer = await composeFinalAnswer({ query: 'How is delivery?', draft, evidence, decision, llm });
@@ -158,7 +158,7 @@ describe('summaryAgent', () => {
     expect(await composeFinalAnswer({ query: 'q', draft: 'nothing found', decision: ungrounded, llm })).toBe('nothing found');
     expect(ungrounded.summaryAgent.reason).toBe('no_grounded_evidence');
     expect(llm).not.toHaveBeenCalled();
-    expect([...COMPOSED_PATHS].sort()).toEqual(['capability-pipeline', 'integration-supervisor']);
+    expect([...COMPOSED_PATHS].sort()).toEqual(['capability-pipeline', 'integration-agents']);
   });
 
   it('never calls a real model in specs unless one is injected', async () => {

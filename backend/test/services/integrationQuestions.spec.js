@@ -2,7 +2,7 @@ import { AIMessage } from '@langchain/core/messages';
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import { FakeListChatModel } from '@langchain/core/utils/testing';
 import { z } from 'zod';
-import { initializeAgent, resetAgent } from '../../src/agent/graph.js';
+import { initializeIntegrationReader, resetIntegrationReader } from '../../src/agent/integrationReader.js';
 import { LangGraphAgentService } from '../../src/services/agentService.js';
 import identityService from '../../src/services/identityService.js';
 
@@ -24,26 +24,22 @@ class ScriptedModel extends FakeListChatModel {
 
 const callTool = (name, args) => new AIMessage({ content: '', tool_calls: [{ id: 'call_1', name, args }] });
 
-describe('Questions about one system', () => {
-  let supervisor;
+describe('Questions about connected systems', () => {
   let searches;
 
-  beforeEach(resetAgent);
-  afterEach(resetAgent);
+  beforeEach(resetIntegrationReader);
+  afterEach(resetIntegrationReader);
 
   async function ask(replies, { domains = ['jira'], search = async () => JSON.stringify({ status: 'SUCCESS', total: 7 }) } = {}) {
     const llm = new ScriptedModel(replies);
     searches = [];
-    supervisor = jasmine.createSpy('supervisor').and.resolveTo({ messages: [] });
     const tool = (name, field) => new DynamicStructuredTool({
       name, description: name, schema: z.object({ [field]: z.string().optional() }),
       func: async (args) => { searches.push(name); return search(args); },
     });
-    await initializeAgent({
+    await initializeIntegrationReader({
       llm,
-      skipMcpInit: true,
-      integrationTools: { jira: [tool('jira_search', 'jql')], slack: [tool('slack_list_channels', 'cursor')] },
-      createSupervisor: () => ({ invoke: supervisor }),
+      toolGroups: { jira: [tool('jira_search', 'jql')], slack: [tool('slack_list_channels', 'cursor')] },
     });
     const decision = { mcpReady: true, reasons: [], toolsUsed: [], ragMode: 'baseline' };
     const plan = { domains, must_use_tools: true, allow_rag: false, confidence: 0.95 };
@@ -51,19 +47,18 @@ describe('Questions about one system', () => {
     return { llm, decision, result };
   }
 
-  it('go to that system\'s own agent with one model call, not to the supervisor', async () => {
+  it('go to that system\'s own agent with one model call', async () => {
     const { llm, decision, result } = await ask([callTool('jira_read', { status: 'open' })]);
-    expect(supervisor).not.toHaveBeenCalled();
     expect(llm.calls).toBe(1);
     expect(searches).toEqual(['jira_search']);
     expect(decision.toolsUsed).toEqual(['jira_read']);
-    expect(decision.selectedPath).toBe('integration-supervisor');
+    expect(decision.selectedPath).toBe('integration-agents');
     expect(result.evidence).toEqual([JSON.stringify({ status: 'SUCCESS', total: 7 })]);
   });
 
   it('keep a failed read as evidence', async () => {
     const { decision, result } = await ask([callTool('jira_read', { status: 'open' })], { search: async () => { throw new Error('Jira answered 502'); } });
-    expect(decision.selectedPath).toBe('integration-supervisor');
+    expect(decision.selectedPath).toBe('integration-agents');
     expect(JSON.parse(result.evidence[0])).toEqual(jasmine.objectContaining({ status: 'FAILED', service: 'jira', message: 'Jira answered 502' }));
   });
 
@@ -85,8 +80,10 @@ describe('Questions about one system', () => {
     await expectAsync(ask([new Error('LLM unavailable')])).toBeRejectedWithError(/LLM unavailable/);
   });
 
-  it('still use the supervisor when the plan names no system', async () => {
-    await ask([new AIMessage('unused')], { domains: [] });
-    expect(supervisor).toHaveBeenCalled();
+  it('name a system that could not be read next to the ones that were', async () => {
+    const { decision, result } = await ask([callTool('jira_read', { status: 'open' })], { domains: ['jira', 'github'] });
+    expect(decision.selectedPath).toBe('integration-agents');
+    expect(decision.policy.missingDomains).toEqual(['github']);
+    expect(result.evidence.map((e) => JSON.parse(e).status)).toEqual(['SUCCESS', 'FAILED']);
   });
 });

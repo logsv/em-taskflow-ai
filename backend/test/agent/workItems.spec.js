@@ -54,7 +54,7 @@ describe('the summary agent decides which work items an answer shows', () => {
   const value = { headline: 'Open tickets', answer: 'One ticket is open.', key_findings: [], risks: [], decisions_needed: [], next_steps: [] };
   const compose = (evidence, asked) => {
     const llm = jasmine.createSpy('llm').and.resolveTo({ value: { ...value, user_asks_for: asked }, attempts: 1 });
-    const decision = { selectedPath: 'integration-supervisor', reasons: [], verification: { grounded: true } };
+    const decision = { selectedPath: 'integration-agents', reasons: [], verification: { grounded: true } };
     return composeFinalAnswer({ query: 'q', draft: 'One ticket.', evidence, decision, llm }).then((answer) => ({ answer, schema: llm.calls.mostRecent().args[0].schema }));
   };
 
@@ -68,7 +68,7 @@ describe('the summary agent decides which work items an answer shows', () => {
 
   it('rejects a count that only appears inside a ticket key', async () => {
     const llm = async () => ({ value: { ...value, answer: 'There are 30 tickets.', user_asks_for: 'something_else' }, attempts: 1 });
-    const decision = { selectedPath: 'integration-supervisor', reasons: [], verification: { grounded: true } };
+    const decision = { selectedPath: 'integration-agents', reasons: [], verification: { grounded: true } };
     const answer = await composeFinalAnswer({ query: 'How many?', draft: 'Two tickets.', evidence: [jira([issue('ENG-30', 'Low'), issue('ENG-1', 'Low')])], decision, llm });
     expect(answer).not.toContain('There are 30');
     expect(answer).toContain('**Jira (2)**');

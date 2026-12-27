@@ -6,11 +6,9 @@ import {
   INTEGRATIONS,
   createIntegrationAgents,
   createIntegrationReadTool,
-  workerMessages,
   runWithIntegrationEvidence,
 } from '../../src/agent/integrationAgents.js';
 import identityService from '../../src/services/identityService.js';
-import { SystemMessage, AIMessage, ToolMessage } from '@langchain/core/messages';
 import { SEARCH_OPTIONS, fitToQuestion, periodRange, withSelf } from '../../src/agent/integrationOptions.js';
 import { getJiraTools } from '../../src/mcp/jira.js';
 import { getGithubTools } from '../../src/mcp/github.js';
@@ -83,9 +81,9 @@ describe('Integration worker agents (ADR-012)', () => {
 
   it('creates one worker per integration that has tools, each named for its router domain', async () => {
     const groups = await realToolGroups();
-    expect(createIntegrationAgents(groups, { llm: mockLlm }).map((a) => a.name))
-      .toEqual(['jira_agent', 'github_agent', 'notion_agent', 'calendar_agent', 'slack_agent']);
-    expect(createIntegrationAgents({ jira: groups.jira }, { llm: mockLlm }).map((a) => a.name)).toEqual(['jira_agent']);
+    expect([...createIntegrationAgents(groups, { llm: mockLlm }).keys()])
+      .toEqual(['jira', 'github', 'notion', 'calendar', 'slack']);
+    expect([...createIntegrationAgents({ jira: groups.jira }, { llm: mockLlm }).keys()]).toEqual(['jira']);
     expect(createIntegrationReadTool('jira', [])).toBeNull();
   });
 
@@ -191,7 +189,7 @@ describe('Integration worker agents (ADR-012)', () => {
     }
     const llm = new RecordingModel({ responses: ['done'] });
     const tools = { github: [new DynamicStructuredTool({ name: 'search_issues', description: 'Search issues', schema: z.object({ query: z.string() }), func: async () => '[]' })] };
-    const [agent] = createIntegrationAgents(tools, { llm });
+    const agent = createIntegrationAgents(tools, { llm }).get('github');
     await agent.invoke({ messages: [new HumanMessage('List open GitHub issues')] });
 
     const [first] = llm.seen[0];
@@ -256,17 +254,6 @@ describe('Search built from the options an agent picks', () => {
     expect(periodRange(undefined, NOW).timeMin).toBe(NOW.toISOString());
   });
 
-  it("gives a worker the question, the thread context and its own calls, not the supervisor's messages", () => {
-    const context = new SystemMessage('[Conversation so far]\nUser: hi');
-    const question = new HumanMessage('Show my tickets');
-    const call = new AIMessage({ content: '', tool_calls: [{ id: '1', name: 'jira_read', args: {} }] });
-    const result = new ToolMessage({ content: '{}', name: 'jira_read', tool_call_id: '1' });
-    const all = [new SystemMessage('Active Routing Plan Policy: delegate'), context, new HumanMessage('older'), question,
-      new AIMessage({ content: '', tool_calls: [{ id: '0', name: 'transfer_to_jira_agent', args: {} }] }),
-      new ToolMessage({ content: 'Successfully transferred', name: 'transfer_to_jira_agent', tool_call_id: '0' }), call, result];
-    expect(workerMessages(all, 'jira_read')).toEqual([context, question, call, result]);
-  });
-
   it('reports what the user must answer when a search could not run', async () => {
     const search = fakeTool('search_issues', { query: z.string() });
     const read = createIntegrationReadTool('github', [search.tool]);
@@ -275,7 +262,7 @@ describe('Search built from the options an agent picks', () => {
     expect(run.toolsUsed).toEqual([]);
   });
 
-  it('gives the supervisor the counts and keeps the full records as evidence', async () => {
+  it('gives the agent the counts and keeps the full records as evidence', async () => {
     const records = JSON.stringify({ total: 1, issues: [{ key: 'ENG-1', summary: 'Login', status: 'To Do', priority: null }], source: 'jira_live_api' });
     const search = new DynamicStructuredTool({ name: 'jira_search', description: 'd', schema: z.object({ jql: z.string(), max_results: z.number() }), func: async () => records });
     const run = await runWithIntegrationEvidence(() => createIntegrationReadTool('jira', [search]).invoke({ status: 'open' }));

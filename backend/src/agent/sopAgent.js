@@ -1,11 +1,9 @@
 import { z } from 'zod';
-import { sopAgentPromptTemplate } from './prompts.js';
 import { createDeterministicToolHarness } from '../mcp/baseToolHarness.js';
-import databaseService from '../db/postgres.js';
 import settingsService from '../services/settingsService.js';
-import { info, warn, error } from '../utils/logger.js';
-import { createMicroAgent, safeExecuteMCPTool } from './baseAgent.js';
-import { swallow, recordHandledError } from '../core/safe.js';
+import { warn } from '../utils/logger.js';
+import { safeExecuteMCPTool } from './baseAgent.js';
+import { swallow } from '../core/safe.js';
 
 export const sopComplianceTool = createDeterministicToolHarness({
   name: 'query_sop_compliance',
@@ -352,13 +350,3 @@ ${citationsList.map((c) => `- ${c}`).join('\n')}
     };
   },
 });
-
-export function createSopAgent(customTools = null, options = {}) {
-  return createMicroAgent({
-    name: 'sop_agent',
-    defaultTool: sopComplianceTool,
-    promptTemplate: sopAgentPromptTemplate,
-    customTools,
-    options,
-  });
-}

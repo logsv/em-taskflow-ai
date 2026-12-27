@@ -1,6 +1,6 @@
 /**
- * Integration worker agents (ADR-012): one supervisor worker per integration (jira, github, notion,
- * calendar, slack), so integration-only plans reach live data.
+ * Integration worker agents (ADR-012): one agent per integration (jira, github, notion, calendar,
+ * slack), so integration-only plans reach live data.
  *
  * - One tool per agent (ADR-002): `<integration>_read` dispatches to that integration's read tools
  *   by which fields the call fills (an issue key reads one issue, a JQL query searches). There is no
@@ -8,17 +8,15 @@
  *   unknown tools. The allowlist below is explicit, so a new MCP tool (or a write tool such as
  *   slack_post_message / create_calendar_event, which need Temporal approval) is never exposed to
  *   chat by accident.
- * - The supervisor keeps only each worker's last message, so the raw tool outputs are also recorded
- *   in request-scoped storage. executeAgentQuery returns them as evidence for the figure check and
- *   the summary agent.
+ * - The raw tool outputs are recorded in request-scoped storage. readIntegrations returns them as
+ *   evidence for the figure check and the summary agent.
  */
 import { describeWorkItems, onlyWorkItems, workItemsIn } from './workItems.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createMiddleware } from 'langchain';
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import { z } from 'zod';
 import { createMicroAgent } from './baseAgent.js';
-import { integrationAgentPromptTemplate } from './prompts.js';
+import { integrationAgentPrompt } from './prompts.js';
 import { SEARCH_OPTIONS, fitToQuestion } from './integrationOptions.js';
 import { recordHandledError } from '../core/safe.js';
 
@@ -169,48 +167,28 @@ export function createIntegrationReadTool(integration, loadedTools = []) {
         }
       }
       store?.outputs.push(text);
-      // The summary agent lists the records from the evidence; the supervisor only needs to know what was found.
+      // The summary agent lists the records from the evidence; the agent only needs to know what was found.
       return store && onlyWorkItems([text]) ? describeWorkItems(workItemsIn([text])) : text;
     },
   });
 }
 
 /**
- * What a worker's model reads: the thread context block, the question, and this worker's own tool
- * calls. The supervisor's routing instructions and handoffs are left out: with them in view the
- * local model answered "I don't have access" instead of calling its tool.
- */
-export function workerMessages(messages = [], toolName) {
-  const typeOf = (m) => m?._getType?.() || m?.role;
-  const isQuestion = (m) => ['human', 'user'].includes(typeOf(m));
-  const last = messages.map(isQuestion).lastIndexOf(true);
-  if (last < 0) return messages;
-  const context = messages.filter((m) => typeOf(m) === 'system' && String(m.content).startsWith('[Conversation so far]')).slice(0, 1);
-  const ownCalls = messages.slice(last + 1).filter((m) => m.name === toolName || m.tool_calls?.some((c) => c.name === toolName));
-  return [...context, messages[last], ...ownCalls];
-}
-
-/**
- * One worker agent per integration that has at least one allowlisted tool loaded.
+ * One agent per integration that has at least one allowlisted tool loaded.
  * @param {Record<string, Array<object>>} toolGroups e.g. { jira: [...], github: [...] }
- * @param {object} [options] passed to createMicroAgent (llm)
+ * @param {{ llm?: object }} [options]
+ * @returns {Map<string, object>} agent by integration
  */
-export function createIntegrationAgents(toolGroups = {}, options = {}) {
-  const agents = [];
+export function createIntegrationAgents(toolGroups = {}, { llm } = {}) {
+  const agents = new Map();
   for (const integration of INTEGRATIONS) {
     const tool = createIntegrationReadTool(integration, toolGroups[integration]);
     if (!tool) continue;
-    agents.push(createMicroAgent({
+    agents.set(integration, createMicroAgent({
       name: integrationAgentName(integration),
-      defaultTool: tool,
-      promptTemplate: integrationAgentPromptTemplate(INTEGRATION_READ_TOOLS[integration].label, tool.name),
-      options: {
-        ...options,
-        middleware: [createMiddleware({
-          name: `${integration}OwnMessages`,
-          wrapModelCall: (request, handler) => handler({ ...request, messages: workerMessages(request.messages, tool.name) }),
-        })],
-      },
+      tool,
+      systemPrompt: integrationAgentPrompt(INTEGRATION_READ_TOOLS[integration].label, tool.name),
+      llm,
     }));
   }
   return agents;

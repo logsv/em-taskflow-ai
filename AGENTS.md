@@ -8,7 +8,7 @@ Keep this file short. Architecture detail lives in `docs/`; service rules live i
 | Path | What | Local rules |
 |---|---|---|
 | `backend/` | Node 22 ESM Express API (port 4000), planner + capability pipeline, workers | `backend/AGENTS.md` |
-| `backend/src/agent/` | 10 domain micro-agents, LLM router, LangGraph supervisor | `backend/src/agent/AGENTS.md` |
+| `backend/src/agent/` | 10 domain tools, 5 integration agents, LLM router | `backend/src/agent/AGENTS.md` |
 | `backend/src/mcp/`, `backend/src/integrations/` | Jira, Notion, GitHub, Slack, Google Calendar tools | `backend/src/mcp/AGENTS.md` |
 | `services/python-ai-service/` | Python 3.12 RAG service (REST, port 8000) | `services/python-ai-service/AGENTS.md` |
 | `frontend/` | React 18 + Vite SPA (port 3000), Admin Portal `/admin` | `frontend/AGENTS.md` |

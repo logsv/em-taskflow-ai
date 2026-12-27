@@ -23,22 +23,6 @@ describe('Agent Service', () => {
     expect(agentService.constructor.name).toBe('LangGraphAgentService');
   });
 
-  it('counts an integration worker\'s handoff and read tool as that integration, not a domain', () => {
-    const service = new LangGraphAgentService();
-    for (const integration of ['jira', 'github', 'notion', 'calendar', 'slack']) {
-      const policy = service.validatePolicy({ domains: [integration] }, [`transfer_to_${integration}_agent`, `${integration}_read`], true);
-      expect(policy.violations).withContext(integration).toEqual([]);
-      expect(policy.invokedDomains).withContext(integration).toEqual([integration]);
-    }
-  });
-
-  it('rejects an integration answer when the worker was only handed off to and read nothing', () => {
-    const service = new LangGraphAgentService();
-    const handoffsOnly = ['transfer_to_github_agent', 'supervisor', 'github_agent', 'transfer_back_to_supervisor'];
-    expect(service.validatePolicy({ domains: ['github'] }, handoffsOnly, true).violations).toContain('required_tool_call_missing');
-    expect(service.validatePolicy({ domains: ['github'] }, [...handoffsOnly, 'github_read'], true).violations).toEqual([]);
-  });
-
   describe('processQuery confirmation bypass', () => {
     let service;
 

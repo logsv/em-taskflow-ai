@@ -9,11 +9,11 @@ Node 22, ES Modules (`"type": "module"`), Express. Read the root `AGENTS.md` fir
 | `src/index.js` / `src/worker.js` | API entry / background workers entry (`npm run worker`) |
 | `src/routes/v1/` | Canonical REST API (`/api/v1/*`). Legacy `/api/*` is aliased by `routes/legacyRouteGate.js` (ADR-009). New endpoints go in `v1` only. |
 | `src/application/` | Use-case layer (chat, session, upload, feedback, health) |
-| `src/services/agentService.js` | Fast-path classifier → LLM planner → capability pipeline; owns `VALID_DOMAINS` |
+| `src/services/agentService.js` | Fast-path classifier → LLM planner → capability pipeline or integration agents |
 | `src/capabilities/registry.js` | The 10 domain tools grouped into 5 capabilities |
 | `src/pipeline/` | Execute → verify → compose; `verifier.js` checks figures against evidence |
 | `src/llm/` | `gateway.js` (constrained JSON output), `models.js` (default model names) |
-| `src/agent/` | Micro-agents, router, supervisor. See `src/agent/AGENTS.md` |
+| `src/agent/` | Domain tools, integration agents, router. See `src/agent/AGENTS.md` |
 | `src/mcp/`, `src/integrations/clients/` | External tools and HTTP clients. See `src/mcp/AGENTS.md` |
 | `src/db/` | `postgres.js` (pool, `withTransaction`), `migrator.js` + numbered SQL in `migrations/`, table methods in `repositories/` |
 | `src/core/` | `errors.js` (error taxonomy), `safe.js` (handled-error helpers), `metrics.js` |

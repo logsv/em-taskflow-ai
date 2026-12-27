@@ -106,7 +106,7 @@ This document records the foundational architectural decisions, rationale, and t
 - **Status**: Accepted
 - **Context**: Each domain agent and tool wrote its own reader-facing text. Multi-domain answers were their summaries pasted together (`composeAnswer`). The supervisor path relied on its last message plus a keyword-gated LLM reformat (`buildEmResponse`). Answers read as several reports, not one.
 - **Decision**:
-  1. `backend/src/agent/summaryAgent.js` writes the final answer for the `capability-pipeline` and `integration-supervisor` paths. Input: the question, the deterministic draft (domain summaries) and the tools' structured data. Output: a schema-checked JSON answer (headline, answer, findings, risks, decisions, next steps) rendered as Markdown.
+  1. `backend/src/agent/summaryAgent.js` writes the final answer for the `capability-pipeline` and `integration-agents` paths. Input: the question, the deterministic draft (domain summaries) and the tools' structured data. Output: a schema-checked JSON answer (headline, answer, findings, risks, decisions, next steps) rendered as Markdown.
   2. Local model only (`llmCall`, task `compose`, model from `llm/models.js`).
   3. Every figure in the composed answer must appear in the draft, the tool data or the question (`pipeline/verifier.js`). Otherwise, or on any model failure, the deterministic draft is shown unchanged and `decision.summaryAgent.reason` records why.
   4. Cached-data notices, unverified-figure warnings and the "Not included" list are copied from the draft verbatim.
@@ -126,7 +126,7 @@ This document records the foundational architectural decisions, rationale, and t
   4. Values a read needs to identify a record (a Jira issue key, a Notion page ID) must come from the request. A call that fills none of an integration's fields returns `INVALID_INPUT`, unless that integration has a read that needs none (open pull requests, calendar events, Slack channels).
   5. The supervisor keeps only each worker's last message, so `<integration>_read` also records its raw output for the request (`AsyncLocalStorage`). `executeAgentQuery` returns these in `toolOutputs`, the evidence for the figure check and the summary agent (ADR-011).
 - **Consequences**: Integration-only questions get live data. The supervisor has 15 handoff tools instead of 10. An unconfigured integration's worker reports the tool's "unavailable" status rather than guessing.
-- **Update (2026-12-27)**: The supervisor no longer handles integration-only plans. The router already chose the systems, so `readIntegrations` asks each one's worker directly: one model call per system instead of three. The supervisor remains for a plan that needs tools but names no domain.
+- **Update (2026-12-27)**: The supervisor is removed. The router already chooses the systems, so `readIntegrations` (`agent/integrationReader.js`) asks each one's agent directly: one model call per system instead of three. The 10 domain agents, which only the supervisor called, are removed too; their tools run through the capability pipeline.
 
 ---
 
