@@ -201,6 +201,25 @@ Rules:
 
 Reply with JSON only, matching the schema.`;
 
+/** Added to the summary agent's evidence when it only holds tickets, issues or pull requests. */
+export const RECORD_LIST_RULES = `"user_asks_for": "the_records" when the user wants to see the tickets, issues or pull requests themselves or needs their links ("list ...", "show ...", "which ...", "give the link"), "something_else" when they want only a number, a reason or an assessment.
+The records and their links are added under your answer for you: never write out single records or links; say how many there are and what stands out.
+Each line below counts all records on its own: do not combine two lines.`;
+
+/** Restates a request the integration agent could not act on (agent/understandRequest.js). */
+export const UNDERSTAND_REQUEST_PROMPT = `An agent that reads Jira, GitHub, Notion, Google Calendar and Slack could not act on the user's request, because it was too short or unclear by itself. Work out what the user means.
+
+"last_topic": which records the last user question in "[Conversation so far]" was about, in a few words. "" when there is no conversation.
+"request": the request as one complete sentence the agent can act on without the conversation. A short follow-up is about last_topic. Never add a filter, name or key the user did not mention.
+"clear": true when request says which records to read. false when it is about one specific record that neither the request nor the conversation names.
+"question": one short question asking the user for what is missing.
+
+Examples:
+Last question "Which pull requests are open?", request "links please" -> last_topic "open pull requests", request "List the open pull requests with their links", clear true.
+No conversation, request "open the page" -> last_topic "", clear false, question "Which page do you want to open?"
+
+Reply with JSON only.`;
+
 /** Routing planner (agent/llmRouter.js). */
 export const ROUTER_SYSTEM_PROMPT = `You are an expert routing assistant for an Engineering Management (EM) AI platform. Your task is to analyze user queries and determine the most relevant domain and routing plan.
 
@@ -305,6 +324,7 @@ export const PROMPTS = Object.entries({
   "critic-reflective-agent": systemTextOf(criticAgentPromptTemplate),
   "integration-read-specialist": systemTextOf(integrationAgentPromptTemplate("{label}", "{toolName}")),
   "final-answer-summary": SUMMARY_AGENT_SYSTEM_PROMPT,
+  "understand-request": UNDERSTAND_REQUEST_PROMPT,
   "direct-answer": DIRECT_ANSWER_PROMPT,
   "thread-summary": THREAD_SUMMARY_PROMPT,
   "rag-single-pass-synthesis": DOCUMENT_ANSWER_PROMPT,

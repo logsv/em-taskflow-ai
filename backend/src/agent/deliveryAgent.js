@@ -715,6 +715,7 @@ ${recommendations}
       },
       open_prs: githubPrs.map(({ review_wait_hours, ...pr }) => ({ ...pr, open_for_hours: review_wait_hours })),
       github_issues: githubOpenIssues,
+      high_priority_tickets: allJiraIssues.filter((t) => /^(highest|high|critical|blocker)$/i.test(t.priority || '')),
       blocked_tickets: blockedTickets,
       missed_deadline_tickets: missedDeadlines,
       sprint_goals: notion.sprint_goals || null,
