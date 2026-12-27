@@ -197,7 +197,7 @@ This document records the foundational architectural decisions, rationale, and t
   1. Code finds the risks with fixed rules on live figures (`backend/src/domain/risks.js`). The model never decides what is a risk.
   2. One investigator (`backend/src/agent/riskInvestigator.js`) with one read-only tool looks for the cause. It is a loop over `llmCall` and not `createAgent`: the reply schema lets the model choose only records that the ones already read point to, so it cannot invent an ID. It reads at most 3 records besides the risk's own.
   3. Code loads one playbook per kind of risk into the prompt, not all of them.
-  4. Code checks each conclusion: it must name records that were read, and its figures must appear in them. "Cause not found" is a valid result.
+  4. Code checks each conclusion: it must name records that were read, and its figures must appear in them. "Cause not found" is a valid result, and code returns it without a model call when the record holds nothing beyond the risk itself.
   5. Before a proposal, and again after an approval, the record is read live, not from the 5-minute copy (ADR-016).
   6. The only outside action is a Slack message through the existing approval workflow, written by code from the risk and the checked cause. It is sent at most once.
   7. The next audit stores whether the risk cleared, next to the decision that was made.

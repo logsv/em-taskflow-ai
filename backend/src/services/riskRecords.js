@@ -5,7 +5,7 @@
 import { githubClient } from '../integrations/clients/GitHubClient.js';
 import { jiraClient } from '../integrations/clients/JiraClient.js';
 import { openPullRequest, ticketSignal, jiraIssueUrl } from '../domain/auditSignals.js';
-import { blockedTicketRisk, isDone, sprintRisk, stalledPrRisk } from '../domain/risks.js';
+import { blockedTicketRisk, isDone, sprintRisk, stalledPrRisk, unevenWork } from '../domain/risks.js';
 
 const TICKET_KEY = /\b[A-Z][A-Z0-9]+-\d+\b/g;
 const MAX_TEXT = 400;
@@ -97,7 +97,7 @@ async function readSprint(id) {
       facts: {
         name: sprint.name, ends: sprint.end_date, tickets_done: sprint.issues.filter(isDone).length, tickets_total: sprint.issues.length,
         open_tickets: open.length, not_started: open.filter(({ issue }) => issue.fields?.status?.statusCategory?.key === 'new').length,
-        open_tickets_per_assignee: perAssignee,
+        open_tickets_per_assignee: perAssignee, uneven_work: unevenWork(perAssignee),
         tickets_with_problems: troubled.slice(0, MAX_LISTED).map(({ issue, signal }) => ({ ticket: issue.key, title: issue.fields?.summary, problems: signal.reasons })),
       },
       links: troubled.slice(0, MAX_LISTED).map(({ issue }) => issue.key),

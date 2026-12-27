@@ -58,6 +58,13 @@ export function sprintRisk(sprint, readAt, siteUrl = '') {
   });
 }
 
+/** Says who holds more than half of the open tickets, or null. With fewer than 4 tickets that means little. */
+export function unevenWork(openPerAssignee) {
+  const total = Object.values(openPerAssignee).reduce((sum, n) => sum + n, 0);
+  const [name, count] = Object.entries(openPerAssignee).sort((a, b) => b[1] - a[1])[0] || [];
+  return total >= 4 && count > total / 2 ? `${name} holds ${count} of the ${total} open tickets` : null;
+}
+
 const RULE_TITLES = { stalled_pr: 'Stalled pull request', blocked_ticket: 'Blocked ticket', sprint_at_risk: 'Sprint at risk' };
 
 /** One line on what is wrong, from the figures only. */

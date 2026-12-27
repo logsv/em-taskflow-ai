@@ -66,9 +66,9 @@ const INVESTIGATION_PLAYBOOKS = {
 2. Look for a blocker that nobody is assigned to, that has not started, that is overdue or that is itself blocked.
 3. A status or a flag that only says "blocked" is the risk itself, not its cause. Use the description if it says why.`,
   sprint_at_risk: `Playbook: sprint at risk.
-1. Look at "tickets_with_problems", "not_started" and "open_tickets_per_assignee".
+1. "tickets_with_problems" and "uneven_work" state reasons when they are filled. When both are empty, no reason is stated.
 2. Read the ticket whose problem holds up the most work, for example one that others wait on.
-3. The cause is what keeps tickets from finishing: blocked tickets, one person holding most of the open work, or work not started. Being behind schedule is the risk itself, not its cause.`,
+3. The cause is what keeps tickets from finishing: blocked tickets, or one person holding most of the open work. Being behind schedule is the risk itself, not its cause.`,
 };
 
 /** @param {'stalled_pr'|'blocked_ticket'|'sprint_at_risk'} rule */
@@ -78,10 +78,10 @@ ${INVESTIGATION_PLAYBOOKS[rule]}
 
 In each step reply with JSON:
 - "read_next": the ID of one more record, only if it can change your answer. "none" when you are ready to conclude.
-- "cause_found": true only if the records state a reason. false if they do not: that is a good answer, never guess.
-- "cause": one short sentence with the reason and the IDs it concerns, or "" if not found.
+- "cause": one short sentence with the reason the records state and the IDs it concerns. "" when they state none: never guess.
+- "reason_stated": true if a record states that reason. false if the cause only repeats the risk, for example that it is blocked, flagged, late or open for long, or says that no reason is given. false is a good answer.
 - "based_on": the IDs of the records that show the cause.
-- "next_step": one concrete action for the team, or "" if not found.
+- "next_step": one concrete action for the team, or "" when there is no cause.
 Use only names, IDs and figures that appear in the records.`;
 
 /**

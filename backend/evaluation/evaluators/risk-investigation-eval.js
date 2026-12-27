@@ -7,10 +7,11 @@
 import { fileURLToPath } from 'node:url';
 import { applyLangfuseOptIn } from '../langfuseOptIn.js';
 import { investigateRisk } from '../../src/agent/riskInvestigator.js';
+import { unevenWork } from '../../src/domain/risks.js';
 
 const pr = (facts, links = []) => ({ facts: { title: 'Add saved cards', state: 'open', author: 'sam', hours_open: 72, why_not_merged: [], description: null, ...facts }, links });
 const ticket = (facts, links = []) => ({ facts: { title: 'Card vault API', status: 'To Do', assignee: 'Priya', priority: 'High', due: null, last_updated: null, problems: [], description: null, ...facts }, links });
-const sprint = (facts, links = []) => ({ facts: { name: 'Sprint 3', ends: '2026-12-29', tickets_done: 2, tickets_total: 12, open_tickets: 10, not_started: 3, open_tickets_per_assignee: { Priya: 4, Sam: 3, Lee: 3 }, tickets_with_problems: [], ...facts }, links });
+const sprint = ({ open_tickets_per_assignee: open = { Priya: 4, Sam: 3, Lee: 3 }, ...facts }, links = []) => ({ facts: { name: 'Sprint 3', ends: '2026-12-29', tickets_done: 2, tickets_total: 12, open_tickets: 10, not_started: 3, open_tickets_per_assignee: open, uneven_work: unevenWork(open), tickets_with_problems: [], ...facts }, links });
 
 const STALLED = { rule: 'stalled_pr', recordId: '#7', title: 'Add saved cards', figures: { hours_open: 72, why: [] } };
 const BLOCKED = { rule: 'blocked_ticket', recordId: 'ENG-1', title: 'Saved cards checkout', figures: { reasons: ['Blocked: it waits on ENG-2.'] } };
@@ -25,6 +26,7 @@ const CASES = [
     'ENG-2': ticket({ status: 'Blocked', problems: ['Blocked: its status is "Blocked".'], description: 'Waiting for the payment provider to send API keys.' }),
   }, { record: 'ENG-2', cause: /provider|API key|blocked/i }],
   ['missing data', STALLED, { '#7': pr({}) }, null],
+  ['description without a reason', STALLED, { '#7': pr({ description: 'Lets customers save a card and pay with it later.' }) }, null],
   ['blocker without an owner', BLOCKED, {
     'ENG-1': ticket({ title: 'Saved cards checkout', status: 'In Progress', problems: ['Blocked: it waits on ENG-2.'] }, ['ENG-2']),
     'ENG-2': ticket({ assignee: 'nobody' }),
@@ -39,6 +41,9 @@ const CASES = [
   }, { record: 'ENG-1', cause: /legal/i }],
   ['missing data', { ...BLOCKED, figures: { reasons: ['Blocked: it is flagged.'] } }, {
     'ENG-1': ticket({ title: 'Saved cards checkout', status: 'In Progress', problems: ['Blocked: it is flagged.'] }),
+  }, null],
+  ['description without a reason', { ...BLOCKED, figures: { reasons: ['Blocked: it is flagged.'] } }, {
+    'ENG-1': ticket({ title: 'Saved cards checkout', status: 'In Progress', problems: ['Blocked: it is flagged.'], description: 'As a customer I can pay with a saved card.' }),
   }, null],
   ['one ticket blocks the others', SPRINT, {
     'sprint 3': sprint({ tickets_with_problems: [{ ticket: 'ENG-1', title: 'Checkout', problems: ['Blocked: it waits on ENG-2.'] }, { ticket: 'ENG-4', title: 'Refunds', problems: ['Blocked: it waits on ENG-2.'] }, { ticket: 'ENG-5', title: 'Receipts', problems: ['Blocked: it waits on ENG-2.'] }] }, ['ENG-1', 'ENG-4', 'ENG-5']),

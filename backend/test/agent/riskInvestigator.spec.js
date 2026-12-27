@@ -1,8 +1,8 @@
 import { investigateRisk, MAX_LOOKUPS } from '../../src/agent/riskInvestigator.js';
 
 const risk = { rule: 'blocked_ticket', recordId: 'ENG-1', recordUrl: 'https://j/ENG-1', title: 'Checkout', figures: { reasons: ['Blocked: it waits on ENG-2.'] } };
-const conclude = (over = {}) => ({ read_next: 'none', cause_found: true, cause: 'ENG-2 has nobody assigned.', based_on: ['ENG-2'], next_step: 'Assign ENG-2.', ...over });
-const lookUp = (id) => conclude({ read_next: id, cause_found: false, cause: '', based_on: [], next_step: '' });
+const conclude = (over = {}) => ({ read_next: 'none', cause: 'ENG-2 has nobody assigned.', reason_stated: true, based_on: ['ENG-2'], next_step: 'Assign ENG-2.', ...over });
+const lookUp = (id) => conclude({ read_next: id, cause: '', based_on: [], next_step: '' });
 
 describe('Risk investigator', () => {
   let prompts;
@@ -36,6 +36,12 @@ describe('Risk investigator', () => {
     expect(schemas[0].properties.read_next.enum).toEqual(['none', 'ENG-2']);
   });
 
+  it('asks no model when the record holds nothing that could explain the risk', async () => {
+    const bare = async () => ({ record: { url: null, facts: { status: 'Blocked', problems: ['Blocked: it is flagged.'], description: null }, links: [] } });
+    expect(await run([conclude()], bare)).toEqual(jasmine.objectContaining({ causeFound: false, modelCalls: 0 }));
+    expect(prompts).toEqual([]);
+  });
+
   it('stops looking after the step limit', async () => {
     const finding = await run([lookUp('ENG-2'), lookUp('ENG-3'), lookUp('ENG-4'), conclude()]);
     expect(finding.modelCalls).toBe(MAX_LOOKUPS + 1);
@@ -45,13 +51,13 @@ describe('Risk investigator', () => {
   it('says that no cause was found when the conclusion has no record or a figure nobody read', async () => {
     const none = jasmine.objectContaining({ causeFound: false, cause: null, records: [], nextStep: null });
     expect(await run([conclude({ based_on: [] })])).toEqual(none);
-    expect(await run([conclude({ cause_found: false, based_on: ['ENG-1'] })])).toEqual(none);
+    expect(await run([conclude({ reason_stated: false, based_on: ['ENG-1'] })])).toEqual(none);
     expect(await run([conclude({ based_on: ['ENG-1'], cause: 'It has waited 45 days.' })])).toEqual(none);
   });
 
   it('goes on without a linked record that cannot be read, but not without the risk itself', async () => {
     const failOn = (bad) => async (id) => { if (id === bad) throw new Error('502'); return readRecord(id); };
-    const finding = await run([lookUp('ENG-2'), conclude({ cause_found: false, based_on: [] })], failOn('ENG-2'));
+    const finding = await run([lookUp('ENG-2'), conclude({ cause: '', based_on: [] })], failOn('ENG-2'));
     expect(finding.unread).toEqual(['ENG-2']);
     expect(schemas[1].properties.read_next.enum).toEqual(['none']);
     await expectAsync(run([conclude()], failOn('ENG-1'))).toBeRejectedWithError('502');

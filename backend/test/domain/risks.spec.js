@@ -1,4 +1,4 @@
-import { blockedTicketRisk, draftNudge, sprintRisk, stalledPrRisk } from '../../src/domain/risks.js';
+import { blockedTicketRisk, draftNudge, sprintRisk, stalledPrRisk, unevenWork } from '../../src/domain/risks.js';
 import { openPullRequest } from '../../src/domain/auditSignals.js';
 
 const NOW = '2026-12-27T12:00:00.000Z';
@@ -30,6 +30,15 @@ describe('Risk rules', () => {
     expect(risk.figures).toEqual({ tickets_done: 3, tickets_total: 10, done_pct: 30, time_used_pct: 50, hours_left: 12 });
     expect(risk.recordUrl).toBe('https://x.atlassian.net/issues/?jql=sprint%20%3D%2068');
     expect(() => sprintRisk(sprint(3, 10, true), NOW)).toThrowError(/every ticket/);
+  });
+});
+
+describe('Uneven work', () => {
+  it('names a person only when they hold more than half of at least 4 open tickets', () => {
+    expect(unevenWork({ Priya: 9, Sam: 1 })).toBe('Priya holds 9 of the 10 open tickets');
+    expect(unevenWork({ Priya: 2, Sam: 2 })).toBeNull();
+    expect(unevenWork({ Priya: 3 })).toBeNull();
+    expect(unevenWork({})).toBeNull();
   });
 });
 
