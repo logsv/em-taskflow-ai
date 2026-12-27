@@ -53,6 +53,30 @@ export function withSelf(options, question, integration = 'github') {
   return isSearch && !options.person && ASKS_ABOUT_SELF.test(String(question || '')) ? { ...options, person: 'me' } : options;
 }
 
+const NAMES_TASK_TYPE = /\btype\b/i;
+const ASKS_FOR_TICKETS = /\b(?:list|show|find|give|which|what)\b.*\b(?:tickets|issues|bugs|tasks|stories|epics)\b/i;
+const ACTIVE_SPRINT = /^(?:active|current|open|this|ongoing)/i;
+
+/**
+ * Corrects choices the model gets wrong but the question settles. "Open tasks" means all open work, not
+ * Jira's type Task, which would leave out stories and bugs without a word. "Show the tickets in the
+ * current sprint" is a search, not a sprint report.
+ */
+export function fitToQuestion(options, question, integration) {
+  const fitted = { ...options };
+  if (integration === 'jira') {
+    const text = String(question || '');
+    if (fitted.issue_type === 'Task' && !NAMES_TASK_TYPE.test(text)) delete fitted.issue_type;
+    // A report has no filters, so a call that also fills one wants tickets.
+    const filters = Object.keys(fitted).some((k) => !['sprint_id', 'current_sprint'].includes(k));
+    if (ACTIVE_SPRINT.test(fitted.sprint_id || '') && (filters || ASKS_FOR_TICKETS.test(text))) {
+      delete fitted.sprint_id;
+      fitted.current_sprint = true;
+    }
+  }
+  return withSelf(fitted, question, integration);
+}
+
 const daysAgo = (days, now) => new Date(now.getTime() - days * 86400000).toISOString().slice(0, 10);
 
 const github = {

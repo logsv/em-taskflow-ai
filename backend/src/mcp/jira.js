@@ -38,7 +38,7 @@ function sprintReport({ sprints, boards, estimation_field: field, source }, aske
   if (boards) return { status: "NO_SPRINT_BOARD", message: "Jira has no board with sprints for this project." };
   if (sprints.length === 0) return { status: "NO_ACTIVE_SPRINT", message: source === "search" ? "No tickets are in an active sprint." : "The board has no active sprint." };
   const words = (text) => String(text || "").toLowerCase().split(/\s+/).filter(Boolean);
-  const anyActive = /^(active|current|open)\b/i.test(asked.trim());
+  const anyActive = /^(active|current|open|this|ongoing)/i.test(asked.trim());
   const chosen = sprints.filter((s) => anyActive || words(asked).every((w) => words(s.name).includes(w)));
   if (chosen.length === 0) {
     const names = sprints.map((s) => s.name);
@@ -162,7 +162,7 @@ export function createNativeJiraTools() {
     name: "jira_get_sprint_report",
     description: "Get each active sprint's name, dates, tickets by status and story points.",
     schema: z.object({
-      sprint_id: z.string().default("active").describe("'active', or the name of the sprint the request names"),
+      sprint_id: z.string().default("active").describe("For how a sprint is going, not for its tickets: 'active', or the name of the sprint the request names"),
     }),
     func: async ({ sprint_id = "active" }) => {
       try {
