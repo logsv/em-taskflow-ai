@@ -495,22 +495,27 @@ export async function initializeAgent(options = {}) {
 
 
 /**
- * Read several systems for one request ("list all issues"). The supervisor hands off once per
- * request, so each system's own agent is asked directly and decides what to read there.
- * @param {string[]} domains integration domains
+ * Read one or more systems for one request. The router already chose them, so each system's own
+ * agent is asked directly and decides what to read there, without the supervisor's model calls.
+ * @param {string[]} domains integration domains, at least one
  * @returns the same shape as executeAgentQuery; a system that was not read is reported as failed
+ * @throws the first agent's error when no agent could run
  */
 export async function readIntegrations(domains, query, { history = [], ...options } = {}) {
   await ensureAgentReady();
   const callbacks = getTracerCallbacks(options);
   const messages = [...history, { role: "user", content: query }];
+  const failures = [];
   const { outputs, toolsUsed, asks } = await runWithIntegrationEvidence(() => Promise.all(domains.map(async (domain) => {
     try {
       await integrationWorkers.get(domain)?.invoke({ messages }, { recursionLimit: 10, callbacks });
     } catch (err) {
+      failures.push(err);
       recordHandledError(`agent.graph.readIntegrations.${domain}`, err);
     }
   })), query);
+  // No agent could run (the model is down): report that error, not a problem with the connections.
+  if (toolsUsed.length === 0 && failures.length === domains.length) throw failures[0];
   const missing = domains.filter((domain) => !toolsUsed.includes(`${domain}_read`))
     .map((service) => JSON.stringify({ status: "FAILED", service, message: "This system was not read." }));
   return {

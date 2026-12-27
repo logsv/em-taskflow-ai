@@ -126,6 +126,7 @@ This document records the foundational architectural decisions, rationale, and t
   4. Values a read needs to identify a record (a Jira issue key, a Notion page ID) must come from the request. A call that fills none of an integration's fields returns `INVALID_INPUT`, unless that integration has a read that needs none (open pull requests, calendar events, Slack channels).
   5. The supervisor keeps only each worker's last message, so `<integration>_read` also records its raw output for the request (`AsyncLocalStorage`). `executeAgentQuery` returns these in `toolOutputs`, the evidence for the figure check and the summary agent (ADR-011).
 - **Consequences**: Integration-only questions get live data. The supervisor has 15 handoff tools instead of 10. An unconfigured integration's worker reports the tool's "unavailable" status rather than guessing.
+- **Update (2026-12-27)**: The supervisor no longer handles integration-only plans. The router already chose the systems, so `readIntegrations` asks each one's worker directly: one model call per system instead of three. The supervisor remains for a plan that needs tools but names no domain.
 
 ---
 

@@ -1,19 +1,21 @@
 # LangGraph Supervisor & Agents
 
-EM TaskFlow AI has two ways of running agent tools:
+EM TaskFlow AI has three ways of running agent tools:
 
 - **Capability pipeline** (most questions): the planner's capability domains run their domain tools directly and in parallel. No agent LLM is involved. See [High-Level Design](./high-level-design.md#capability-pipeline).
-- **LangGraph supervisor** (`backend/src/agent/graph.js`, `@langchain/langgraph-supervisor`): used only for **integration-only** plans, whose domains are all among `jira`, `github`, `notion`, `calendar` and `slack`. These need an LLM to choose the tool and its arguments (a JQL query, an issue key, a search term).
+- **Direct integration agents** (`readIntegrations` in `backend/src/agent/graph.js`): used for **integration-only** plans, whose domains are all among `jira`, `github`, `notion`, `calendar` and `slack`. These need an LLM to choose the tool's arguments (an issue key, a status, a search term). The router already chose the systems, so each one's own agent is asked directly, with one model call per system.
+- **LangGraph supervisor** (`executeAgentQuery` in the same file, `@langchain/langgraph-supervisor`): used only when a plan needs tools but names no domain. It adds two model calls: one to choose the agent and one to finish.
 
-Both paths end in the [summary agent](./adrs.md) (ADR-011), which writes the one answer the user sees.
+All paths end in the [summary agent](./adrs.md) (ADR-011), which writes the one answer the user sees.
 
 ---
 
-## 🏗️ Supervisor Diagram
+## 🏗️ Agent Diagram
 
 ```mermaid
 flowchart TD
-    Plan["Routing plan<br/>(integration-only domains)"] --> Supervisor["👑 Supervisor LLM<br/>pre/post-model policy hooks"]
+    Plan["Routing plan"] -->|"integration-only domains"| Integration
+    Plan -.->|"needs tools, names no domain"| Supervisor["👑 Supervisor LLM<br/>pre/post-model policy hooks"]
 
     subgraph Integration ["🔌 5 read-only integration workers (ADR-012)"]
         direction LR
@@ -29,7 +31,7 @@ flowchart TD
         D["dora · delivery · sbi · people · sprint<br/>retro · roadmap · okr · sop · critic"]
     end
 
-    Supervisor -->|"transfer_to_*_agent"| Integration
+    Supervisor -.->|"transfer_to_*_agent"| Integration
     Supervisor -.->|"only if the plan names the domain"| Domain
     Integration -->|"last message + raw tool outputs"| Evidence["toolOutputs<br/>(figure check, summary agent)"]
     Evidence --> Summary["✍️ Summary agent"]
@@ -58,6 +60,8 @@ The tool description names fields, never tool names, so the model has no other t
 
 ## 🛡️ Policy Hooks
 
+The two hooks apply to the supervisor only. The policy check applies to every integration answer.
+
 - **Pre-model hook** (`supervisorPreModelHook`): tells the supervisor which domains the plan allows and, once a worker has returned evidence, to stop delegating and answer from it.
 - **Post-model hook** (`supervisorPostModelHook`): blocks a handoff to a domain outside the plan and stops repeated handoffs after a worker has run.
 - **Policy check** (`agentService.validatePolicy`): after the run, the tools used must cover the planned domains and nothing else. `transfer_to_jira_agent` and `jira_read` count as the `jira` domain. Otherwise the answer is a neutral "could not gather tool-backed evidence".
@@ -66,4 +70,4 @@ The tool description names fields, never tool names, so the model has no other t
 
 ## 📎 Evidence
 
-The supervisor keeps only each worker's last message (`outputMode: "last_message"`), so a worker's raw tool output never reaches the supervisor's messages. Each `<integration>_read` call therefore also records its output for the current request (`AsyncLocalStorage`), and `executeAgentQuery` returns these in `toolOutputs`. The figure check and the summary agent use them as evidence: a figure in the answer that no tool returned is flagged, and the summary agent falls back to the draft rather than repeat it.
+The supervisor keeps only each worker's last message (`outputMode: "last_message"`), so a worker's raw tool output never reaches the supervisor's messages. Each `<integration>_read` call therefore also records its output for the current request (`AsyncLocalStorage`), and `readIntegrations` and `executeAgentQuery` return these in `toolOutputs`. The figure check and the summary agent use them as evidence: a figure in the answer that no tool returned is flagged, and the summary agent falls back to the draft rather than repeat it.

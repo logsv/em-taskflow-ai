@@ -579,7 +579,8 @@ export class LangGraphAgentService {
     }
 
     // Integration-only plans (jira / github / notion / calendar / slack with no capability
-    // domain) still need an LLM to choose MCP tool arguments: the supervisor handles those.
+    // domain) still need an LLM to choose MCP tool arguments: each system's own agent is asked
+    // directly. Only a plan that names no system goes through the supervisor.
     if (decision.mcpReady && forceToolUse) {
       const threadContext = threadContextFor("supervisor", options.messages, query);
       const readsSeveral = selectedDomains.length > 1;
@@ -592,7 +593,7 @@ export class LangGraphAgentService {
         routingPlan,
         maxIterations: 25,
       };
-      const runSupervisor = (request) => (readsSeveral
+      const runAgents = (request) => (selectedDomains.length > 0
         ? readIntegrations(selectedDomains, request, runOptions)
         : executeAgentQuery(request, runOptions));
       const askUser = (answer) => {
@@ -602,13 +603,13 @@ export class LangGraphAgentService {
       };
       const readNothing = (result) => !toArray(result.toolsUsed).some((t) => String(t).endsWith("_read"));
 
-      let supervisorResult = await runSupervisor(query);
+      let supervisorResult = await runAgents(query);
       if (readNothing(supervisorResult) && toArray(supervisorResult.asks).length === 0) {
         // The agent did not know what to read: work out what the user means, or ask.
         const understood = await understandRequest(query, threadContext);
         if (understood?.clear) {
           decision.request = understood.request;
-          supervisorResult = await runSupervisor(understood.request);
+          supervisorResult = await runAgents(understood.request);
         }
         if (understood && readNothing(supervisorResult) && toArray(supervisorResult.asks).length === 0) return askUser(understood.question);
       }
