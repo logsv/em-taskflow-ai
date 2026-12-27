@@ -203,7 +203,7 @@ Reply with JSON only, matching the schema.`;
 
 /** Added to the summary agent's evidence when it only holds tickets, issues or pull requests. */
 export const RECORD_LIST_RULES = `"user_asks_for": "the_records" when the user wants to see the tickets, issues or pull requests themselves or needs their links ("list ...", "show ...", "which ...", "give the link"), "something_else" when they want only a number, a reason or an assessment.
-The records and their links are added under your answer for you: never write out single records or links; say how many there are and what stands out.
+The records, their links and their counts by status, priority and assignee are added under your answer for you. For "the_records", answer in one or two sentences: the total per system and what stands out, without repeating those counts. Never write out single records or links.
 Each line below counts all records on its own: do not combine two lines.`;
 
 /** Restates a request the integration agent could not act on (agent/understandRequest.js). */
@@ -217,6 +217,13 @@ export const UNDERSTAND_REQUEST_PROMPT = `An agent that reads Jira, GitHub, Noti
 Examples:
 Last question "Which pull requests are open?", request "links please" -> last_topic "open pull requests", request "List the open pull requests with their links", clear true.
 No conversation, request "open the page" -> last_topic "", clear false, question "Which page do you want to open?"
+
+Reply with JSON only.`;
+
+/** Asked after planning, when one of these systems was chosen without the user naming it (agent/llmRouter.js). */
+export const EVERY_TRACKER_PROMPT = `Work items are kept in three systems: Jira (tickets), GitHub (issues and pull requests) and Notion (tasks). The user did not name a system. Decide whether they want the work items of every system.
+
+"every_system": true when they ask in general for issues, tickets or tasks ("List all issues", "Show every open task"). false when the request is about pull requests, code, sprints, epics, pages or documents, about one specific item, or a follow-up on records already shown in "[Conversation so far]".
 
 Reply with JSON only.`;
 
@@ -325,6 +332,7 @@ export const PROMPTS = Object.entries({
   "integration-read-specialist": systemTextOf(integrationAgentPromptTemplate("{label}", "{toolName}")),
   "final-answer-summary": SUMMARY_AGENT_SYSTEM_PROMPT,
   "understand-request": UNDERSTAND_REQUEST_PROMPT,
+  "every-tracker": EVERY_TRACKER_PROMPT,
   "direct-answer": DIRECT_ANSWER_PROMPT,
   "thread-summary": THREAD_SUMMARY_PROMPT,
   "rag-single-pass-synthesis": DOCUMENT_ANSWER_PROMPT,

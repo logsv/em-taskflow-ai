@@ -11,6 +11,29 @@ import { getNotionOAuthAccess } from '../../mcp/notionOAuthProvider.js';
 import { remoteMcpClient } from './RemoteMcpClient.js';
 
 const MAX_BLOCK_PAGES = 20;
+const MAX_TASK_DATABASES = 5;
+const DONE_RE = /^(done|complete[d]?|closed|cancell?ed|resolved|archived|won'?t do)$/i;
+
+/** The text of a REST property value. */
+function plainValue(property) {
+  const value = property?.[property?.type];
+  if (Array.isArray(value)) return value.map((v) => v.plain_text || v.name || '').join('');
+  return value && typeof value === 'object' ? value.name || value.start || null : value ?? null;
+}
+
+/** The rows of one database that are not done, when it has a title and a status. */
+function openTasks({ title: database, properties, rows }) {
+  const named = (pattern) => Object.keys(properties || {}).find((name) => pattern.test(name));
+  const title = Object.keys(properties || {}).find((name) => properties[name] === 'title') || named(/^(task name|tasks?|name|title)$/i);
+  const status = named(/^status$/i) || Object.keys(properties || {}).find((name) => properties[name] === 'status');
+  if (!title || !status) return [];
+  const priority = named(/^priority$/i);
+  const due = named(/^(due|due date|deadline)$/i);
+  return rows.filter((row) => row[title] && !DONE_RE.test(String(row[status] || '').trim())).map((row) => ({
+    title: row[title], status: row[status] || null, priority: row[priority] || null,
+    due: row[due] || row[`date:${due}:start`] || null, url: row.url, database,
+  }));
+}
 
 export class NotionClient extends BaseIntegrationClient {
   constructor() {
@@ -194,7 +217,12 @@ export class NotionClient extends BaseIntegrationClient {
    */
   async queryDatabase(databaseId, options = {}) {
     const { authHeader } = await this.resolveCredentials(options);
-    if (!authHeader || !databaseId) return { results: [] };
+    if (!databaseId) return { results: [] };
+    // Without an integration secret the zero-setup connection reads it, or says it is not connected.
+    if (!authHeader) {
+      const { rows, cachedAt } = await remoteMcpClient.notionDatabaseRows(databaseId);
+      return { results: rows, cachedAt };
+    }
 
     const cleanDbId = databaseId.replace(/-/g, '');
     const http = this.createAxiosInstance({
@@ -212,6 +240,34 @@ export class NotionClient extends BaseIntegrationClient {
       const res = await http.post(`https://api.notion.com/v1/databases/${cleanDbId}/query`, body);
       return res.data;
     }, { databaseId: cleanDbId });
+  }
+
+  /** The rows of a database found by search, in the shape remoteMcpClient.notionDatabaseRows returns. */
+  async databaseRows(db) {
+    const res = await this.queryDatabase(db.id, { pageSize: 100 });
+    return {
+      title: (db.title || []).map((t) => t.plain_text).join(''),
+      properties: Object.fromEntries(Object.entries(db.properties || {}).map(([name, p]) => [name, p.type])),
+      rows: (res.results || []).map((page) => ({ url: page.url, ...Object.fromEntries(Object.entries(page.properties || {}).map(([name, p]) => [name, plainValue(p)])) })),
+      more: Boolean(res.has_more),
+    };
+  }
+
+  /**
+   * Rows that are not done in the databases named after tasks. A database without a status property
+   * is left out: nothing in it says which rows are open.
+   * @returns {Promise<{ tasks: Array<{ title, status, priority, due, url, database }>, more: boolean, cachedAt?: string }>}
+   *   cachedAt: when the oldest Redis copy used was read
+   */
+  async listOpenTasks() {
+    const { authHeader } = await this.resolveCredentials();
+    if (!authHeader && !(await remoteMcpClient.isConnected('notion'))) throw new Error('Notion is not connected');
+    const found = await this.search('task', { pageSize: 50, filter: { property: 'object', value: 'database' } });
+    const databases = (found?.results || []).filter((r) => r.object === 'database').slice(0, MAX_TASK_DATABASES);
+    const read = [];
+    // One at a time: a refused call closes the shared Notion session and would fail the others too.
+    for (const db of databases) read.push(authHeader ? await this.databaseRows(db) : await remoteMcpClient.notionDatabaseRows(db.id));
+    return { tasks: read.flatMap(openTasks), more: read.some((db) => db.more), cachedAt: read.map((db) => db.cachedAt).filter(Boolean).sort()[0] };
   }
 
   /**

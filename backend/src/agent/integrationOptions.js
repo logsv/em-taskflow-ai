@@ -145,8 +145,10 @@ const notion = {
   shape: {
     text,
     within_days: withinDays,
+    tasks: z.boolean().optional().describe('true to list open tasks, issues, tickets or to-dos. Never when the request says page, document, note or database: fill text for those'),
   },
   async build(o) {
+    if (o.tasks) return { tool: 'notion_list_tasks', args: {} };
     if (!o.text && !o.within_days) return { ask: 'Say what to look for in Notion.' };
     return { args: { ...(o.text ? { query: o.text } : {}), ...(o.within_days ? { edited_within_days: o.within_days } : {}) } };
   },

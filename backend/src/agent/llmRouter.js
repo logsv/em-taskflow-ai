@@ -4,7 +4,8 @@ import { llmCall } from "../llm/gateway.js";
 import { incCounter } from "../core/metrics.js";
 import { info, warn } from "../utils/logger.js";
 import { hasKeyword } from "../utils/keywords.js";
-import { ROUTER_SYSTEM_PROMPT } from "./prompts.js";
+import { recordHandledError } from "../core/safe.js";
+import { EVERY_TRACKER_PROMPT, ROUTER_SYSTEM_PROMPT } from "./prompts.js";
 
 
 
@@ -356,6 +357,35 @@ function normalisePlan(parsed) {
   };
 }
 
+const TRACKERS = ["jira", "github", "notion"];
+const EveryTrackerSchema = zv4.object({ every_system: zv4.boolean() });
+
+/**
+ * "List all issues" is planned as one system. When the user named none, a second small question
+ * decides whether they mean all of them. It is not a planner rule: any rule added there changed how
+ * the local model routed unrelated questions.
+ */
+async function widenToEveryTracker(plan, question, threadContext, transport) {
+  const named = [...INTEGRATION_DOMAINS].some((system) => hasKeyword(question.toLowerCase(), system));
+  if (plan.domains.length !== 1 || !TRACKERS.includes(plan.domains[0]) || named) return plan;
+  try {
+    const { value } = await llmCall({
+      task: "plan",
+      schema: EveryTrackerSchema,
+      maxTokens: 30,
+      messages: [
+        { role: "system", content: EVERY_TRACKER_PROMPT },
+        { role: "user", content: [threadContext, `Request: ${question}`].filter(Boolean).join("\n\n") },
+      ],
+      transport,
+    });
+    return value.every_system ? { ...plan, domains: TRACKERS } : plan;
+  } catch (err) {
+    recordHandledError("agent.llmRouter.widenToEveryTracker", err);
+    return plan;
+  }
+}
+
 /**
  * Router: fast-path classifier first, then one schema-constrained planner call through the LLM
  * gateway. If the model is unavailable or its output stays invalid after one repair turn, the
@@ -390,7 +420,8 @@ const getRouterChain = () => ({
         transport: options.llmTransport || config.llmTransport,
       });
       incCounter("router_plan_total", { source: "llm" }, 1, "Routing plans by source");
-      return { ...normalisePlan(value), plan_source: "llm", plan_attempts: attempts };
+      const plan = await widenToEveryTracker(normalisePlan(value), question, threadContext, options.llmTransport || config.llmTransport);
+      return { ...plan, plan_source: "llm", plan_attempts: attempts };
     } catch (err) {
       const reason = err?.code || "router_error";
       incCounter("router_plan_total", { source: "rule_fallback", reason }, 1, "Routing plans by source");

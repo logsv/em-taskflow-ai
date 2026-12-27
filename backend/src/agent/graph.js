@@ -69,6 +69,7 @@ export const SupervisorState = Annotation.Root({
   }),
 });
 
+let integrationWorkers = new Map();
 let compiledGraph = null;
 let agentTools = [];
 let initialized = false;
@@ -467,6 +468,8 @@ export async function initializeAgent(options = {}) {
     };
     const integrationAgents = createIntegrationAgents(integrationTools, agentOptions);
 
+    integrationWorkers = new Map(integrationAgents.map((agent) => [agent.name.replace(/_agent$/, ""), agent]));
+
     const createSupervisorFn = options.createSupervisor || createSupervisor;
 
     const workflow = createSupervisorFn({
@@ -490,6 +493,33 @@ export async function initializeAgent(options = {}) {
   }
 }
 
+
+/**
+ * Read several systems for one request ("list all issues"). The supervisor hands off once per
+ * request, so each system's own agent is asked directly and decides what to read there.
+ * @param {string[]} domains integration domains
+ * @returns the same shape as executeAgentQuery; a system that was not read is reported as failed
+ */
+export async function readIntegrations(domains, query, { history = [], ...options } = {}) {
+  await ensureAgentReady();
+  const callbacks = getTracerCallbacks(options);
+  const messages = [...history, { role: "user", content: query }];
+  const { outputs, toolsUsed, asks } = await runWithIntegrationEvidence(() => Promise.all(domains.map(async (domain) => {
+    try {
+      await integrationWorkers.get(domain)?.invoke({ messages }, { recursionLimit: 10, callbacks });
+    } catch (err) {
+      recordHandledError(`agent.graph.readIntegrations.${domain}`, err);
+    }
+  })), query);
+  const missing = domains.filter((domain) => !toolsUsed.includes(`${domain}_read`))
+    .map((service) => JSON.stringify({ status: "FAILED", service, message: "This system was not read." }));
+  return {
+    response: "I read the systems you asked about but could not write the answer. Please ask again.",
+    toolsUsed: [...new Set(toolsUsed)],
+    asks,
+    toolOutputs: [...outputs, ...missing],
+  };
+}
 
 export async function executeAgentQuery(query, options = {}) {
   await ensureAgentReady();

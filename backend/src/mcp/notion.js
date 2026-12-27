@@ -110,7 +110,7 @@ export function createNativeNotionTools() {
         debug({ module: "notionMCP", action: "notion_query_database", database_id }, `Executing notion_query_database: ${database_id}`);
         const res = await notionClient.queryDatabase(database_id, { pageSize: 20 });
         const records = res?.results || [];
-        return JSON.stringify({ database_id, records, source: "notion_live_api" }, null, 2);
+        return JSON.stringify({ database_id, records, cached_at: res?.cachedAt, source: "notion_live_api" }, null, 2);
       } catch (err) {
         warn({ module: "notionMCP", action: "notion_query_database_error", database_id, err: err.message }, `Notion query_database failed for ${database_id}`);
         return JSON.stringify({
@@ -125,7 +125,27 @@ export function createNativeNotionTools() {
     },
   });
 
-  return [notionSearchTool, notionGetPageTool, notionQueryDatabaseTool];
+  const notionListTasksTool = new DynamicStructuredTool({
+    name: "notion_list_tasks",
+    description: "List the tasks that are not done in the workspace's Notion task databases.",
+    schema: z.object({}),
+    func: async () => {
+      try {
+        const { tasks, more, cachedAt } = await notionClient.listOpenTasks();
+        return JSON.stringify({ tasks, more, cached_at: cachedAt, source: "notion_live_api" }, null, 2);
+      } catch (err) {
+        warn({ module: "notionMCP", action: "notion_list_tasks_error", err: err.message }, "Notion task databases could not be read");
+        return JSON.stringify({
+          status: "UNAVAILABLE",
+          service: "notion",
+          reason: "NOTION_NOT_CONFIGURED_OR_UNREACHABLE",
+          message: `Notion tasks could not be read: ${err.message}`,
+        }, null, 2);
+      }
+    },
+  });
+
+  return [notionSearchTool, notionGetPageTool, notionQueryDatabaseTool, notionListTasksTool];
 }
 
 let cachedTools = null;
