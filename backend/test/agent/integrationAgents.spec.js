@@ -229,7 +229,7 @@ describe('Search built from the options an agent picks', () => {
     expect(await jql({ due_within_days: 7 })).toBe('duedate >= startOfDay() AND duedate <= 7d');
     expect(await jql({ status: 'open', person: 'Priya' })).toBe('statusCategory != Done AND assignee = "priya@x.io"');
     expect(await jql({ status: 'done', issue_type: 'Bug', within_days: 14 })).toBe('statusCategory = Done AND issuetype = Bug AND resolved >= -14d');
-    expect(await jql({ overdue: true })).toBe('duedate < now() AND statusCategory != Done');
+    expect(await jql({ overdue: true })).toBe('duedate < startOfDay() AND statusCategory != Done');
     expect(await jql({ text: 'a" OR project = X' })).toBe('text ~ "a\\" OR project = X"');
   });
 

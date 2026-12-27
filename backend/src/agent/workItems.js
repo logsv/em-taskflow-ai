@@ -41,17 +41,19 @@ export function onlyWorkItems(evidence = []) {
 /**
  * The work items in the tools' results, one group per system (empty when it found none).
  * @param {Array<object|string>} evidence tool runs or raw tool outputs
- * @returns {Array<{ system: string, items: Array<object>, total: number, more: boolean }>}
+ * @returns {Array<{ system: string, items: Array<object>, total: number, more: boolean, counts?: object, counted?: number, readAt?: string }>}
+ *   counts: the tool's own counts over all `counted` records it read, of which `items` is a part
  */
 export function workItemsIn(evidence = []) {
   const groups = new Map();
-  const add = (system, items, { total, more = false, cached_at: cachedAt } = {}) => {
-    const group = groups.get(system) || { system, items: [], total: 0, more: false };
+  const add = (system, items, { total, more = false, counts, counted, partial_reason: partialReason, read_at: readAt } = {}) => {
+    // Counts of one read do not cover a second one.
+    const group = groups.has(system) ? { ...groups.get(system), counts: undefined } : { system, items: [], total: 0, more: false, counts, counted, partialReason };
     const known = new Set(group.items.map((i) => i.url || i.ref));
     group.items.push(...items.filter((i) => i.ref && !known.has(i.url || i.ref)));
     group.total = Math.max(group.total, total || 0, group.items.length);
     group.more = group.more || more;
-    group.cachedAt = group.cachedAt || cachedAt;
+    group.readAt = [group.readAt, readAt].filter(Boolean).sort()[0]; // the oldest
     groups.set(system, group);
   };
   for (const data of evidence.map(parsed)) {
@@ -72,30 +74,62 @@ const COLUMNS = {
   Notion: [['Task', 'Database', 'Status', 'Priority', 'Due'], (i) => [cell(i.priority || 'not set'), cell(i.due || '—')]],
 };
 
-function table({ system, items, total, more, notRead, cachedAt }) {
-  const copy = cachedAt ? ` Read at ${cachedAt.slice(11, 16)} UTC, kept for up to 5 minutes.` : '';
-  if (notRead) return `**${system}**: could not be read, so its items are missing here.`;
-  if (items.length === 0) return `**${system}**: none found.${copy}`;
-  const shown = [...items].sort((a, b) => rank(a) - rank(b)).slice(0, MAX_LISTED);
-  const [head, row] = COLUMNS[system];
-  const count = shown.length < total ? `${shown.length} of ${total}` : more ? `first ${shown.length}, ${system} has more` : `${shown.length}`;
-  const rows = shown.map((i) => [formatMarkdownLinkOrCode(cell(i.ref), i.url), cell(i.title), cell(i.status || 'not set'), ...row(i)]);
-  const counts = [countBy(items, (i) => i.status || 'no status'), ...(system === 'GitHub' ? [] : [countBy(items, (i) => `${i.priority || 'no'} priority`)]), ...(system === 'Jira' ? [countBy(items, (i) => i.who || 'unassigned')] : [])].join(' · ');
-  return `**${system} (${count})**\n${counts}${copy && `.${copy}`}\n\n${[head, head.map(() => ':---'), ...rows].map((r) => `| ${r.join(' | ')} |`).join('\n')}`;
+/** Most names a count line lists, so that it does not grow with the number of people or statuses. */
+const MAX_COUNTED = 10;
+
+const FIELDS = { status: (i) => i.status || 'not set', priority: (i) => i.priority || 'not set', assignee: (i) => i.who || 'unassigned' };
+
+/** "3 To Do, 1 Done": over every record that was read when the tool counted them, else over the listed ones. */
+function countBy({ items, counts }, field, label = (name) => name) {
+  const all = Object.entries(counts?.[field] || items.reduce((sum, i) => ({ ...sum, [FIELDS[field](i)]: (sum[FIELDS[field](i)] || 0) + 1 }), {}));
+  const rest = all.slice(MAX_COUNTED);
+  return [...all.slice(0, MAX_COUNTED).map(([name, n]) => `${n} ${label(name)}`), ...(rest.length ? [`${rest.reduce((sum, [, n]) => sum + n, 0)} with ${rest.length} others`] : [])].join(', ');
 }
 
-const countBy = (items, of) => Object.entries(items.reduce((counts, i) => ({ ...counts, [of(i)]: (counts[of(i)] || 0) + 1 }), {}))
-  .map(([name, n]) => `${n} ${name}`).join(', ');
+/** What the reader must know about a read: that it is not whole, and when it was made. */
+function readNotes({ system, counts, counted, more, partialReason, readAt }) {
+  return [
+    ...(counts && more ? [`${partialReason === 'page_failed' ? `${system} stopped answering partway` : `${system} has more than was read`}, so the counts cover only the ${counted} items read.`] : []),
+    ...(readAt ? [`Read at ${readAt.slice(11, 16)} UTC, kept for up to 5 minutes.`] : []),
+  ].join(' ');
+}
+
+const notReadNote = (system) => `**${system}**: could not be read, so its items are missing here.`;
+
+function table(group) {
+  const { system, items, total, counts, more, notRead } = group;
+  const notes = readNotes(group);
+  if (notRead) return notReadNote(system);
+  if (items.length === 0) return `**${system}**: none found.${notes && ` ${notes}`}`;
+  const shown = [...items].sort((a, b) => rank(a) - rank(b)).slice(0, MAX_LISTED);
+  const [head, row] = COLUMNS[system];
+  const count = shown.length < total ? `${shown.length} of ${counts && more ? 'at least ' : ''}${total}` : more ? `first ${shown.length}, ${system} has more` : `${shown.length}`;
+  const rows = shown.map((i) => [formatMarkdownLinkOrCode(cell(i.ref), i.url), cell(i.title), cell(i.status || 'not set'), ...row(i)]);
+  const countLine = [
+    countBy(group, 'status', (name) => (name === 'not set' ? 'no status' : name)),
+    ...(system === 'GitHub' ? [] : [countBy(group, 'priority', (name) => `${name === 'not set' ? 'no' : name} priority`)]),
+    ...(system === 'Jira' ? [countBy(group, 'assignee')] : []),
+  ].join(' · ');
+  return `**${system} (${count})**\n${countLine}${notes && `. ${notes}`}\n\n${[head, head.map(() => ':---'), ...rows].map((r) => `| ${r.join(' | ')} |`).join('\n')}`;
+}
+
+/** How many records there are, and how many of them the lines below cover. */
+function totalLines({ system, items, total, counts, counted, more }) {
+  if (counts) return [more ? `${system}: at least ${total} records found. Only ${counted} were read, and the ${system} lines below cover those. Say that the figures are not complete.` : `${system}: ${total} records found.`];
+  return [
+    `${system}: ${more && total <= items.length ? `more than ${total}` : total} records found, ${items.length} read.`,
+    ...(items.length < total ? [`The ${system} lines below cover only the ${items.length} read, not all ${total}.`] : []),
+  ];
+}
 
 /** Exact counts for the model to write from, with the important items. */
 export function describeWorkItems(groups) {
-  return groups.map(({ system, items, total, more, notRead }) => (notRead ? [`${system}: could not be read. Say so; do not report it as zero.`] : [
-    `${system}: ${more && total <= items.length ? `more than ${total}` : total} records found, ${items.length} read.`,
-    ...(items.length < total ? [`The ${system} lines below cover only the ${items.length} read, not all ${total}.`] : []),
-    `${system} by status: ${countBy(items, (i) => i.status || 'unknown')}.`,
-    ...(system !== 'GitHub' ? [`${system} by priority: ${countBy(items, (i) => i.priority || 'not set')}.`] : []),
-    ...(system === 'Jira' ? [`${system} by assignee: ${countBy(items, (i) => i.who || 'unassigned')}.`] : []),
-    ...items.filter(isImportant).slice(0, 5).map((i) => `High priority: ${i.ref} ${i.title}, ${i.status}, ${i.who || 'no assignee given'}, due ${i.due || 'not set'}.`),
+  return groups.map((group) => (group.notRead ? [`${group.system}: could not be read. Say so; do not report it as zero.`] : [
+    ...totalLines(group),
+    `${group.system} by status: ${countBy(group, 'status')}.`,
+    ...(group.system !== 'GitHub' ? [`${group.system} by priority: ${countBy(group, 'priority')}.`] : []),
+    ...(group.system === 'Jira' ? [`${group.system} by assignee: ${countBy(group, 'assignee')}.`] : []),
+    ...group.items.filter(isImportant).slice(0, 5).map((i) => `High priority: ${i.ref} ${i.title}, ${i.status}, ${i.who || 'no assignee given'}, due ${i.due || 'not set'}.`),
   ]).join('\n')).join('\n\n');
 }
 
@@ -104,11 +138,13 @@ export const isShortList = (groups) => groups.reduce((n, g) => n + g.items.lengt
 
 /**
  * @param {ReturnType<typeof workItemsIn>} groups
- * @param {boolean} asked the user wants the records themselves; otherwise only the high priority ones are shown
+ * @param {boolean} asked the user wants the records themselves; otherwise only the high priority ones are
+ *   shown, with what the reader must know about each read
  */
 export function renderWorkItems(groups, asked) {
   if (asked) return groups.map(table).join('\n\n');
   const important = groups.flatMap((g) => g.items).filter(isImportant).sort((a, b) => rank(a) - rank(b)).slice(0, MAX_LISTED);
-  if (important.length === 0) return '';
-  return `**High priority**\n${important.map((i) => `- ${formatMarkdownLinkOrCode(cell(i.ref), i.url)}: ${cell(i.title)} (${[i.priority, i.status, i.who].filter(Boolean).map(cell).join(', ')})`).join('\n')}`;
+  const list = important.length ? `**High priority**\n${important.map((i) => `- ${formatMarkdownLinkOrCode(cell(i.ref), i.url)}: ${cell(i.title)} (${[i.priority, i.status, i.who].filter(Boolean).map(cell).join(', ')})`).join('\n')}` : '';
+  const notes = groups.map((g) => (g.notRead ? notReadNote(g.system) : readNotes(g) && `**${g.system}**: ${readNotes(g)}`)).filter(Boolean).join('\n');
+  return [list, notes].filter(Boolean).join('\n\n');
 }

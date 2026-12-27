@@ -16,7 +16,7 @@ const STORE = 'record_store';
 export const MAX_PAGE = 50;
 
 /**
- * @typedef {{ ref: string, title: string, url: string|null, status: string|null, done: boolean, priority: string|null,
+ * @typedef {{ ref: string, title: string, url: string|null, status: string|null, status_group?: string, type?: string|null, done: boolean, priority: string|null,
  *   assignee: string|null, due_date: string|null, updated: string|null, blocked_by: string|null, database?: string }} StoredRecord
  * @typedef {{ records: StoredRecord[], total: number, more: boolean, complete: boolean, partialReason?: string, readAt: string }} RecordSet
  *   `more`: the source has more than was read. `readAt`: when the source was read.
@@ -40,11 +40,16 @@ async function readRecords(source, args, load) {
   return set;
 }
 
+/** Jira's own three groups, whatever a team calls its statuses. */
+const STATUS_GROUPS = { new: 'to_do', indeterminate: 'in_progress', done: 'done' };
+
 const jiraRecord = (i) => ({
   ref: i.key,
   title: i.fields?.summary || '',
   url: null, // built from the key and the site address where it is shown
   status: i.fields?.status?.name || null,
+  status_group: STATUS_GROUPS[i.fields?.status?.statusCategory?.key],
+  type: i.fields?.issuetype?.name || null,
   done: i.fields?.status?.statusCategory?.key === 'done',
   priority: i.fields?.priority?.name || null,
   assignee: i.fields?.assignee?.displayName || null,
@@ -84,6 +89,8 @@ const GROUPS = {
 /** The only questions a stored set answers. Unknown options are refused, not ignored. */
 export const RecordQuery = z.object({
   status: z.string().optional(),
+  status_group: z.enum(['to_do', 'in_progress', 'done']).optional().describe('Jira only'),
+  type: z.string().optional().describe('Jira only, e.g. Bug'),
   priority: z.string().optional(),
   assignee: z.string().optional().describe('Name as the source writes it, or "unassigned"'),
   text: z.string().optional().describe('Words in the title'),
@@ -123,6 +130,8 @@ export function queryRecords(set, query = {}, now = new Date()) {
   const due = (r) => String(r.due_date || '').slice(0, 10);
   const tests = [
     q.status && ((r) => lower(r.status) === lower(q.status)),
+    q.status_group && ((r) => r.status_group === q.status_group),
+    q.type && ((r) => lower(r.type) === lower(q.type)),
     q.priority && ((r) => lower(r.priority) === lower(q.priority)),
     q.assignee && ((r) => lower(GROUPS.assignee(r)) === lower(q.assignee)),
     q.text && ((r) => lower(q.text).split(/\s+/).every((word) => lower(r.title).includes(word))),

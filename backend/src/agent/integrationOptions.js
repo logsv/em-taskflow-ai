@@ -126,7 +126,7 @@ const jira = {
     if (o.status) parts.push(JIRA_STATUS[o.status]);
     if (o.issue_type) parts.push(`issuetype = ${o.issue_type}`);
     if (o.priority) parts.push(`priority = ${o.priority}`);
-    if (o.overdue) parts.push('duedate < now()', ...(o.status ? [] : [JIRA_STATUS.open]));
+    if (o.overdue) parts.push('duedate < startOfDay()', ...(o.status ? [] : [JIRA_STATUS.open]));
     if (o.due_within_days) parts.push('duedate >= startOfDay()', `duedate <= ${o.due_within_days}d`);
     if (o.current_sprint) parts.push('sprint in openSprints()');
     if (o.person) {
@@ -137,7 +137,19 @@ const jira = {
     if (o.text) parts.push(`text ~ ${quoted(o.text)}`);
     if (o.within_days) parts.push(`${o.status === 'done' ? 'resolved' : 'updated'} >= -${o.within_days}d`);
     if (parts.length === 0) return { ask: 'Say which tickets: a status, person, type or topic.' };
-    return { args: { jql: `${parts.join(' AND ')} ORDER BY updated DESC`, max_results: 50 } };
+    const args = { jql: `${parts.join(' AND ')} ORDER BY updated DESC`, max_results: 50, full: true };
+    // Open work is answered from one kept set, so follow-up questions need no new search. The rest needs
+    // Jira itself: whose account it is, words in descriptions, sprints and dates of change.
+    const isOpenWork = o.status !== 'done' && (o.status || o.overdue);
+    if (!isOpenWork || o.person || o.text || o.current_sprint || o.within_days) return { args };
+    return { args: { ...args, open_filter: {
+      ...(['to_do', 'in_progress'].includes(o.status) ? { status_group: o.status } : {}),
+      ...(o.status === 'blocked' ? { status: 'Blocked' } : {}),
+      ...(o.issue_type ? { type: o.issue_type } : {}),
+      ...(o.priority ? { priority: o.priority } : {}),
+      ...(o.overdue ? { overdue: true } : {}),
+      ...(o.due_within_days ? { due_within_days: o.due_within_days } : {}),
+    } } };
   },
 };
 

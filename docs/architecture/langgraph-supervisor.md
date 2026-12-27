@@ -46,7 +46,7 @@ Small local models lose tool-calling accuracy as the number of tools grows. Ever
 
 | Worker | Tool | Field filled → read (first match wins) |
 | :--- | :--- | :--- |
-| `jira_agent` | `jira_read` | `issue_key` → `jira_get_issue`; `sprint_id` → `jira_get_sprint_report`; `jql` → `jira_search` |
+| `jira_agent` | `jira_read` | `issue_key` → `jira_get_issue`; `sprint_id` → `jira_get_sprint_report`; search fields → `jira_search`, which counts every match in code and returns at most 50 (ADR-016) |
 | `github_agent` | `github_read` | `query` → `search_issues`; `issue_number` → `issue_read`; `time_window` → `get_dora_events`; none → `get_pull_requests` (open; `state` hidden: for "open issues" the model filled `state: open`) |
 | `notion_agent` | `notion_read` | `query` → `notion_search`; `page_id` → `notion_get_page`; `database_id` → `notion_query_database` |
 | `calendar_agent` | `calendar_read` | `eventId` → `get_event_details`; none → `get_calendar_events` (`user` hidden: it overrides `calendarId`, and the model filled it with names from the chat) |

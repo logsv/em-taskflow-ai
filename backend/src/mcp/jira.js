@@ -6,7 +6,31 @@
 import { DynamicStructuredTool } from "@langchain/core/tools";
 import { z } from "zod";
 import jiraClient from "../integrations/clients/JiraClient.js";
+import { queryRecords, readJiraRecords, RecordQuery } from "../cache/recordStore.js";
 import { info, warn, debug } from "../utils/logger.js";
+
+const OPEN_TICKETS_JQL = "statusCategory != Done ORDER BY updated DESC";
+
+/**
+ * Exact counts over every matching ticket and the most urgent `limit` of them (ADR-016). With
+ * `openFilter` the kept set of all open tickets answers; when that set is not whole, `jql` is searched.
+ */
+async function searchEveryTicket(jql, openFilter, limit) {
+  const open = openFilter ? await readJiraRecords(OPEN_TICKETS_JQL) : null;
+  const useOpen = open && !open.more;
+  const set = useOpen ? open : await readJiraRecords(jql);
+  const found = queryRecords(set, { ...(useOpen ? openFilter : {}), group_by: ["status", "priority", "assignee"], sort_by: "priority", limit });
+  return {
+    total: set.more ? Math.max(set.total, found.found) : found.found,
+    counted: found.found,
+    more: found.more,
+    partial_reason: found.partialReason,
+    counts: found.counts,
+    read_at: found.readAt,
+    issues: found.records.map((r) => ({ key: r.ref, summary: r.title, status: r.status || "Unknown", assignee: r.assignee || "unassigned", due_date: r.due_date, priority: r.priority, blocked_by: r.blocked_by })),
+    source: "jira_live_api",
+  };
+}
 
 /** The report on each active sprint, or why there is none. Counts and sums are made here, not by the model. */
 function sprintReport({ sprints, boards, estimation_field: field, source }, asked) {
@@ -53,10 +77,13 @@ export function createNativeJiraTools() {
     schema: z.object({
       jql: z.string().describe("JQL query string, e.g. status in ('To Do', 'In Progress', 'Blocked', 'Backlog')"),
       max_results: z.number().default(20).describe("Maximum issues to return"),
+      full: z.boolean().optional().describe("Read every match and count them; max_results still limits the issues returned"),
+      open_filter: RecordQuery.partial().optional().describe("With full: the same search as a filter on all open tickets"),
     }),
-    func: async ({ jql, max_results = 20 }) => {
+    func: async ({ jql, max_results = 20, full, open_filter }) => {
       try {
         debug({ module: "jiraMCP", action: "jira_search", jql }, `Executing jira_search: jql="${jql}"`);
+        if (full) return JSON.stringify(await searchEveryTicket(jql, open_filter, max_results), null, 2);
         const searchRes = await jiraClient.searchJql(jql, { maxResults: max_results });
         const issues = searchRes?.issues || [];
 

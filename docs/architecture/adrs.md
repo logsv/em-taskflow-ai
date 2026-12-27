@@ -182,6 +182,7 @@ This document records the foundational architectural decisions, rationale, and t
   1. Code reads every matching record, up to 1,000, and keeps the set in Redis for 300 seconds (`backend/src/cache/recordStore.js`). The time is fixed; no setting changes it.
   2. Within those 5 minutes the kept set is used before a live read. This changes ADR-010 for these sets only. Each result carries the time the source was read.
   3. The model gets exact counts and at most 50 records through `queryRecords`, which has fixed options. Code filters, groups, counts and sorts.
-  4. A set says when it is partial and why. A read that broke off is not kept. A failed read is an error, never an empty set. Without Redis, every call reads live.
-  5. Before the app proposes an action on a record, it reads that record live.
+  4. In chat, questions about open work (status, type, priority, due date) are filters on one set of all open tickets. Questions about a person, a topic, a sprint, finished or recently changed work search Jira for their own set. Domain agents still search live.
+  5. A set says when it is partial and why. A read that broke off is not kept. A failed read is an error, never an empty set. Without Redis, every call reads live.
+  6. Before the app proposes an action on a record, it reads that record live.
 - **Consequences**: Fewer API calls, the same counts across follow-up questions, and a prompt that does not grow with the number of records. A change made in the last 5 minutes can be missing from an answer, which is why the read time is shown.
