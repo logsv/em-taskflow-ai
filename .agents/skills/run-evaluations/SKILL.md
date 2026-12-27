@@ -20,6 +20,7 @@ Unit tests check code. Evaluations check model behaviour. Run the suite that mat
 | RAG retrieval, HyDE, synthesis format | `npm run eval:rag` and `cd ../services/python-ai-service && uv run pytest tests/test_rag_eval.py` |
 | Pre-LLM compression, fast-path | `npm run eval:pre-llm` |
 | An agent's answer text (DORA, delivery, sprint, retro, people, SBI) | `node scripts/generate-judge-fixtures.mjs`, then `cd ../services/python-ai-service && uv run pytest tests/test_deepeval_agent_trajectories.py` |
+| Risk investigator, its playbooks or record facts | `npm run eval:risks` |
 | Several of the above, or before a release | `npm run evaluate` |
 
 ## Reading results

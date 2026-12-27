@@ -99,6 +99,24 @@ Allows the Engineering Manager to click **"💬 Nudge"** on any action item card
 
 ---
 
+## 🔎 Risk Review {#risk-review}
+
+After each audit, `riskReviewWorkflow` follows up on three kinds of risk (ADR-017). The rules are fixed and live in `backend/src/domain/risks.js`:
+
+| Risk | Rule |
+| :--- | :--- |
+| Stalled pull request | Open for more than 24 hours |
+| Blocked ticket | A blocked status, a flag, or an open ticket it waits on |
+| Sprint at risk | The share of finished tickets is at least 20 points behind the share of time used |
+
+1. **Track** (`trackRisksActivity`): saves each risk with its record, link, figures and read time in `em_risks`. The same open problem stays one row. Every other open risk is read again live and stored as `CLEARED`, `STILL_OPEN` or `NOT_CHECKED`. A failed read never clears a risk.
+2. **Investigate** (`investigateRiskActivity`): the local model looks for the cause, with one read-only tool, at most 3 more records and the one playbook that fits. A cause counts only when it names records that were read and its figures appear in them. Otherwise the result is "cause not found".
+3. **Propose** (`proposeNudgeActivity`): reads the record live again and, if the problem is still there, asks the manager to approve a drafted Slack message.
+
+Each risk is proposed once. After a rejection or an expired request it is not proposed again, unless the problem clears and comes back. One run investigates at most 5 risks; the rest wait for the next run.
+
+---
+
 ## 🛡️ In-Process Fallback Engine
 
 If the Temporal server is offline or restarting:

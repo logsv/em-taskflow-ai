@@ -55,6 +55,35 @@ export const EVERY_TRACKER_PROMPT = `Work items are kept in three systems: Jira 
 
 Reply with JSON only.`;
 
+/** What to look at for each kind of risk. Only the one that fits is sent (agent/riskInvestigator.js). */
+const INVESTIGATION_PLAYBOOKS = {
+  stalled_pr: `Playbook: stalled pull request.
+1. "why_not_merged" says what stops the merge: conflicts, failing checks, a missing reviewer or requested changes.
+2. If the pull request names a ticket, read it: the work may be waiting on something else.
+3. A blocked ticket explains more than a missing review. Being open for a long time is the risk itself, not its cause.`,
+  blocked_ticket: `Playbook: blocked ticket.
+1. "problems" names the tickets this one waits on. Read them: the cause is usually there.
+2. Look for a blocker that nobody is assigned to, that has not started, that is overdue or that is itself blocked.
+3. A status or a flag that only says "blocked" is the risk itself, not its cause. Use the description if it says why.`,
+  sprint_at_risk: `Playbook: sprint at risk.
+1. Look at "tickets_with_problems", "not_started" and "open_tickets_per_assignee".
+2. Read the ticket whose problem holds up the most work, for example one that others wait on.
+3. The cause is what keeps tickets from finishing: blocked tickets, one person holding most of the open work, or work not started. Being behind schedule is the risk itself, not its cause.`,
+};
+
+/** @param {'stalled_pr'|'blocked_ticket'|'sprint_at_risk'} rule */
+export const investigatorPrompt = (rule) => `You find the likely cause of one delivery risk for an engineering manager. Use only the records shown.
+
+${INVESTIGATION_PLAYBOOKS[rule]}
+
+In each step reply with JSON:
+- "read_next": the ID of one more record, only if it can change your answer. "none" when you are ready to conclude.
+- "cause_found": true only if the records state a reason. false if they do not: that is a good answer, never guess.
+- "cause": one short sentence with the reason and the IDs it concerns, or "" if not found.
+- "based_on": the IDs of the records that show the cause.
+- "next_step": one concrete action for the team, or "" if not found.
+Use only names, IDs and figures that appear in the records.`;
+
 /**
  * Routing planner (agent/llmRouter.js). The reply schema lets it answer only "domains" and
  * "confidence", which keeps the reply short and fast; code works out the rest from the domains.
@@ -152,6 +181,7 @@ export const PROMPTS = Object.entries({
   "integration-read-specialist": integrationAgentPrompt("{label}", "{toolName}"),
   "final-answer-summary": SUMMARY_AGENT_SYSTEM_PROMPT,
   "understand-request": UNDERSTAND_REQUEST_PROMPT,
+  ...Object.fromEntries(Object.keys(INVESTIGATION_PLAYBOOKS).map((rule) => [`investigate-${rule.replaceAll("_", "-")}`, investigatorPrompt(rule)])),
   "every-tracker": EVERY_TRACKER_PROMPT,
   "direct-answer": DIRECT_ANSWER_PROMPT,
   "thread-summary": THREAD_SUMMARY_PROMPT,

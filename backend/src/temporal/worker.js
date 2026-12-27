@@ -5,6 +5,7 @@
 
 import { Worker, NativeConnection } from '@temporalio/worker';
 import * as activities from './activities.js';
+import * as riskActivities from './riskActivities.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { info, warn } from '../utils/logger.js';
@@ -32,7 +33,7 @@ export async function startTemporalNodeWorker() {
       taskQueue: 'team-sync-queue',
       identity: 'em-taskflow-nodejs-team-worker',
       workflowsPath: path.join(__dirname, 'workflows.js'),
-      activities,
+      activities: { ...activities, ...riskActivities },
     });
 
     info({ module: 'temporalWorker', action: 'listening', taskQueue: 'team-sync-queue' }, "Node.js Temporal Worker listening on task queue: 'team-sync-queue'");

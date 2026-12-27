@@ -2,6 +2,8 @@
  * What the audit reads out of live GitHub, Jira and Google Calendar records. Pure functions:
  * a signal that is not in the data is left out, never guessed.
  */
+import { STALLED_PR_HOURS } from './risks.js';
+
 const DAY_MS = 86400000;
 const NOT_STARTED_DAYS = 7;
 const OVERDUE_1ON1_DAYS = 14;
@@ -33,6 +35,25 @@ export function prBlockers(pr) {
     add('waiting_review', 'is waiting for review', 'Follow up with the requested reviewer.');
   }
   return blockers;
+}
+
+/**
+ * One open pull request as the audit reports it.
+ * @param {any} pr GitHub REST pull request or issue
+ * @param {any} state its GraphQL node (merge, check and review state), when it was read
+ */
+export function openPullRequest(pr, state, now = Date.now()) {
+  const created = pr.created_at ? new Date(pr.created_at).getTime() : now;
+  const waitHours = Number(Math.max(1, (now - created) / 3600000).toFixed(1));
+  return {
+    id: `#${pr.number}`,
+    title: pr.title,
+    author: pr.user?.login || 'engineer',
+    waitHours,
+    isStalled: waitHours > STALLED_PR_HOURS,
+    url: pr.html_url,
+    blockers: prBlockers(state),
+  };
 }
 
 /** Link to a Jira issue on its own site, or null when the site is not known. */
