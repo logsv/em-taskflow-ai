@@ -61,7 +61,7 @@ The Standalone Admin Portal (`components/AdminPage.jsx`) provides a unified oper
 ### 2. 🛠️ Native System Control Panels
 - **📄 RAG Vector Store Management**: Document inventory table with single-click chunk deletion and **Chunk Inspector Modal** (`🔍 View`).
 - **🔄 GitHub & MCP Sync & Cache**: Trigger manual GitHub repository issue synchronization and monitor cache freshness.
-- **⚡ System Health & Ollama Status**: Real-time status indicators for local Ollama (`hermes3:8b`), and Primary DB (5432).
+- **⚡ System Health & Ollama Status**: Real-time status indicators for local Ollama (the model set in Admin → Settings), and Primary DB (5432).
 - **📈 EM DORA & Sprint Metrics**: Production tier ratings (*Elite*, *High*, *Medium*, *Low*), Lead Time, Failure Rate, MTTR, and Sprint Health.
 
 ---
@@ -91,7 +91,7 @@ Generates optimized production assets in the `dist/` folder.
 
 During local development, Vite proxies API calls starting with `/api` to the backend Node.js server running at `http://127.0.0.1:4000`.
 
-Configuration in [`vite.config.js`](file:///Users/logsv/Documents/agent-dev/em-taskflow-ai/frontend/vite.config.js):
+Configuration in [`vite.config.js`](https://github.com/logsv/em-taskflow-ai/blob/main/frontend/vite.config.js):
 
 ```javascript
 server: {

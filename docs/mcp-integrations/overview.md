@@ -8,11 +8,11 @@ EM TaskFlow AI integrates with external developer platforms using the **Model Co
 
 | Service | Protocol / Authentication | Tool Definitions | When the live call fails | HITL Governance |
 | :--- | :--- | :--- | :--- | :---: |
-| **Atlassian Jira** | OAuth 2.0 PKCE / API Token | `jira_search`, `jira_get_issue`, `jira_create_issue` | Redis copy of the last live result (≤ 5 min), else unavailable | ❌ Direct |
-| **Notion** | OAuth 2.0 / Internal Integration Token | `notion_search`, `notion_get_page`, `notion_query_database` | Redis copy of the last live result (≤ 5 min), else unavailable | ❌ Direct |
-| **GitHub** | OAuth 2.0 / Scoped PAT (`repo` scope) | `search_issues`, `list_pull_requests`, `get_dora_events` | Redis copy of the last live result (≤ 5 min), else unavailable | ❌ Direct |
-| **Slack Web API** | Bot Token (`xoxb-...`) | `slack_list_channels`, `slack_search_messages`, `slack_post_message` | Simulated post / empty list fallback | ✅ Posts Governed via Temporal |
-| **Google Calendar** | OAuth 2.0 / API Key | `get_calendar_events`, `calendar_list_events`, `calendar_create_event` | Redis copy of the last live result (≤ 5 min), else unavailable | ❌ Direct |
+| **Atlassian Jira** | OAuth 2.0 PKCE / API Token | `jira_search`, `jira_get_issue`, `jira_get_sprint_report` | Redis copy of the last live result (≤ 5 min), else unavailable | ❌ Direct |
+| **Notion** | OAuth 2.0 / Internal Integration Token | `notion_search`, `notion_get_page`, `notion_query_database`, `notion_list_tasks` | Redis copy of the last live result (≤ 5 min), else unavailable | ❌ Direct |
+| **GitHub** | OAuth 2.0 / Scoped PAT (`repo` scope) | `search_issues`, `issue_read`, `get_pull_requests`, `get_dora_events` | Redis copy of the last live result (≤ 5 min), else unavailable | ❌ Direct |
+| **Slack Web API** | Bot Token (`xoxb-...`) | `slack_list_channels`, `slack_search_messages`, `slack_post_message` | Error with the reason | ✅ Posts Governed via Temporal |
+| **Google Calendar** | OAuth 2.0 / API Key | `get_calendar_events`, `get_event_details`, `create_calendar_event` | Redis copy of the last live result (≤ 5 min), else unavailable | ❌ Direct |
 
 ---
 
@@ -58,10 +58,7 @@ For communication channels such as **Slack**, write operations (`slack_post_mess
 
 ---
 
-## 🗄️ Dual-Layer Database Resiliency
+## 🗄️ When a Live Read Fails (ADR-010)
 
-If an external service is offline, unconfigured, or rate-limited:
-1. The tool harness catches the exception.
-2. Queries the local PostgreSQL cache (`taskflow_backend` tables: `github_issues`, `dora_snapshots`, `sprint_analytics`, `okr_records`).
-3. If PostgreSQL is temporarily unreachable, in-memory caches provide a secondary fallback layer.
-4. Returns real snapshot data with clear metadata provenance indicators.
+1. The harness returns the Redis copy of the last live result, at most 5 minutes old, with its time.
+2. Without a copy, the source reports "unavailable" with the reason. The app never shows older data or made-up data.

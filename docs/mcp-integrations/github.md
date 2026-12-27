@@ -14,7 +14,7 @@ The GitHub MCP integration powers DORA metrics, pull request turnaround tracking
 3. Copy the token.
 
 ### 2. Configure Backend Environment
-Add the token to [`backend/.env`](file:///Users/logsv/Documents/agent-dev/em-taskflow-ai/backend/.env):
+Add the token to `backend/.env`:
 ```bash
 GITHUB_TOKEN=ghp_your_github_token
 MCP_GITHUB_ENABLED=true
@@ -33,5 +33,6 @@ When connected, GitHub tools send the OAuth token (`Bearer`) instead of the PAT.
 ## 🔧 Available GitHub Tools
 
 - **`search_issues`**: Queries repository issues and pull requests via GitHub Search API.
-- **`list_pull_requests`**: Lists open/merged pull requests with review comments, time-to-merge, and author stats.
+- **`get_pull_requests`**: Lists pull requests, open ones by default.
+- **`issue_read`**: Reads one issue or pull request by number.
 - **`get_dora_events`**: Fetches release tags, deployment events, and merged PR timestamps for DORA metric calculations.

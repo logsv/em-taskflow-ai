@@ -1,6 +1,6 @@
 # 🐍 EM TaskFlow AI - Python AI Service
 
-> **Python 3.12 gRPC & REST Microservice powering 100% local parent-child document chunking, Cross-Encoder reranking, SQL CTE Reciprocal Rank Fusion (RRF) hybrid search, and Temporal durable workflow activities.**
+> **Python 3.12 REST Microservice powering 100% local parent-child document chunking, Cross-Encoder reranking, SQL CTE Reciprocal Rank Fusion (RRF) hybrid search, and Temporal durable workflow activities.**
 
 ---
 
@@ -9,7 +9,7 @@
 - [🔄 Ingestion & Retrieval Sequence Flow](#-ingestion--retrieval-sequence-flow)
 - [🧩 Subsystem Breakdown](#-subsystem-breakdown)
 - [⚙️ Database Isolation & Vector Schema](#️-database-isolation--vector-schema)
-- [📡 API & gRPC Reference](#-api--grpc-reference)
+- [📡 API Reference](#-api-reference)
 - [📁 Project Structure](#-project-structure)
 - [🧪 Testing & Verification](#-testing--verification)
 
@@ -17,16 +17,14 @@
 
 ## 🏛️ System Architecture
 
-The Python AI Service operates as a dual-protocol microservice listening on **Port 8000 (FastAPI REST)** and **Port 50051 (gRPC)**. It is isolated to its dedicated database `taskflow_ai` on PostgreSQL 16.
+The Python AI Service is a FastAPI REST service on **port 8000**. It is isolated to its dedicated database `taskflow_ai` on PostgreSQL 16.
 
 ```mermaid
 flowchart TD
     Client["Node.js Backend / Temporal Worker"] -->|"REST HTTP :8000"| REST["FastAPI Router<br/>app/main.py"]
-    Client -->|"gRPC Protobuf :50051"| gRPC["gRPC Servicer<br/>app/grpc_server/servicer.py"]
 
     subgraph CoreProcessor ["Python AI Core Processor"]
         REST --> Extractor["📄 File Processor & Extractors<br/>PDF, CSV, TXT, Image/OCR"]
-        gRPC --> Extractor
         
         Extractor --> Chunker["🔪 Token Chunker<br/>Parent-Child Windowing"]
         Chunker --> Reranker["⚡ Cross-Encoder Reranker<br/>FlashRank / TinyBERT"]
@@ -50,7 +48,7 @@ flowchart TD
 sequenceDiagram
     autonumber
     participant Node as Node.js Backend
-    participant PyAPI as Python REST/gRPC
+    participant PyAPI as Python REST API
     participant DB as Postgres (taskflow_ai)
 
     Note over Node, DB: Document Ingestion Flow
@@ -139,7 +137,7 @@ ON pdf_chunks USING gin (content gin_trgm_ops);
 
 ---
 
-## 📡 API & gRPC Reference
+## 📡 API Reference
 
 ### REST Endpoints (Port 8000)
 - **`GET /health`**: Health check status of RAG pipeline and DB connection.
@@ -150,11 +148,6 @@ ON pdf_chunks USING gin (content gin_trgm_ops);
 - **`GET /api/v1/rag/documents`**: List all ingested document filenames and chunk statistics.
 - **`DELETE /api/v1/rag/documents/:filename`**: Remove document and its vector chunks.
 
-### gRPC Endpoints (Port 50051)
-- **`ExtractDocument`**: High-performance binary protobuf document extraction.
-- **`ProcessRAGIngestion`**: Ingest document into `taskflow_ai` vector database.
-- **`RerankChunks`**: gRPC Cross-Encoder reranking RPC.
-
 ---
 
 ## 📁 Project Structure
@@ -164,16 +157,14 @@ services/python-ai-service/
 ├── app/
 │   ├── main.py                     # FastAPI application entrypoint (REST)
 │   ├── config.py                   # Service environment configuration
-│   ├── grpc_server/                # gRPC servicer & proto definitions
-│   │   ├── servicer.py
-│   │   └── rag_service_pb2.py
+│   ├── api/                        # REST endpoints (rest_router.py)
 │   ├── services/
 │   │   ├── file_processor/         # PDF, CSV, TXT, OCR document extractors
 │   │   └── rag_processor/          # Chunker, Reranker, & DB Service (SQL CTE RRF)
 │   ├── temporal/                   # Temporal durable activities & worker setup
 │   └── telemetry/                  # OpenTelemetry & JSON logging formatters
 ├── evaluation/                     # EM Tau-Bench user simulator, DeepEval Hermes judge, Ragas, TruLens
-├── tests/                          # Pytest integration & unit test suite (48 specs)
+├── tests/                          # Pytest integration & unit test suite
 ├── pyproject.toml                  # Python dependencies (uv / pip)
 ├── pytest.ini                      # Pytest configuration
 ├── Dockerfile                      # Production Docker build container
@@ -184,7 +175,7 @@ services/python-ai-service/
 
 ## 🧪 Testing & Verification
 
-Run the full **48 pytest specs**:
+Run the tests:
 ```bash
 cd services/python-ai-service
 uv run pytest
@@ -192,7 +183,7 @@ uv run pytest
 
 Run specialized evaluation sub-suites:
 ```bash
-# DeepEval agent trajectory benchmarks (12 GEval specs)
+# DeepEval agent trajectory benchmarks
 uv run pytest tests/test_deepeval_agent_trajectories.py
 
 # EM Tau-Bench multi-turn user simulation (5 personas)

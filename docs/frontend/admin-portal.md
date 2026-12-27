@@ -8,7 +8,7 @@ The **Standalone Operator Admin Portal** provides system administrators and engi
 
 The Admin Portal features a decluttered shell with:
 - **`● System Healthy` Status Pill**: Replaces bloated KPI bars with a compact status indicator in the top-right header.
-- **Slide-out System Diagnostics Drawer (`SystemStatusDrawer.jsx`)**: Real-time connectivity and health monitoring across all 10 domain micro-agents, Ollama SLM host, PostgreSQL (port 5432), and Temporal orchestrator.
+- **Slide-out System Diagnostics Drawer (`SystemStatusDrawer.jsx`)**: Real-time connectivity and health monitoring across the domain tools, Ollama SLM host, PostgreSQL (port 5432), and Temporal orchestrator.
 
 ---
 

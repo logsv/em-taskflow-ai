@@ -1,5 +1,7 @@
 # EM TaskFlow AI — Codebase Deep Dive
 
+> **Dated document.** It describes the code when it was written. For the current design see [High-Level Design](./architecture/high-level-design.md) and the [ADRs](./architecture/adrs.md).
+
 > Scope: a static read of the repository at commit `b238464`. Nothing was executed: `node_modules` were not installed, so neither test suite was run. Every claim cites `path:line` or `file → function`. Anything not directly verified in code is marked **(inferred)**.
 >
 > Where `CLAUDE.md`/`README.md` disagree with the code, this document follows the code and says so.

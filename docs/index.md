@@ -37,7 +37,7 @@ features:
     details: Low-distraction ⌘K Quick Actions Palette, morning Needs Attention strip, Kanban vs Dense Table triage, Floating Bulk Action Bar, and Standalone Admin Portal (/admin).
   - icon: 🔍
     title: Production Hybrid RAG Engine
-    details: 100% Python AI Service delegation via gRPC, HyDE query expansion, HNSW dense + BM25 sparse RRF search, and single-pass markdown generation with formatter bypass.
+    details: 100% Python AI Service delegation over REST, HyDE query expansion, HNSW dense + BM25 sparse RRF search, and single-pass markdown generation with formatter bypass.
   - icon: ⚡
     title: 5-Tier Production Caching Suite
     details: Sub-2ms Tier 0 L1 exact LRU cache, Tier 1 L2 Redis vector semantic cache with Dual-Gate anti-hallucination verification, Tier 2 MCP tool hash cache, and adaptive TTLs.

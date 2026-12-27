@@ -1,6 +1,6 @@
 # 🧪 EM Tau-Bench Multi-Turn Simulation Framework
 
-Located in [`services/python-ai-service/evaluation/em_tau_bench/`](file:///Users/logsv/Documents/agent-dev/em-taskflow-ai/services/python-ai-service/evaluation/em_tau_bench/), **EM Tau-Bench** is a specialized benchmark environment for evaluating multi-turn conversational trajectories, goal convergence, policy compliance, and tool-use reliability across Engineering Manager workflows.
+Located in [`services/python-ai-service/evaluation/em_tau_bench/`](https://github.com/logsv/em-taskflow-ai/tree/main/services/python-ai-service/evaluation/em_tau_bench/), **EM Tau-Bench** is a specialized benchmark environment for evaluating multi-turn conversational trajectories, goal convergence, policy compliance, and tool-use reliability across Engineering Manager workflows.
 
 ---
 
@@ -10,7 +10,7 @@ Located in [`services/python-ai-service/evaluation/em_tau_bench/`](file:///Users
 flowchart LR
     Sim["👤 User Simulator<br/>(user_simulator.py)<br/>Simulates complex EM queries & persona follow-ups"] --> Env["🌐 EM Environment<br/>(environment.py)<br/>Multi-turn state machine & mock tool registry"]
     
-    Env --> Agent["🤖 LangGraph Multi-Agent Supervisor / SLM (qwen3:8b)"]
+    Env --> Agent["🤖 Router, tools and local model"]
     Agent --> Env
 
     Env --> Oracle["⚖️ Policy Oracle<br/>(policy_oracle.py)<br/>Validates 1-tool bounding & SOP rules"]
@@ -27,4 +27,4 @@ flowchart LR
 1. **Goal Completion Rate**: Did the multi-agent system successfully resolve the multi-turn management scenario (e.g. formulate SBI feedback, compute sprint capacity with PTO deductions, and flag stalled PRs)?
 2. **Policy Adherence**: Did the agent respect the 1-tool sub-agent constraint and avoid unapproved cloud endpoints?
 3. **Session Fact-Matrix Retention**: Did the agent correctly remember DORA baselines, engineer aliases, and ticket keys across 5+ conversational turns without hallucinations?
-4. **Trajectory Efficiency**: Did the supervisor minimize unnecessary intermediate transitions and prevent agent looping?
+4. **Trajectory Efficiency**: Did the app reach the goal without unnecessary steps?

@@ -50,6 +50,7 @@ This document records the foundational architectural decisions, rationale, and t
 - **Context**: Running embeddings and chunking in Node.js leads to heavy event loop blocking and inconsistent tokenizers. Double-LLM JSON re-formatting adds latency.
 - **Decision**: Delegate 100% of RAG chunking, embeddings, and vector operations to a dedicated Python AI Service over gRPC (`ai_service_grpc.py`) with REST fallback. Generate formatted markdown sections directly in a single pass (`Executive Summary`, `Key Insights`, `Citations`), bypassing secondary JSON formatting.
 - **Consequences**: Sub-2s RAG turnaround with superior semantic retrieval.
+- **Update (2026-12-27)**: The service is called over REST only; the gRPC server and client no longer exist.
 
 ---
 
@@ -116,7 +117,7 @@ This document records the foundational architectural decisions, rationale, and t
 
 ---
 
-## 📜 ADR-012: Read-Only Integration Worker Agents in the Supervisor
+## 📜 ADR-012: One Read-Only Agent per Integration
 - **Status**: Accepted
 - **Context**: The supervisor (`graph.js`) runs only for integration-only plans (jira, github, notion, calendar, slack), but its workers were the 10 domain agents. No worker had the integration tools, and the post-model hook blocks handoffs to domains outside the plan, so these questions ended in "I could not gather tool-backed workspace evidence". Each integration has 3-4 tools, and ADR-002 allows one tool per agent.
 - **Decision**:

@@ -1,6 +1,6 @@
 # 3-Phase Evaluation Framework
 
-EM TaskFlow AI implements an enterprise evaluation framework to continuously benchmark multi-agent routing precision, RAG retrieval faithfulness, and LLM output quality against local `hermes3:8b` across **schema-validated Golden Dataset test cases** and **5 EM Tau-Bench user personas**.
+EM TaskFlow AI implements an enterprise evaluation framework to continuously benchmark multi-agent routing precision, RAG retrieval faithfulness, and LLM output quality against the local chat model (`backend/src/llm/models.js`) across **schema-validated Golden Dataset test cases** and **5 EM Tau-Bench user personas**.
 
 ---
 
@@ -30,7 +30,7 @@ EM TaskFlow AI implements an enterprise evaluation framework to continuously ben
              ┌──────────────────────────┴──────────────────────────┐
              ▼                                                     ▼
   [ Local Git Pre-Push Hook ]                              [ Shadow Telemetry Worker ]
-  (.git/hooks/pre-push)                                    (5% trace sampling to Langfuse)
+  (.githooks/pre-push)                                     (5% trace sampling to Langfuse)
 ```
 
 ---
@@ -38,25 +38,16 @@ EM TaskFlow AI implements an enterprise evaluation framework to continuously ben
 ## ⚡ Execution Commands
 
 ```bash
-# Run full enterprise evaluation suite
-npm run eval:enterprise
+# From the repository root
+npm run eval:enterprise      # golden dataset, DeepEval and Ragas
+npm run eval:deepeval        # answer quality, graded by the local model
+npm run eval:ragas           # document search quality
+npm run eval:promptfoo       # prompt matrix (shares results with Promptfoo Cloud)
 
-# Run Node.js composite evaluators (golden dataset)
-cd backend && npm run evaluate
-
-# Run DeepEval agent trajectory benchmarks (12 GEval specs)
-npm run eval:deepeval
-
-# Run Ragas Hybrid RAG metrics (Precision, Recall, Faithfulness)
-npm run eval:ragas
-
-# Run TruLens RAG Triad Evaluation & Dashboard
-npm run eval:trulens
-npm run eval:trulens:dashboard
-
-# Launch Promptfoo Matrix Server & Red-Teaming (32+ test assertions)
-npm run eval:promptfoo
-npm run eval:promptfoo:view
+# From backend/
+npm run evaluate             # full golden dataset with the pass/fail gates
+npm run eval:risks           # risk investigator: right cause, or "cause not found"
+node evaluation/evaluators/integration-options-eval.js   # do the integration agents pick the right read?
 ```
 
 ---
