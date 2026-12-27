@@ -160,8 +160,20 @@ describe('Zero-setup remote MCP OAuth (ADR-013)', () => {
       expect((await jiraClient.getIssue('ENG-1')).key).toBe('ENG-1');
     });
 
+    it('a search fails when nothing is connected, so it is not shown as zero records', async () => {
+      sinon.stub(remoteMcpClient, 'isConnected').resolves(false);
+      await expectAsync(jiraClient.searchJql('status = Blocked')).toBeRejectedWithError(/not connected/);
+      await expectAsync(notionClient.search('agreements')).toBeRejectedWithError(/not connected/);
+    });
+
+    it('asks Atlassian for the next page', async () => {
+      await jiraClient.searchJql('status = Blocked', { nextPageToken: 't1' });
+      expect(toolCalls.at(-1).args.nextPageToken).toBe('t1');
+    });
+
     it('Notion search and page reads are adapted to the REST shapes', async () => {
-      const res = await notionClient.search('agreements');
+      const res = await notionClient.search('agreements', { pageSize: 100 });
+      expect(toolCalls.at(-1).args.page_size).toBe(50); // the most Notion allows
       expect(res.results[0]).toEqual(jasmine.objectContaining({ id: 'p1', title: [{ plain_text: 'Working agreements' }] }));
       const page = await notionClient.getPageContent('p1');
       expect(page.title).toBe('Working agreements');

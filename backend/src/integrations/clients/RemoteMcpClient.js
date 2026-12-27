@@ -10,10 +10,13 @@
  */
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { BaseIntegrationClient } from './BaseIntegrationClient.js';
+import { BaseIntegrationClient, PAGE_SIZE } from './BaseIntegrationClient.js';
 import { getRemoteMcpAccess, REMOTE_MCP_SERVERS } from '../../mcp/remoteMcpOAuth.js';
 import { readToolResult, saveToolResult } from '../../cache/toolResultCache.js';
 import { recordHandledError } from '../../core/safe.js';
+
+/** The most results notion-search returns. */
+const NOTION_SEARCH_MAX = 50;
 
 export class RemoteMcpNotConnectedError extends Error {
   constructor(name) {
@@ -115,13 +118,14 @@ export class RemoteMcpClient extends BaseIntegrationClient {
    * @returns {Promise<{ issues: any[], total: number, isLast: boolean | null }>} the REST search
    * shape. `isLast` is null when Atlassian did not say whether there are more issues.
    */
-  async jiraSearchJql(jql, { maxResults = 20, siteUrl = '' } = {}) {
+  async jiraSearchJql(jql, { maxResults = 20, siteUrl = '', nextPageToken } = {}) {
     const cloudId = await this.jiraCloudId(siteUrl);
     const res = await this.callTool('jira', 'searchJiraIssuesUsingJql', {
       cloudId,
       jql,
       maxResults,
       fields: ['summary', 'status', 'assignee', 'priority', 'issuetype', 'created', 'updated', 'duedate', 'resolutiondate', 'issuelinks'],
+      ...(nextPageToken ? { nextPageToken } : {}),
     });
     if (!Array.isArray(res?.issues)) throw new Error('Unexpected Jira MCP search response');
     const counted = Number.isFinite(res.total);
@@ -143,7 +147,7 @@ export class RemoteMcpClient extends BaseIntegrationClient {
 
   /** @returns {Promise<{ results: any[] }>} the REST search shape the notion tools read */
   async notionSearch(query, { pageSize = 10 } = {}) {
-    const res = await this.callTool('notion', 'notion-search', { query: query || '', query_type: 'internal' });
+    const res = await this.callTool('notion', 'notion-search', { query: query || '', query_type: 'internal', page_size: Math.min(pageSize, NOTION_SEARCH_MAX) });
     const items = Array.isArray(res?.results) ? res.results : null;
     if (!items) throw new Error('Unexpected Notion MCP search response');
     return {
@@ -158,7 +162,7 @@ export class RemoteMcpClient extends BaseIntegrationClient {
   }
 
   /**
-   * Up to 100 rows of a database's first view, so rows that view filters out are not included. SQL
+   * The rows of a database's first view, so rows that view filters out are not included. SQL
    * would skip the filters, but Notion gives a workspace only a small shared allowance of it.
    * `properties` maps names to types ({ Status: 'status' }); a view over several databases has no types.
    * Notion limits these queries, so a Redis copy (at most 5 minutes old, ADR-010) is used first;
@@ -169,7 +173,8 @@ export class RemoteMcpClient extends BaseIntegrationClient {
     const copy = await readToolResult('notion_database_rows', 'remote_mcp', args);
     if (copy) return { ...copy.data, cachedAt: copy.cachedAt };
     const data = await this.readNotionDatabase(databaseId);
-    await saveToolResult('notion_database_rows', 'remote_mcp', args, data);
+    // A read that broke off is not kept: the next one may get all rows.
+    if (data.partialReason !== 'page_failed') await saveToolResult('notion_database_rows', 'remote_mcp', args, data);
     return data;
   }
 
@@ -182,9 +187,12 @@ export class RemoteMcpClient extends BaseIntegrationClient {
     const properties = source
       ? Object.entries(JSON.parse(source).schema || {}).map(([name, p]) => [name, p.type])
       : (JSON.parse(view[2]).displayProperties || []).map((name) => [name, null]);
-    const res = await this.callTool('notion', 'notion-query-data-sources', { data: { mode: 'view', view_url: view[1], page_size: 100 } });
-    if (!Array.isArray(res?.results)) throw new Error('Unexpected Notion MCP query response');
-    return { title: String(db.title || '').trim(), properties: Object.fromEntries(properties), rows: res.results, more: Boolean(res.has_more) };
+    const read = await this.readAllPages('notionDatabaseRows', async ({ cursor }) => {
+      const res = await this.callTool('notion', 'notion-query-data-sources', { data: { mode: 'view', view_url: view[1], page_size: PAGE_SIZE, ...(cursor ? { start_cursor: cursor } : {}) } });
+      if (!Array.isArray(res?.results)) throw new Error('Unexpected Notion MCP query response');
+      return { rows: res.results, more: Boolean(res.has_more), next: res.next_cursor };
+    });
+    return { title: String(db.title || '').trim(), properties: Object.fromEntries(properties), ...read };
   }
 
   /** @returns {Promise<{ id, url, title, blocks_count, blocks }>} the shape NotionClient.getPageContent returns */

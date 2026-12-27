@@ -83,6 +83,62 @@ describe('JiraClient.getClosedSprints (Agile REST API)', () => {
   });
 });
 
+describe('JiraClient.searchAll', () => {
+  const issues = (from, n) => Array.from({ length: n }, (_, i) => ({ key: `A-${from + i}` }));
+  let search;
+  beforeEach(() => { search = spyOn(jiraClient, 'searchJql'); });
+
+  it('follows every page on Jira Cloud', async () => {
+    search.and.returnValues(
+      Promise.resolve({ issues: issues(0, 100), isLast: false, nextPageToken: 't1', total: 130 }),
+      Promise.resolve({ issues: issues(100, 30), isLast: true }),
+    );
+    const res = await jiraClient.searchAll('x');
+    expect(res.issues.length).toBe(130);
+    expect(res).toEqual(jasmine.objectContaining({ total: 130, more: false, complete: true }));
+    expect(search.calls.argsFor(1)).toEqual(['x', { maxResults: 100, nextPageToken: 't1' }]);
+  });
+
+  it('follows every page on Jira Server, which counts instead', async () => {
+    search.and.callFake(async (_, { startAt = 0 }) => ({ issues: issues(startAt, startAt ? 20 : 100), total: 120 }));
+    expect(await jiraClient.searchAll('x')).toEqual(jasmine.objectContaining({ total: 120, more: false, complete: true }));
+    expect(search.calls.argsFor(1)[1].startAt).toBe(100);
+  });
+
+  it('stops at the limit and says that there is more', async () => {
+    search.and.callFake(async (_, { maxResults }) => ({ issues: issues(search.calls.count() * 1000, maxResults), isLast: false, nextPageToken: `t${search.calls.count()}`, total: 5000 }));
+    const res = await jiraClient.searchAll('x', { limit: 250 });
+    expect(res.issues.length).toBe(250);
+    expect(res).toEqual(jasmine.objectContaining({ total: 5000, more: true, complete: false, partialReason: 'limit' }));
+  });
+
+  it('is not complete when Jira repeats a page instead of sending the next one', async () => {
+    search.and.resolveTo({ issues: issues(0, 100), total: 250 });
+    expect(await jiraClient.searchAll('x')).toEqual(jasmine.objectContaining({ total: 250, more: true, complete: false, partialReason: 'no_next_page' }));
+    expect(search).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps what it read when a later page fails, and fails when the first one does', async () => {
+    search.and.returnValues(Promise.resolve({ issues: issues(0, 100), isLast: false, nextPageToken: 't1', total: 130 }), Promise.reject(new Error('timeout')));
+    expect(await jiraClient.searchAll('x')).toEqual(jasmine.objectContaining({ total: 130, more: true, complete: false, partialReason: 'page_failed' }));
+    search.and.rejectWith(new Error('401'));
+    await expectAsync(jiraClient.searchAll('x')).toBeRejectedWithError('401');
+  });
+
+  it('sends the page position to both Jira search addresses', async () => {
+    search.and.callThrough();
+    const get = jasmine.createSpy('get').and.callFake(async (url) => {
+      if (url.endsWith('/search/jql')) throw Object.assign(new Error('404'), { response: { status: 404 } });
+      return { data: { issues: [], total: 0 } };
+    });
+    spyOn(jiraClient, 'resolveCredentials').and.resolveTo({ url: 'https://acme.atlassian.net', authHeader: 'Basic x', projectKey: '' });
+    spyOn(jiraClient, 'createAxiosInstance').and.returnValue({ get });
+    await jiraClient.searchJql('x', { nextPageToken: 't1', startAt: 100 });
+    expect(get.calls.argsFor(0)[1].params.nextPageToken).toBe('t1');
+    expect(get.calls.argsFor(1)[1].params.startAt).toBe(100);
+  });
+});
+
 describe('JiraClient.searchJql with a project key', () => {
   it('keeps ORDER BY outside the project filter and asks for due dates and links', async () => {
     const get = jasmine.createSpy('get').and.resolveTo({ data: { issues: [], total: 0 } });

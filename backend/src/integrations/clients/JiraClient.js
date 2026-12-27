@@ -4,7 +4,7 @@
  * authentication header normalization, and structured logging.
  */
 
-import { BaseIntegrationClient } from './BaseIntegrationClient.js';
+import { BaseIntegrationClient, MAX_RECORDS } from './BaseIntegrationClient.js';
 import settingsService from '../../services/settingsService.js';
 import { swallow, recordHandledError } from '../../core/safe.js';
 import { getJiraOAuthAccess } from '../../mcp/jiraOAuthProvider.js';
@@ -138,9 +138,10 @@ export class JiraClient extends BaseIntegrationClient {
   }
 
   /**
-   * Executes a JQL search against Jira.
+   * One page of a JQL search. `searchAll` reads every page.
    * @param {string} jql
-   * @param {Record<string, any>} options
+   * @param {{ maxResults?: number, nextPageToken?: string, startAt?: number } & Record<string, any>} options
+   *   nextPageToken: the next page on Jira Cloud; startAt: the same on Jira Server
    */
   async searchJql(jql, options = {}) {
     const { url, authHeader, projectKey, rawUrl } = await this.resolveCredentials(options);
@@ -156,9 +157,10 @@ export class JiraClient extends BaseIntegrationClient {
     if (!url || !authHeader) {
       // No API token or OAuth app token: use the zero-setup Atlassian MCP connection (ADR-013).
       if (await remoteMcpClient.isConnected('jira')) {
-        return remoteMcpClient.jiraSearchJql(effectiveJql, { maxResults: options.maxResults || 20, siteUrl: rawUrl });
+        return remoteMcpClient.jiraSearchJql(effectiveJql, { maxResults: options.maxResults || 20, siteUrl: rawUrl, nextPageToken: options.nextPageToken });
       }
-      return { issues: [], total: 0 };
+      // An empty list would read as "no tickets".
+      throw new Error('Jira is not connected');
     }
 
     const http = this.createAxiosInstance({
@@ -172,6 +174,7 @@ export class JiraClient extends BaseIntegrationClient {
         jql: effectiveJql,
         maxResults: options.maxResults || 20,
         fields: 'summary,status,assignee,priority,issuetype,created,updated,duedate,issuelinks,resolutiondate,description',
+        ...(options.nextPageToken ? { nextPageToken: options.nextPageToken } : {}),
       };
       let data;
       try {
@@ -179,14 +182,49 @@ export class JiraClient extends BaseIntegrationClient {
       } catch (err) {
         if (![404, 410].includes(err.response?.status)) throw err;
         // Jira Server / Data Center only has the older search.
-        return (await http.get(`${url}/rest/api/2/search`, { params })).data;
+        return (await http.get(`${url}/rest/api/2/search`, { params: { ...params, startAt: options.startAt || 0 } })).data;
       }
-      if (data?.isLast !== false) return data;
+      if (data?.isLast !== false || options.nextPageToken) return data;
       // Jira Cloud no longer returns a total: ask for it when there is more than this page.
       const counted = await http.post(`${url}/rest/api/3/search/approximate-count`, { jql: effectiveJql.replace(/\s*\border\s+by\b.*$/is, '') })
         .catch(swallow('integrations.clients.JiraClient.searchJql.count', null));
       return Number.isFinite(counted?.data?.count) ? { ...data, total: counted.data.count } : data;
     }, { jql: effectiveJql });
+  }
+
+  /**
+   * Every issue a JQL search matches, up to `limit`. Fails when the first page cannot be read.
+   * @param {string} jql
+   * @param {{ limit?: number }} options
+   * @returns {Promise<{ issues: any[], total: number, more: boolean, complete: boolean, partialReason?: string }>}
+   *   `more`: Jira holds more matches than these. `complete`: Jira showed that these are all of them
+   *   (it may say neither). `partialReason`: why the rest was not read (see readAllPages).
+   */
+  async searchAll(jql, { limit = MAX_RECORDS } = {}) {
+    const issues = new Map();
+    let total = 0;
+    let position = 0;
+    let known = true;
+    const read = await this.readAllPages('searchAll', async ({ cursor, size }) => {
+      const page = await this.searchJql(jql, { maxResults: size, ...cursor });
+      if (!cursor) total = page.total ?? 0;
+      position += page.issues.length;
+      // A ticket changed during the read can appear on two pages. A page with nothing new ends the read.
+      const rows = page.issues.filter((i) => !issues.has(i.key));
+      rows.forEach((i) => issues.set(i.key, i));
+      if (page.nextPageToken) return { rows, more: page.isLast !== true, next: { nextPageToken: page.nextPageToken } };
+      // Jira Server sends a total and no isLast.
+      if (page.isLast === undefined && Number.isFinite(page.total)) return { rows, more: issues.size < page.total, next: position < page.total ? { startAt: position } : null };
+      known = typeof page.isLast === 'boolean';
+      return { rows, more: page.isLast === false };
+    }, { limit });
+    return {
+      issues: read.rows,
+      total: read.more ? Math.max(total, read.rows.length) : read.rows.length,
+      more: read.more,
+      complete: !read.more && known,
+      ...(read.partialReason ? { partialReason: read.partialReason } : {}),
+    };
   }
 
   /**
@@ -197,27 +235,25 @@ export class JiraClient extends BaseIntegrationClient {
    * @param {string} filter
    * @param {{ maxResults?: number }} options
    */
-  async searchOpenIssues(filter = '', { maxResults = 100 } = {}) {
+  async searchOpenIssues(filter = '', { maxResults = MAX_RECORDS } = {}) {
     const open = `${filter ? `(${filter}) AND ` : ''}statusCategory != Done`;
     const [found, flagged] = await Promise.all([
-      this.searchJql(`${open} ORDER BY priority DESC, created DESC`, { maxResults }),
+      this.searchAll(`${open} ORDER BY priority DESC, created DESC`, { limit: maxResults }),
       // Sites without the Flagged field reject this query (400): then nothing can be flagged.
-      this.searchJql(`${open} AND Flagged is not EMPTY`, { maxResults })
+      this.searchAll(`${open} AND Flagged is not EMPTY`, { limit: maxResults })
         .catch((err) => {
           recordHandledError('integrations.clients.JiraClient.searchOpenIssues.flagged', err);
           return { issues: [], failed: err.response?.status !== 400 };
         }),
     ]);
     const issues = new Map([...flagged.issues, ...found.issues].map((i) => [i.key, i]));
-    const more = found.isLast === false || Boolean(found.nextPageToken) || (found.total ?? 0) > found.issues.length;
     return {
       issues: [...issues.values()],
       flaggedKeys: new Set(flagged.issues.map((i) => i.key)),
-      flagsRead: !flagged.failed,
+      flagsRead: !flagged.failed && !flagged.more,
       siteUrl: this.getCredentials().url,
-      more,
-      // Jira Server sends a total and no isLast; null means that the source did not say.
-      complete: !more && (found.isLast === true || (found.isLast === undefined && Number.isFinite(found.total))),
+      more: found.more,
+      complete: found.complete,
     };
   }
 
@@ -226,12 +262,13 @@ export class JiraClient extends BaseIntegrationClient {
    * @param {{ days?: number }} options
    */
   async getIncidents({ days = 30 } = {}) {
-    const find = (kind) => this.searchJql(`(${kind}) AND (statusCategory != Done OR statusCategoryChangedDate >= -${days}d)`, { maxResults: 100 });
+    const find = (kind) => this.searchAll(`(${kind}) AND (statusCategory != Done OR statusCategoryChangedDate >= -${days}d)`);
     // A site without the Incident issue type rejects a query that names it (400).
     const found = await find('issuetype = Incident OR labels = incident').catch((err) => {
       if (err.response?.status !== 400) throw err;
       return find('labels = incident');
     });
+    if (found.more) throw new Error('Jira did not return every incident');
     return found.issues;
   }
 
