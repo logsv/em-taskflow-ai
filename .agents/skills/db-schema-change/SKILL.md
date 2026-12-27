@@ -11,9 +11,9 @@ Background: `docs/architecture/database-isolation.md`, ADR-003.
 
 | Data | Database | Schema lives in |
 |---|---|---|
-| App state (sessions, threads, settings, snapshots, audit runs, action items) | `taskflow_backend` | `backend/src/db/migrations/NNN_description.sql` |
+| App state (sessions, threads, settings, audit runs, action items, risks) | `taskflow_backend` | `backend/src/db/migrations/NNN_description.sql` |
 | RAG chunks, embeddings, search indexes | `taskflow_ai` | `services/python-ai-service/app/services/rag_processor/database.py` |
-| Traces / telemetry | `langfuse_db` (port 5433) | managed by Langfuse; do not add tables |
+| Traces / telemetry | none: Langfuse Cloud | do not add tables for them |
 | Temporal state | `temporal*` | managed by Temporal; do not touch |
 
 Never put a table in a database it does not belong to.
@@ -22,7 +22,7 @@ Never put a table in a database it does not belong to.
 
 `backend/src/db/migrator.js` runs each `migrations/NNN_description.sql` once, in order, in its own transaction, and records a checksum.
 
-- Add a **new** file with the next number, e.g. `005_add_review_sla.sql`. Start it with a one-line `-- 005: why` comment.
+- Add a **new** file with the next free number (`NNN_add_review_sla.sql`). An unmerged branch may already use it, so check the open branches too. Start the file with a one-line `-- NNN: why` comment.
 - **Never edit a migration that has been applied.** A changed checksum is a startup error. Fix forward with a new file.
 - Use `IF NOT EXISTS` / `IF EXISTS` guards. New columns get a default or are nullable.
 - Put the queries for a new table in `backend/src/db/repositories/`, not in `postgres.js`.

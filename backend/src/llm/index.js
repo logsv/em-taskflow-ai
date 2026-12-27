@@ -59,8 +59,7 @@ function createChatModelForProvider(providerKey, options = {}) {
 
     // Subclass ChatGoogleGenerativeAI to fix message ordering before every LLM call.
     // Google Gemini allows EXACTLY ONE system message, and it must be at index 0.
-    // LangGraph's supervisor framework adds multiple system messages during
-    // multi-turn agent conversations. This subclass merges them into one.
+    // An agent run can add more than one system message. This subclass merges them into one.
     class GeminiWithMessageReorder extends ChatGoogleGenerativeAI {
       async _generate(messages, options, runManager) {
         if (Array.isArray(messages) && messages.length > 0) {

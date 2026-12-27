@@ -3063,7 +3063,7 @@ function AdminPage({ onBackToChat }) {
                     ))}
                   </div>
                 )}
-                <small className="form-hint">The LangGraph multi-agent supervisor and DORA analyzer resolve any of these nicknames directly to this engineer.</small>
+                <small className="form-hint">Chat and the DORA figures resolve any of these nicknames directly to this engineer.</small>
               </div>
 
               {memberError && <div className="modal-error" role="alert">{memberError}</div>}

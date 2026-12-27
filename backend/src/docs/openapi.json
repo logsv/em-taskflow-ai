@@ -3,7 +3,7 @@
   "info": {
     "title": "EM TaskFlow AI - API Reference (v1)",
     "version": "1.0.0",
-    "description": "Interactive REST API specification for the EM TaskFlow AI platform (v1). Powers local multi-agent supervisor reasoning (local Ollama, default qwen3:8b), Hybrid RAG (HyDE + RRF), multi-source MCP integrations (Jira OAuth PKCE, Notion, GitHub, Slack, Google Calendar), Action Hub triage, and multi-session persistence."
+    "description": "Interactive REST API specification for the EM TaskFlow AI platform (v1). Powers local planning, domain tools and read-only agents (local Ollama, default qwen3:8b), Hybrid RAG (HyDE + RRF), multi-source MCP integrations (Jira OAuth PKCE, Notion, GitHub, Slack, Google Calendar), Action Hub triage, and multi-session persistence."
   },
   "servers": [
     {
@@ -53,7 +53,7 @@
       "post": {
         "tags": ["Chat & Multi-Agent"],
         "summary": "Execute Chat Inference",
-        "description": "Processes user query via Redis semantic cache, Fast-Path (<300ms), single-pass RAG synthesizer, or LangGraph multi-agent supervisor.",
+        "description": "Processes user query via Redis semantic cache, Fast-Path (<300ms), single-pass RAG synthesizer, domain tools or read-only integration agents.",
         "requestBody": {
           "required": true,
           "content": {

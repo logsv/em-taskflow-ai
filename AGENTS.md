@@ -69,7 +69,7 @@ Tickets are often incomplete. Do not fill gaps by guessing.
 ## Skills
 
 Step-by-step workflows live in `.agents/skills/` (also visible to Claude Code as `.claude/skills/`):
-`add-domain-agent`, `add-mcp-integration`, `db-schema-change`, `run-evaluations`.
+`add-domain-agent`, `add-mcp-integration`, `add-risk-playbook`, `db-schema-change`, `run-evaluations`.
 
 ## Changing these instructions
 

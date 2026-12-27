@@ -2,8 +2,8 @@ name: PR Guardrails
 
 # Keeps PRs inside their declared scope. Rules: AGENTS.md. Logic: scripts/ci/pr-guardrails.mjs.
 on:
+  # Every base branch, so a PR stacked on another PR is checked too.
   pull_request:
-    branches: [main, develop]
     types: [opened, edited, synchronize, reopened, labeled, unlabeled]
   pull_request_review:
     types: [submitted, dismissed]
