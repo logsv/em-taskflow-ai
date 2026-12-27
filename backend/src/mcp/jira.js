@@ -8,6 +8,44 @@ import { z } from "zod";
 import jiraClient from "../integrations/clients/JiraClient.js";
 import { info, warn, debug } from "../utils/logger.js";
 
+/** The report on each active sprint, or why there is none. Counts and sums are made here, not by the model. */
+function sprintReport({ sprints, boards, estimation_field: field, source }, asked) {
+  if (boards?.length > 1) return { status: "SEVERAL_BOARDS", boards, message: `Several boards can have sprints: ${boards.join(", ")}. Set the project key in Admin Settings to a project with a single board.` };
+  if (boards) return { status: "NO_SPRINT_BOARD", message: "Jira has no board with sprints for this project." };
+  if (sprints.length === 0) return { status: "NO_ACTIVE_SPRINT", message: source === "search" ? "No tickets are in an active sprint." : "The board has no active sprint." };
+  const words = (text) => String(text || "").toLowerCase().split(/\s+/).filter(Boolean);
+  const anyActive = /^(active|current|open)\b/i.test(asked.trim());
+  const chosen = sprints.filter((s) => anyActive || words(asked).every((w) => words(s.name).includes(w)));
+  if (chosen.length === 0) {
+    const names = sprints.map((s) => s.name);
+    return { status: "NOT_AN_ACTIVE_SPRINT", active_sprints: names, message: `"${asked}" is not active, and only active sprints can be reported: ${names.join(", ")}.` };
+  }
+
+  const isDone = (i) => i.fields?.status?.statusCategory?.key === "done";
+  const points = (list) => Math.round(list.reduce((sum, i) => sum + (Number(i.fields?.[field]) || 0), 0) * 100) / 100;
+  const notes = [];
+  if (chosen.some((s) => s.more)) notes.push("Jira has more tickets than were read, so every count is a minimum.");
+  if (field) notes.push("committed_points are the points of all tickets in the sprint now, including any added after it started.");
+  else notes.push(source === "search" ? "Points are not available: the one-click Jira connection cannot read which field the board estimates in." : "Points are not available: the board has no estimation field.");
+  return {
+    sprints: chosen.map(({ name, start_date, end_date, issues, more }) => {
+      const byStatus = {};
+      for (const i of issues) {
+        const status = i.fields?.status?.name || "Unknown";
+        byStatus[status] = (byStatus[status] || 0) + 1;
+      }
+      const done = issues.filter(isDone);
+      return {
+        name, start_date, end_date,
+        tickets: { total: issues.length, done: done.length, by_status: byStatus },
+        points: field ? { committed_points: points(issues), completed_points: points(done), tickets_without_points: issues.filter((i) => typeof i.fields?.[field] !== "number").length } : null,
+        more,
+      };
+    }),
+    notes,
+  };
+}
+
 export function createNativeJiraTools() {
   const jiraSearchTool = new DynamicStructuredTool({
     name: "jira_search",
@@ -95,20 +133,22 @@ export function createNativeJiraTools() {
 
   const jiraGetSprintReportTool = new DynamicStructuredTool({
     name: "jira_get_sprint_report",
-    description: "Get agile sprint velocity, committed vs completed story points, and WIP limits for active sprint.",
+    description: "Get each active sprint's name, dates, tickets by status and story points.",
     schema: z.object({
-      sprint_id: z.string().default("active").describe("Sprint ID or 'active'"),
-      board_id: z.string().default("main_board").describe("Board ID"),
+      sprint_id: z.string().default("active").describe("'active', or the name of the sprint the request names"),
     }),
-    func: async ({ sprint_id = "active", board_id = "main_board" }) => {
-      return JSON.stringify({
-        status: "UNAVAILABLE",
-        service: "jira",
-        board_id,
-        sprint_id,
-        reason: "JIRA_NOT_CONFIGURED_OR_UNREACHABLE",
-        message: "Unable to retrieve sprint report. Configure Jira Agile Board integration in Admin Settings.",
-      }, null, 2);
+    func: async ({ sprint_id = "active" }) => {
+      try {
+        return JSON.stringify({ ...sprintReport(await jiraClient.getActiveSprints(), sprint_id), source: "jira_live_api" }, null, 2);
+      } catch (err) {
+        warn({ module: "jiraMCP", action: "jira_get_sprint_report_error", err: err.message }, "Unable to read the active sprints");
+        return JSON.stringify({
+          status: "UNAVAILABLE",
+          service: "jira",
+          reason: "JIRA_NOT_CONFIGURED_OR_UNREACHABLE",
+          message: `Unable to read the active sprints: ${err.message}. Check the Jira connection in Admin Settings.`,
+        }, null, 2);
+      }
     },
   });
 

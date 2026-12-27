@@ -10,6 +10,8 @@ import { swallow, recordHandledError } from '../../core/safe.js';
 import { getJiraOAuthAccess } from '../../mcp/jiraOAuthProvider.js';
 import { remoteMcpClient } from './RemoteMcpClient.js';
 
+const sprintSummary = (s) => ({ id: s.id, name: s.name || null, start_date: s.startDate || null, end_date: s.endDate || null });
+
 export class JiraClient extends BaseIntegrationClient {
   constructor() {
     super('jira', 5000);
@@ -141,7 +143,7 @@ export class JiraClient extends BaseIntegrationClient {
    * One page of a JQL search. `searchAll` reads every page.
    * @param {string} jql
    * @param {{ maxResults?: number, nextPageToken?: string, startAt?: number } & Record<string, any>} options
-   *   nextPageToken: the next page on Jira Cloud; startAt: the same on Jira Server
+   *   nextPageToken: the next page on Jira Cloud; startAt: the same on Jira Server; fields: read these as well
    */
   async searchJql(jql, options = {}) {
     const { url, authHeader, projectKey, rawUrl } = await this.resolveCredentials(options);
@@ -157,7 +159,7 @@ export class JiraClient extends BaseIntegrationClient {
     if (!url || !authHeader) {
       // No API token or OAuth app token: use the zero-setup Atlassian MCP connection (ADR-013).
       if (await remoteMcpClient.isConnected('jira')) {
-        return remoteMcpClient.jiraSearchJql(effectiveJql, { maxResults: options.maxResults || 20, siteUrl: rawUrl, nextPageToken: options.nextPageToken });
+        return remoteMcpClient.jiraSearchJql(effectiveJql, { maxResults: options.maxResults || 20, siteUrl: rawUrl, nextPageToken: options.nextPageToken, fields: options.fields });
       }
       // An empty list would read as "no tickets".
       throw new Error('Jira is not connected');
@@ -173,7 +175,7 @@ export class JiraClient extends BaseIntegrationClient {
       const params = {
         jql: effectiveJql,
         maxResults: options.maxResults || 20,
-        fields: 'summary,status,assignee,priority,issuetype,created,updated,duedate,issuelinks,resolutiondate,description',
+        fields: ['summary,status,assignee,priority,issuetype,created,updated,duedate,issuelinks,resolutiondate,description', ...(options.fields || [])].join(','),
         ...(options.nextPageToken ? { nextPageToken: options.nextPageToken } : {}),
       };
       let data;
@@ -195,18 +197,18 @@ export class JiraClient extends BaseIntegrationClient {
   /**
    * Every issue a JQL search matches, up to `limit`. Fails when the first page cannot be read.
    * @param {string} jql
-   * @param {{ limit?: number }} options
+   * @param {{ limit?: number, fields?: string[] }} options fields: read these as well
    * @returns {Promise<{ issues: any[], total: number, more: boolean, complete: boolean, partialReason?: string }>}
    *   `more`: Jira holds more matches than these. `complete`: Jira showed that these are all of them
    *   (it may say neither). `partialReason`: why the rest was not read (see readAllPages).
    */
-  async searchAll(jql, { limit = MAX_RECORDS } = {}) {
+  async searchAll(jql, { limit = MAX_RECORDS, fields } = {}) {
     const issues = new Map();
     let total = 0;
     let position = 0;
     let known = true;
     const read = await this.readAllPages('searchAll', async ({ cursor, size }) => {
-      const page = await this.searchJql(jql, { maxResults: size, ...cursor });
+      const page = await this.searchJql(jql, { maxResults: size, ...(fields ? { fields } : {}), ...cursor });
       if (!cursor) total = page.total ?? 0;
       position += page.issues.length;
       // A ticket changed during the read can appear on two pages. A page with nothing new ends the read.
@@ -350,9 +352,7 @@ export class JiraClient extends BaseIntegrationClient {
       if (!projectKey && boards.length > 1) return { board: null, reason: 'multiple_scrum_boards' };
       const board = { id: boards[0].id, name: boards[0].name || null };
 
-      const configRes = await http.get(`${agile}/board/${board.id}/configuration`);
-      const estimation = configRes.data?.estimation;
-      const estimationField = estimation?.type === 'field' ? estimation.field?.fieldId || null : null;
+      const estimationField = await this.estimationField(http, agile, board.id);
 
       const closed = [];
       for (let startAt = 0, page = 0; page < 20; page += 1) {
@@ -393,6 +393,73 @@ export class JiraClient extends BaseIntegrationClient {
 
       return { board, estimation_field: estimationField, sprints };
     }, { projectKey });
+  }
+
+  /** The field a board estimates in, or null when it has none. */
+  async estimationField(http, agile, boardId) {
+    const { data } = await http.get(`${agile}/board/${boardId}/configuration`);
+    return data?.estimation?.type === 'field' ? data.estimation.field?.fieldId || null : null;
+  }
+
+  /**
+   * Every active sprint with its tickets.
+   * @returns {Promise<{ sprints: Array<{ id, name, start_date, end_date, issues: any[], more: boolean }>,
+   *   boards?: string[], estimation_field?: string|null, source: 'agile'|'search' }>}
+   *   boards: set when there is not exactly one board to read, so nothing was chosen.
+   *   source 'search': the one-click connection, which cannot read boards or their estimation field
+   */
+  async getActiveSprints() {
+    const { url, authHeader, projectKey } = await this.resolveCredentials();
+    if (!url || !authHeader) return this.activeSprintsFromSearch();
+    const http = this.createAxiosInstance({ Authorization: authHeader, Accept: 'application/json' });
+    const agile = `${url}/rest/agile/1.0`;
+    const list = (operation, path, params = {}) => this.readAllPages(operation, async ({ cursor = 0, size }) => {
+      const { data } = await http.get(`${agile}${path}`, { params: { ...params, startAt: cursor, maxResults: size } });
+      const rows = data?.values || data?.issues || [];
+      const next = cursor + rows.length;
+      return { rows, more: rows.length > 0 && (Number.isFinite(data?.total) ? next < data.total : data?.isLast === false), next };
+    });
+
+    return this.execute('getActiveSprints', async () => {
+      const found = await list('getActiveSprints.boards', '/board', projectKey ? { projectKeyOrId: projectKey } : {});
+      // Team-managed projects have boards of type "simple", which can have sprints too.
+      const boards = found.rows.filter((b) => b.type !== 'kanban');
+      if (found.more) throw new Error('Jira did not return every board');
+      if (boards.length !== 1) return { source: 'agile', sprints: [], boards: boards.map((b) => b.name) };
+      const [board] = boards;
+      const active = await list('getActiveSprints.sprints', `/board/${board.id}/sprint`, { state: 'active' }).catch((err) => {
+        if (err.response?.status !== 400) throw err;
+        return { rows: [] }; // the board does not use sprints
+      });
+      if (active.rows.length === 0) return { source: 'agile', sprints: [] };
+      const estimationField = await this.estimationField(http, agile, board.id);
+      const fields = ['status', ...(estimationField ? [estimationField] : [])].join(',');
+      const sprints = await Promise.all(active.rows.map(async (s) => {
+        const tickets = await list('getActiveSprints.issues', `/board/${board.id}/sprint/${s.id}/issue`, { fields });
+        return { ...sprintSummary(s), issues: tickets.rows, more: tickets.more };
+      }));
+      return { source: 'agile', sprints, estimation_field: estimationField };
+    }, { projectKey });
+  }
+
+  /** The same from a ticket search: tickets carry their sprints in a field whose ID differs per site. */
+  async activeSprintsFromSearch() {
+    const jql = 'sprint in openSprints()';
+    const [sample] = (await this.searchJql(jql, { maxResults: 1, fields: ['*all'] })).issues;
+    if (!sample) return { source: 'search', sprints: [] };
+    const isSprint = (v) => Array.isArray(v) && v.some((s) => s?.boardId !== undefined && s.name && s.state);
+    const field = Object.keys(sample.fields || {}).find((name) => isSprint(sample.fields[name]));
+    if (!field) throw new Error('Jira did not say which sprint its tickets are in');
+    const { issues, more } = await this.searchAll(jql, { fields: [field] });
+    const active = new Map();
+    for (const issue of issues) {
+      // A ticket also lists the closed sprints it was in.
+      for (const s of (issue.fields?.[field] || []).filter((x) => x.state === 'active')) {
+        if (!active.has(s.id)) active.set(s.id, { ...sprintSummary(s), issues: [], more });
+        active.get(s.id).issues.push(issue);
+      }
+    }
+    return { source: 'search', sprints: [...active.values()] };
   }
 
   /**
