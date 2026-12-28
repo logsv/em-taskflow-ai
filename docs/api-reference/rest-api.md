@@ -74,6 +74,9 @@ Open [`http://localhost:4000/api/v1/docs`](http://localhost:4000/api/v1/docs) in
 - **`POST /api/v1/admin/temporal/slack-post/reject`**: Sends human rejection signal.
 - **`GET /api/v1/admin/temporal/slack-post/status`**: Queries workflow approval status.
 
+### Risks
+- **`GET /api/v1/admin/risks`**: The newest 50 risks the audit found, with evidence, drafted Slack nudge, decision and outcome. Decide on a nudge through the Slack workflow endpoints above with its `workflowId`.
+
 ### Evaluations & Tracing
 - **`POST /api/v1/admin/eval/prompt-matrix`**: Dispatches durable Prompt Matrix evaluation via Temporal.
 - **`GET /api/v1/admin/eval/prompt-matrix/status`**: Queries Prompt Matrix evaluation status.

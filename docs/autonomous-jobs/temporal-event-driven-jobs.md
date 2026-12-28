@@ -10,6 +10,7 @@ EM TaskFlow AI utilizes **Temporal** for durable background execution, distribut
 | :--- | :--- | :--- | :--- |
 | **`emAutonomousAuditWorkflow`** | `em-audit-queue` | Temporal Cron `0 */4 * * *` or UI Trigger | Orchestrates 4 parallel domain harvests, synthesizes health score, and dispatches Slack notifications. |
 | **`slackPostHITLWorkflow`** | `slack-hitl-queue` | Agent/Admin Slack Request | Holds draft retrospective summaries in an approval queue with a 60-minute window for human sign-off. |
+| **`riskReviewWorkflow`** | `team-sync-queue` | Started by each audit | Checks open risks again, investigates new ones and proposes a Slack nudge for each. |
 | **`teamAutoDiscoveryWorkflow`** | `team-sync-queue` | Admin UI or First-Boot Auto-Discovery | Concurrently harvests team profiles from GitHub, Jira, Notion, and Google Calendar, reconciling identities. |
 | **`cacheInvalidationWorkflow`** | `cache-invalidation-queue` | Document Mutation / Settings Rotation | Durably purges stale entries across L1 exact, L2 semantic Redis, and Tier 2 MCP tool caches. |
 | **`ragIngestWorkflow`** | `rag-ingest-queue` | File Upload (`/api/v1/rag/upload`) | Durable multi-format document chunking, embedding, and HNSW vector index persistence in Python AI Service. |

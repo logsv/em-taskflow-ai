@@ -14,7 +14,7 @@ import identityService, { isBotAccount, mergeRosterEntries } from '../services/i
 import { info, warn } from '../utils/logger.js';
 import { swallow, recordHandledError } from '../core/safe.js';
 import { buildDoraResponse } from '../domain/dora.js';
-import { oneOnOneCadence, prBlockers, ticketSignal } from '../domain/auditSignals.js';
+import { oneOnOneCadence, openPullRequest, ticketSignal } from '../domain/auditSignals.js';
 import { measureMergedPrs } from '../utils/doraMetrics.js';
 import { measureChurnPct, measureMttrHours, measureReviewHours } from '../domain/deliveryMetrics.js';
 import { saveAuditMetrics } from '../cache/auditMetricsCache.js';
@@ -517,6 +517,7 @@ async function readDoraSummary(overrides) {
  * Audit Activity 1: Harvest DORA metrics & PR delivery bottlenecks
  */
 export async function harvestDoraAndDeliveryActivity(params = {}) {
+  const readAt = new Date().toISOString();
   try {
     await settingsService.initialize();
     const overrides = {
@@ -545,30 +546,16 @@ export async function harvestDoraAndDeliveryActivity(params = {}) {
         .catch(swallow('temporal.activities.harvestDoraAndDeliveryActivity', null));
       if (Array.isArray(prList)) {
         measured = true;
-        const now = Date.now();
-        let totalWait = 0;
-        openPrs = prList.map((pr) => {
-          const created = pr.created_at ? new Date(pr.created_at).getTime() : now;
-          const waitHours = Number(Math.max(1, (now - created) / 3600000).toFixed(1));
-          totalWait += waitHours;
-          const isStalled = waitHours > 24.0;
-          if (isStalled) stalledPrsCount++;
-          return {
-            id: `#${pr.number}`,
-            title: pr.title,
-            author: pr.user?.login || 'engineer',
-            waitHours,
-            isStalled,
-            url: pr.html_url,
-            blockers: prBlockers(prStates.get(pr.number)),
-          };
-        });
+        openPrs = prList.map((pr) => openPullRequest(pr, prStates.get(pr.number)));
+        stalledPrsCount = openPrs.filter((pr) => pr.isStalled).length;
+        const totalWait = openPrs.reduce((sum, pr) => sum + pr.waitHours, 0);
         if (openPrs.length > 0) avgWaitHours = Number((totalWait / openPrs.length).toFixed(1));
       }
     }
 
     return {
       source: 'dora_and_delivery',
+      readAt,
       measured,
       openPrsCount: measured ? openPrs.length : null,
       stalledPrsCount: measured ? stalledPrsCount : null,
@@ -587,6 +574,7 @@ export async function harvestDoraAndDeliveryActivity(params = {}) {
     // Nothing was read, so nothing is reported: nulls, never zeros.
     return {
       source: 'dora_and_delivery',
+      readAt,
       measured: false,
       error: 'DELIVERY_HARVEST_FAILED',
       openPrsCount: null,

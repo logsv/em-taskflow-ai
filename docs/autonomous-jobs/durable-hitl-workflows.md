@@ -49,53 +49,21 @@ sequenceDiagram
 
 ---
 
-## ⚙️ Signal Definitions & Code Example
+## ⚙️ Outcomes
 
-Located in [`backend/src/temporal/workflows.js`](file:///Users/logsv/Documents/agent-dev/em-taskflow-ai/backend/src/temporal/workflows.js):
+The workflow is in `backend/src/temporal/workflows.js`. It waits for the signal `approveSlackPost` or `rejectSlackPost`.
 
-```javascript
-import { proxyActivities, defineSignal, setHandler, condition } from '@temporalio/workflow';
+| Status | When | Posted |
+| :--- | :--- | :--- |
+| `POSTED` | Approved, with or without edits, and Slack confirmed the message | Yes |
+| `NOT_POSTED` | Approved, but Slack refused it, is not connected, or did not answer. `postResult.status` says which | No, or unknown |
+| `REJECTED` | Rejected | No |
+| `TIMED_OUT` | Nobody answered in time (60 minutes, or 24 hours for a risk nudge) | No |
+| `NOT_NEEDED` | A risk nudge was approved, but a live read showed that the problem is gone | No |
 
-export const approveSlackPostSignal = defineSignal('approveSlackPost');
-export const rejectSlackPostSignal = defineSignal('rejectSlackPost');
+A message is sent at most once. A call to Slack that broke off is reported as unknown and never repeated.
 
-export async function slackPostHITLWorkflow(params = {}) {
-  const { channel = '#engineering-retro', message = '', timeoutMinutes = 60 } = params;
-
-  let isApproved = false;
-  let isRejected = false;
-  let approvalPayload = null;
-
-  // 1. Register signal handlers
-  setHandler(approveSlackPostSignal, (payload) => {
-    isApproved = true;
-    approvalPayload = payload || {};
-  });
-
-  setHandler(rejectSlackPostSignal, (payload) => {
-    isRejected = true;
-  });
-
-  // 2. Wait for signal or timeout
-  const receivedSignal = await condition(
-    () => isApproved || isRejected,
-    `${timeoutMinutes} minutes`
-  );
-
-  if (!receivedSignal) return { status: 'TIMED_OUT', posted: false };
-  if (isRejected) return { status: 'REJECTED', posted: false };
-
-  // 3. Dispatch approved message (incorporating human edits if provided)
-  const finalMessage = approvalPayload?.modifiedMessage || message;
-  const postResult = await activities.postSlackMessageActivity({
-    channel: approvalPayload?.targetChannel || channel,
-    message: finalMessage,
-    approver: approvalPayload?.approver || 'Engineering Manager',
-  });
-
-  return { status: 'POSTED', posted: true, postResult };
-}
-```
+Nudges proposed by the [risk review](./autonomous-audit-engine.md#risk-review) use this workflow with the ID `risk-nudge-<risk id>`. The decision is stored with the risk.
 
 ---
 
@@ -106,4 +74,5 @@ export async function slackPostHITLWorkflow(params = {}) {
 | `POST` | `/api/v1/admin/temporal/slack-post/request` | Initiates a draft Slack post in the Temporal HITL queue. |
 | `POST` | `/api/v1/admin/temporal/slack-post/approve` | Dispatches approval signal (with optional edited message). |
 | `POST` | `/api/v1/admin/temporal/slack-post/reject` | Dispatches rejection signal and cancels message delivery. |
+| `GET` | `/api/v1/admin/risks` | Lists the risks the audit found, with evidence, drafted nudge, decision and outcome. |
 | `GET` | `/api/v1/admin/temporal/slack-post/status?workflowId=...` | Queries current workflow execution state and close status. |

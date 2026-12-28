@@ -7,6 +7,7 @@ import { swallow } from '../core/safe.js';
  * NOTE: 'app_settings' is deliberately EXCLUDED to preserve tool API keys and configuration.
  */
 export const DEFAULT_CLEANUP_TABLES = [
+  'em_risks',
   'em_action_items',
   'em_audit_runs',
   'sbi_feedback_records',

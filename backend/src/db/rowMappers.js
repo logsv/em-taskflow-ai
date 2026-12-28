@@ -76,3 +76,30 @@ export function normalizeSessionRow(row) {
     client_info: row.client_info ? safeJsonParse(row.client_info) : null,
   };
 }
+
+export function mapRiskRow(row) {
+  return {
+    id: Number(row.id),
+    riskKey: row.risk_key,
+    rule: row.rule,
+    recordId: row.record_id,
+    recordUrl: row.record_url,
+    title: row.title,
+    ownerName: row.owner_name,
+    figures: safeJsonParse(row.figures),
+    readAt: row.read_at,
+    outcome: row.outcome,
+    checkedAt: row.checked_at,
+    clearedAt: row.cleared_at,
+    finding: row.finding ? safeJsonParse(row.finding) : null,
+    workflowId: row.workflow_id,
+    channel: row.channel,
+    draftMessage: row.draft_message,
+    decision: row.decision,
+    decidedBy: row.decided_by,
+    decidedAt: row.decided_at,
+    sentMessage: row.sent_message,
+    nudgeStatus: row.nudge_status,
+    createdAt: row.created_at,
+  };
+}

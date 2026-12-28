@@ -4,6 +4,8 @@
 
 For integration-only plans (jira/github/notion/calendar/slack), `integrationReader.js` asks each planned system's own agent directly. These are 5 read-only agents in `integrationAgents.js` (ADR-012): one tool each, `<integration>_read`, which dispatches to an explicit allowlist of that integration's read tools. Never add a write tool to that allowlist; writes go through Temporal approval. Background: `docs/architecture/langgraph-supervisor.md`, ADR-002.
 
+`riskInvestigator.js` is the one agent that takes several steps (ADR-017). The audit's risk review calls it, chat does not. Its tool is read-only and its playbooks are in `prompts.js`. Changes need `npm run eval:risks`.
+
 ## Pattern every domain tool follows (copy an existing one, e.g. `criticAgent.js`)
 
 1. **One tool per domain and per agent.** Local 8B models lose tool-call accuracy with more tools. Never give an agent a second tool.
