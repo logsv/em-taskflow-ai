@@ -1,4 +1,4 @@
-import { sbiFeedbackTool, createSbiAgent } from '../../src/agent/sbiAgent.js';
+import { sbiFeedbackTool } from '../../src/agent/sbiAgent.js';
 import databaseService from '../../src/db/postgres.js';
 import settingsService from '../../src/services/settingsService.js';
 import identityService from '../../src/services/identityService.js';
@@ -201,10 +201,5 @@ describe('sbiAgent & format_sbi_feedback Tool Harness', () => {
     expect(fallback.behavior).toBeNull();
     expect(fallback.is_cached).toBe(true);
     expect(fallback.data_source).toContain('postgres');
-  });
-
-  it('should create sbiAgent with custom or default tools', () => {
-    const agent = createSbiAgent();
-    expect(agent).toBeDefined();
   });
 });

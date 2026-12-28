@@ -4,7 +4,7 @@ layout: home
 hero:
   name: "EM TaskFlow AI"
   text: "Enterprise Productivity with 100% Local Inference"
-  tagline: "Hybrid RAG • LangGraph Multi-Agent Supervisor • Autonomous Temporal Jobs • 5-Tier Caching • Database-per-Service Isolation"
+  tagline: "Hybrid RAG • Local Router and Read-Only Agents • Autonomous Temporal Jobs • 5-Tier Caching • Database-per-Service Isolation"
   actions:
     - theme: brand
       text: Get Started
@@ -27,8 +27,8 @@ features:
     title: 100% Data Sovereignty
     details: Zero cloud keys required. Complete local inference using Ollama (qwen3:8b) ensures enterprise source code, 1-on-1s, and metrics never leave private network boundaries.
   - icon: 👑
-    title: LangGraph Multi-Agent Supervisor
-    details: 10 bounded domain micro-agents orchestrating DORA, Delivery, SBI, People, Sprint, Retro, Roadmap, OKR, SOP, and Critic workflows with 1-tool SLM bounding (>95% accuracy).
+    title: Router, Domain Tools and Agents
+    details: A local router picks from 10 domain tools (DORA, Delivery, SBI, People, Sprint, Retro, Roadmap, OKR, SOP, and Critic) and 5 read-only integration agents with one tool each.
   - icon: ⚡
     title: Autonomous EM Jobs & Workflows
     details: Temporal 4-hour background audit cron, durable Human-in-the-Loop Slack approval queues, cross-platform team auto-discovery, and event-driven cache invalidation.

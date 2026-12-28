@@ -14,7 +14,7 @@
  */
 export const FLOW_CONTEXT = {
   planner: { tokens: 200, answers: true },
-  supervisor: { tokens: 300, answers: true },
+  integration: { tokens: 300, answers: true },
   compose: { tokens: 120, answers: false },
   direct: { tokens: 800, answers: true },
 };

@@ -1,4 +1,4 @@
-import { peopleGrowthTool, createPeopleAgent, COMPETENCY_DIMENSIONS, LEVEL_BENCHMARKS, computeMeetingHours } from '../../src/agent/peopleAgent.js';
+import { peopleGrowthTool, COMPETENCY_DIMENSIONS, LEVEL_BENCHMARKS, computeMeetingHours } from '../../src/agent/peopleAgent.js';
 import identityService from '../../src/services/identityService.js';
 import { googleCalendarClient } from '../../src/integrations/clients/GoogleCalendarClient.js';
 
@@ -157,10 +157,5 @@ describe('peopleAgent & analyze_personnel_growth Tool Harness', () => {
       { start: { dateTime: '2026-11-24T10:00:00Z' }, end: { dateTime: '2026-11-24T11:30:00Z' } },
       { start_time: '2026-11-24T14:00:00Z', end_time: '2026-11-24T14:30:00Z' },
     ])).toBe(2);
-  });
-
-  it('should instantiate createPeopleAgent graph', () => {
-    const agent = createPeopleAgent();
-    expect(agent).toBeDefined();
   });
 });

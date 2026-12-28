@@ -4136,5 +4136,124 @@
     "success_criteria_gates": {
       "min_domain_precision": 1.0
     }
+  },
+  {
+    "eval_id": "EVAL-SPRINTSTATUS-001",
+    "user_query": "How is the current sprint going?",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "jira"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "jira_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1.0
+    }
+  },
+  {
+    "eval_id": "EVAL-SPRINTSTATUS-002",
+    "user_query": "When does the current sprint end?",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "jira"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "jira_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1.0
+    }
+  },
+  {
+    "eval_id": "EVAL-SPRINTSTATUS-003",
+    "user_query": "How many tickets are done in this sprint?",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "jira"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "jira_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1.0
+    }
+  },
+  {
+    "eval_id": "EVAL-SPRINTSTATUS-004",
+    "user_query": "How is the current Jira sprint going?",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "jira"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "jira_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1.0
+    }
+  },
+  {
+    "eval_id": "EVAL-SPRINTSTATUS-005",
+    "user_query": "Give me an overview of how far along the team is in the current sprint",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "jira"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "jira_read"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1.0
+    }
+  },
+  {
+    "eval_id": "EVAL-SPRINTSTATUS-006",
+    "user_query": "What is our capacity for the next sprint?",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "sprint"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "calculate_sprint_plan"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1.0
+    }
+  },
+  {
+    "eval_id": "EVAL-SPRINTSTATUS-007",
+    "user_query": "How much capacity do we have left in this sprint after PTO?",
+    "domain_category": "multi_agent",
+    "expected_domains": [
+      "sprint"
+    ],
+    "expected_tool_calls": [
+      {
+        "tool_name": "calculate_sprint_plan"
+      }
+    ],
+    "is_rag_appropriate": false,
+    "success_criteria_gates": {
+      "min_domain_precision": 1.0
+    }
   }
 ]

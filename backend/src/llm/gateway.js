@@ -28,7 +28,7 @@ import { traced } from '../utils/tracer.js';
 import { usedPrompt } from '../agent/prompts.js';
 
 /** Lower number = higher priority in the limiter. */
-const TASK_PRIORITY = { plan: 1, verify: 2, compose: 3, rag_answer: 3, summarize: 6 };
+const TASK_PRIORITY = { plan: 1, verify: 2, compose: 3, rag_answer: 3, investigate: 6, summarize: 6 };
 
 let limiter = null;
 let limiterConcurrency = null;
@@ -138,7 +138,7 @@ function parseStructured(content, schema) {
 /**
  * Call a model for a task.
  * @param {Object} args
- * @param {'plan'|'compose'|'verify'|'rag_answer'|'summarize'} args.task
+ * @param {'plan'|'compose'|'verify'|'rag_answer'|'investigate'|'summarize'} args.task
  * @param {Array<{role:'system'|'user'|'assistant', content:string}>} args.messages
  * @param {any} [args.schema] zod v4 schema (or JSON schema) for structured output
  * @param {number} [args.temperature]

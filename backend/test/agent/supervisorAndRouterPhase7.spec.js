@@ -1,9 +1,7 @@
 import { classifyFastPath } from '../../src/agent/llmRouter.js';
-import { supervisorPostModelHook, supervisorPreModelHook } from '../../src/agent/graph.js';
 import { optimizeChatHistory } from '../../src/application/chat/ChatApplicationService.js';
-import { AIMessage, HumanMessage, SystemMessage } from '@langchain/core/messages';
 
-describe('Phase 7 Specs: LangGraph Supervisor Routing, Control Flow & Guardrails', () => {
+describe('Router fast path and chat history', () => {
   describe('LLM Pre-Router Fast Classifier (classifyFastPath)', () => {
     it('should route attachment queries directly to ATTACHMENT_DIRECT fast-path', () => {
       const res = classifyFastPath('[attachment: resume.pdf]\n# document executive context:\nSample text', {});
@@ -22,46 +20,6 @@ describe('Phase 7 Specs: LangGraph Supervisor Routing, Control Flow & Guardrails
       const res = classifyFastPath('hello there', {});
       expect(res).toBeDefined();
       expect(res.intent_type).toBe('DIRECT_LLM');
-    });
-  });
-
-  describe('Supervisor Policy Guardrails (supervisorPostModelHook)', () => {
-    it('should intercept repeated worker handoff loops after worker execution', () => {
-      const state = {
-        routingPlan: { domains: ['github'] },
-        messages: [
-          new HumanMessage('Show my open PRs'),
-          new AIMessage({
-            content: 'Found 2 open PRs',
-            name: 'dora_agent',
-          }),
-          new AIMessage({
-            content: '',
-            tool_calls: [{ name: 'transfer_to_dora_agent', args: {}, id: 'call_1' }],
-          }),
-        ],
-      };
-
-      const result = supervisorPostModelHook(state);
-      expect(result.messages).toBeDefined();
-      expect(result.messages[0].tool_calls.length).toBe(0);
-    });
-
-    it('should block handoffs to unauthorized domains', () => {
-      const state = {
-        routingPlan: { domains: ['dora'] },
-        messages: [
-          new HumanMessage('Show DORA metrics'),
-          new AIMessage({
-            content: '',
-            tool_calls: [{ name: 'transfer_to_jira_agent', args: {}, id: 'call_2' }],
-          }),
-        ],
-      };
-
-      const result = supervisorPostModelHook(state);
-      expect(result.messages).toBeDefined();
-      expect(result.messages[0].content).toContain('No tool evidence was found');
     });
   });
 

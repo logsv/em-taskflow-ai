@@ -12,6 +12,7 @@ import { MetricsRepository } from './repositories/metrics.js';
 import { SettingsRepository } from './repositories/settings.js';
 import { TeamRepository } from './repositories/team.js';
 import { AuditRepository } from './repositories/audit.js';
+import { RiskRepository } from './repositories/risks.js';
 import { OAuthConnectionsRepository } from './repositories/oauthConnections.js';
 import { applyMixins } from './repositories/mixin.js';
 
@@ -192,7 +193,7 @@ class DatabaseService {
   }
 }
 
-applyMixins(DatabaseService, ChatRepository, LegacyRepository, GithubRepository, DocumentRepository, MetricsRepository, SettingsRepository, TeamRepository, AuditRepository, OAuthConnectionsRepository);
+applyMixins(DatabaseService, ChatRepository, LegacyRepository, GithubRepository, DocumentRepository, MetricsRepository, SettingsRepository, TeamRepository, AuditRepository, RiskRepository, OAuthConnectionsRepository);
 
 const databaseService = new DatabaseService();
 export default databaseService;

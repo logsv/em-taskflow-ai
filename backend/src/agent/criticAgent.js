@@ -1,7 +1,5 @@
 import { z } from 'zod';
-import { criticAgentPromptTemplate } from './prompts.js';
 import { createDeterministicToolHarness } from '../mcp/baseToolHarness.js';
-import { createMicroAgent } from './baseAgent.js';
 
 export const auditReportTool = createDeterministicToolHarness({
   name: 'audit_em_report',
@@ -236,13 +234,3 @@ ${sanitizedRevision !== originalText ? `---\n\n### ✍️ Suggested Revision\n${
     };
   },
 });
-
-export function createCriticAgent(customTools = null, options = {}) {
-  return createMicroAgent({
-    name: 'critic_agent',
-    defaultTool: auditReportTool,
-    promptTemplate: criticAgentPromptTemplate,
-    customTools,
-    options,
-  });
-}

@@ -1,9 +1,8 @@
 import { z } from 'zod';
-import { doraAgentPromptTemplate } from './prompts.js';
 import { createDeterministicToolHarness } from '../mcp/baseToolHarness.js';
 import settingsService from '../services/settingsService.js';
 import { evaluateDoraTier, identifyDoraBottlenecks } from '../utils/doraMetrics.js';
-import { createMicroAgent, safeExecuteMCPTool, resolveGithubTarget, createProvenanceNotice } from './baseAgent.js';
+import { safeExecuteMCPTool, resolveGithubTarget, createProvenanceNotice } from './baseAgent.js';
 import { warn } from '../utils/logger.js';
 
 /** A positive measured number, or null when the value was not measured. */
@@ -300,13 +299,3 @@ ${doraRecommendations}
     };
   },
 });
-
-export function createDoraAgent(customTools = null, options = {}) {
-  return createMicroAgent({
-    name: 'dora_agent',
-    defaultTool: doraMetricsTool,
-    promptTemplate: doraAgentPromptTemplate,
-    customTools,
-    options,
-  });
-}

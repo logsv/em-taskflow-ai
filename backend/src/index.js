@@ -168,7 +168,7 @@ async function startServer() {
       }
 
       try {
-        const { default: langGraphAgentService } = await import('./agent/index.js');
+        const { default: langGraphAgentService } = await import('./services/agentService.js');
         await langGraphAgentService.initialize();
         info('LangGraph Agent Service initialized successfully');
       } catch (agentError) {

@@ -22,7 +22,7 @@ flowchart TD
     DualGateVerification -->|"Both Gates Pass (<30ms)"| Resp1["⚡ Semantic Cache Hit"]
     DualGateVerification -->|"Gate 2 Entity Mismatch / Sim < 0.95"| Tier2["⚡ Tier 2: MCP Tool Execution Hash Cache<br/>(30s–120s Parameter Hashed Read-Only JQL/PR/Pages)"]
     
-    Tier2 --> Pipeline["🤖 LangGraph Multi-Agent Supervisor / Hybrid RAG Engine"]
+    Tier2 --> Pipeline["🤖 Agents & Tools / Hybrid RAG Engine"]
 
     subgraph TemporalInvalidation ["Temporal Durable Invalidation Workflow"]
         Mutation["Document Upload / Deletion / Settings Rotation"] --> WF["cacheInvalidationWorkflow"]

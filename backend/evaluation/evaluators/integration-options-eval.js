@@ -9,8 +9,7 @@
 import { fileURLToPath } from 'node:url';
 import { createIntegrationReadTool, INTEGRATION_READ_TOOLS } from '../../src/agent/integrationAgents.js';
 import { fitToQuestion } from '../../src/agent/integrationOptions.js';
-import { systemPromptText } from '../../src/agent/baseAgent.js';
-import { integrationAgentPromptTemplate } from '../../src/agent/prompts.js';
+import { integrationAgentPrompt } from '../../src/agent/prompts.js';
 import { getChatModel } from '../../src/llm/index.js';
 import { getJiraTools } from '../../src/mcp/jira.js';
 import { getGithubTools } from '../../src/mcp/github.js';
@@ -91,7 +90,7 @@ async function main(only) {
   let passed = 0;
   for (const [integration, question, expected] of cases) {
     const tool = createIntegrationReadTool(integration, loaded[integration]);
-    const system = systemPromptText(integrationAgentPromptTemplate(INTEGRATION_READ_TOOLS[integration].label, tool.name));
+    const system = integrationAgentPrompt(INTEGRATION_READ_TOOLS[integration].label, tool.name);
     const res = await llm.bindTools([tool]).invoke([{ role: 'system', content: system }, { role: 'user', content: question }]);
     const picked = Object.fromEntries(Object.entries(res.tool_calls?.[0]?.args || {}).filter(([, v]) => v !== '' && v !== null && v !== false));
     const args = 'person' in tool.schema.shape ? fitToQuestion(picked, question, integration) : picked;

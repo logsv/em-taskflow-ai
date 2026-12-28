@@ -1,9 +1,8 @@
 import { z } from 'zod';
-import { okrAgentPromptTemplate } from './prompts.js';
 import { createDeterministicToolHarness } from '../mcp/baseToolHarness.js';
 import settingsService from '../services/settingsService.js';
-import { info, warn, error } from '../utils/logger.js';
-import { createMicroAgent, safeExecuteMCPTool } from './baseAgent.js';
+import { warn } from '../utils/logger.js';
+import { safeExecuteMCPTool } from './baseAgent.js';
 import { currentQuarter } from '../utils/quarter.js';
 
 const finiteOrNull = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
@@ -325,13 +324,3 @@ ${laggingKrs.length > 0 ? laggingKrs.map((l, i) => `${i + 1}. **${l.kr}**: ${l.c
     };
   },
 });
-
-export function createOkrAgent(customTools = null, options = {}) {
-  return createMicroAgent({
-    name: options.name || 'okr_agent',
-    defaultTool: okrProgressTool,
-    promptTemplate: okrAgentPromptTemplate,
-    customTools,
-    options,
-  });
-}

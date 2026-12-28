@@ -97,7 +97,7 @@ describe('ChatApplicationService', () => {
       processQuery: jasmine.createSpy('processQuery').and.resolveTo({
         answer: 'PR list',
         sources: [],
-        meta: { decision: { selectedPath: 'integration-supervisor', routingPlan: { domains: ['github'] } } },
+        meta: { decision: { selectedPath: 'integration-agents', routingPlan: { domains: ['github'] } } },
       }),
     };
     const result = await new ChatApplicationService({ dbService, agent }).processChat({ message: 'Show my PRs', requestId: 'r' });

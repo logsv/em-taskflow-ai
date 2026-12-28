@@ -109,6 +109,16 @@ router.get('/temporal/slack-post/status', async (req, res) => {
   }
 });
 
+// GET /api/admin/risks - Risks the audit found, with evidence, proposed Slack nudge, decision and
+// outcome. Approve, edit or reject a nudge through the slack-post routes above, by its workflowId.
+router.get('/risks', async (req, res) => {
+  try {
+    res.json({ risks: await databaseService.listRisks(), requestId: req.requestId });
+  } catch (err) {
+    return sendError(req, res, err, 'Failed to read the risks');
+  }
+});
+
 // POST /api/admin/audit/trigger - 1-Click Trigger Autonomous EM Audit
 router.post('/audit/trigger', async (req, res) => {
   const { mode = 'consolidated', channel = null, notifySlack = false } = req.body || {};

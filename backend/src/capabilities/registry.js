@@ -120,7 +120,7 @@ export function resolveDomains(domains = []) {
   return runs;
 }
 
-/** Router domains that call one integration directly (LangGraph supervisor path). */
+/** Router domains that call one integration directly (agent/integrationReader.js). */
 const INTEGRATION_DOMAINS = { jira: ['jira'], github: ['github'], notion: ['notion'] };
 
 /** OAuth integrations the planned domains need live data from, de-duplicated. */

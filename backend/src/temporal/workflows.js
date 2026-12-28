@@ -3,7 +3,7 @@
  * Durable execution with parallel tool activities and fault tolerance.
  */
 
-import { proxyActivities, defineSignal, setHandler, condition } from '@temporalio/workflow';
+import { proxyActivities, defineSignal, setHandler, condition, log, patched, startChild, ParentClosePolicy, WorkflowIdReusePolicy } from '@temporalio/workflow';
 
 const activities = proxyActivities({
   startToCloseTimeout: '45 seconds',
@@ -14,6 +14,15 @@ const activities = proxyActivities({
   },
 });
 
+/** Sent at most once: a post that may have reached Slack is never repeated. */
+const { postSlackMessageActivity } = proxyActivities({ startToCloseTimeout: '45 seconds', retry: { maximumAttempts: 1 } });
+
+/** The local model can queue behind chat questions, so an investigation gets more time. */
+const { investigateRiskActivity } = proxyActivities({ startToCloseTimeout: '5 minutes', retry: { maximumAttempts: 2 } });
+
+/** How long the manager has to answer a proposed nudge. */
+const NUDGE_APPROVAL_MINUTES = 24 * 60;
+
 /**
  * Signals for Human-in-the-Loop (HITL) Slack Post Approval
  */
@@ -21,9 +30,9 @@ export const approveSlackPostSignal = defineSignal('approveSlackPost');
 export const rejectSlackPostSignal = defineSignal('rejectSlackPost');
 
 /**
- * Durable Human-in-the-Loop (HITL) Slack Post Workflow.
- * Holds the draft Slack message until a human confirms or rejects the post.
- * If approved, dispatches the message to the specified Slack channel via activity.
+ * Holds a drafted Slack message until a person approves, edits or rejects it, then posts it.
+ * Without an answer in time, nothing is posted. With `riskId` the message is a nudge about that
+ * risk: the decision is stored with it, and nothing is posted when the problem is already gone.
  */
 export async function slackPostHITLWorkflow(params = {}) {
   const {
@@ -32,79 +41,76 @@ export async function slackPostHITLWorkflow(params = {}) {
     sprintName = 'Current Sprint',
     requestedBy = 'EM TaskFlow Agent',
     timeoutMinutes = 60,
+    riskId = null,
   } = params;
+  const draft = { channel, draftMessage: message, sprintName, requestedBy };
 
-  let isApproved = false;
-  let isRejected = false;
-  let approvalPayload = null;
-  let rejectionPayload = null;
+  let approval = null;
+  let rejection = null;
+  setHandler(approveSlackPostSignal, (payload) => { approval = payload || {}; });
+  setHandler(rejectSlackPostSignal, (payload) => { rejection = payload || {}; });
 
-  // 1. Register signal handlers for human interaction
-  setHandler(approveSlackPostSignal, (payload) => {
-    isApproved = true;
-    approvalPayload = payload || {};
-  });
-
-  setHandler(rejectSlackPostSignal, (payload) => {
-    isRejected = true;
-    rejectionPayload = payload || {};
-  });
-
-  // 2. Wait for human approval signal or timeout window
-  const receivedSignal = await condition(
-    () => isApproved || isRejected,
-    `${timeoutMinutes} minutes`
-  );
-
-  // 3. Handle timeout (no human action taken)
-  if (!receivedSignal) {
-    return {
-      status: 'TIMED_OUT',
-      channel,
-      draftMessage: message,
-      sprintName,
-      requestedBy,
-      reason: `Human approval window expired after ${timeoutMinutes} minutes`,
-      posted: false,
-    };
-  }
-
-  // 4. Handle rejection by human
-  if (isRejected) {
-    return {
-      status: 'REJECTED',
-      channel,
-      draftMessage: message,
-      sprintName,
-      requestedBy,
-      rejectedBy: rejectionPayload?.rejectedBy || 'Engineering Manager',
-      reason: rejectionPayload?.reason || 'Draft post rejected by reviewer',
-      posted: false,
-    };
-  }
-
-  // 5. Handle approval: Resolve target channel & message (allowing overrides) and post
-  const finalChannel = approvalPayload?.targetChannel || channel;
-  const finalMessage = approvalPayload?.modifiedMessage || message;
-  const approver = approvalPayload?.approver || 'Engineering Manager';
-
-  const postResult = await activities.postSlackMessageActivity({
-    channel: finalChannel,
-    message: finalMessage,
-    approver,
-    sprintName,
-  });
-
-  return {
-    status: 'POSTED',
-    channel: finalChannel,
-    message: finalMessage,
-    sprintName,
-    approver,
-    requestedBy,
-    posted: true,
-    postResult,
+  const finish = async (result, decision) => {
+    if (riskId) await activities.saveRiskDecisionActivity({ riskId, ...decision });
+    return result;
   };
+
+  const answered = await condition(() => Boolean(approval || rejection), `${timeoutMinutes} minutes`);
+  if (!answered) {
+    const reason = `Human approval window expired after ${timeoutMinutes} minutes`;
+    return finish({ status: 'TIMED_OUT', ...draft, reason, posted: false }, { decision: 'EXPIRED' });
+  }
+  if (rejection) {
+    const rejectedBy = rejection.rejectedBy || 'Engineering Manager';
+    return finish({ status: 'REJECTED', ...draft, rejectedBy, reason: rejection.reason || 'Draft post rejected by reviewer', posted: false }, { decision: 'REJECTED', decidedBy: rejectedBy });
+  }
+
+  const finalChannel = approval.targetChannel || channel;
+  const finalMessage = approval.modifiedMessage || message;
+  const approver = approval.approver || 'Engineering Manager';
+  const approved = { channel: finalChannel, message: finalMessage, sprintName, approver, requestedBy };
+  const decision = { decision: finalMessage === message ? 'APPROVED' : 'EDITED', decidedBy: approver, channel: finalChannel };
+
+  if (riskId && (await activities.checkRiskActivity({ riskId })) === 'CLEARED') {
+    return finish({ status: 'NOT_NEEDED', ...approved, posted: false }, { ...decision, postStatus: 'NOT_NEEDED' });
+  }
+
+  let postResult;
+  try {
+    postResult = await postSlackMessageActivity({ channel: finalChannel, message: finalMessage, approver, sprintName });
+  } catch (err) {
+    log.warn('The Slack post did not report back, so it may or may not have been sent', { error: String(err) });
+    postResult = { success: false, status: 'UNKNOWN' };
+  }
+  const posted = postResult.success === true;
+  return finish({ status: posted ? 'POSTED' : 'NOT_POSTED', ...approved, posted, postResult }, { ...decision, message: finalMessage, postStatus: postResult.status });
+}
+
+/**
+ * Follows up on the risks of one audit: checks which open ones cleared, investigates the new ones
+ * and asks the manager to approve a Slack nudge for each. Each risk is proposed once.
+ */
+export async function riskReviewWorkflow({ auditRunId, delivery }) {
+  const { toReview, ...summary } = await activities.trackRisksActivity({ auditRunId, delivery });
+  let proposed = 0;
+  for (const riskId of toReview) {
+    try {
+      await investigateRiskActivity({ riskId });
+      const nudge = await activities.proposeNudgeActivity({ riskId });
+      if (!nudge) continue;
+      await startChild(slackPostHITLWorkflow, {
+        workflowId: nudge.workflowId,
+        args: [{ riskId, channel: nudge.channel, message: nudge.message, requestedBy: 'Risk review', timeoutMinutes: NUDGE_APPROVAL_MINUTES }],
+        parentClosePolicy: ParentClosePolicy.ABANDON,
+        workflowIdReusePolicy: WorkflowIdReusePolicy.REJECT_DUPLICATE,
+      });
+      proposed += 1;
+    } catch (err) {
+      // The risk stays open without a proposal, so the next run tries again.
+      log.warn('Risk not reviewed', { riskId, error: String(err) });
+    }
+  }
+  return { status: 'COMPLETED', ...summary, proposed };
 }
 
 /**
@@ -162,7 +168,16 @@ export async function emAutonomousAuditWorkflow(params = {}) {
     },
   });
 
-  // 3. Dispatch multi-channel Slack notification
+  // 3. Follow up on the risks on its own: that takes longer than the audit, and must not fail it
+  if (patched('risk-review')) {
+    await startChild(riskReviewWorkflow, {
+      workflowId: `risk-review-${synthesisResult.auditRun.id}`,
+      args: [{ auditRunId: synthesisResult.auditRun.id, delivery: deliveryHarvest }],
+      parentClosePolicy: ParentClosePolicy.ABANDON,
+    });
+  }
+
+  // 4. Dispatch multi-channel Slack notification
   const slackResult = await activities.dispatchSlackAuditNotificationActivity({
     auditRun: synthesisResult.auditRun,
     topActions: synthesisResult.topActions,

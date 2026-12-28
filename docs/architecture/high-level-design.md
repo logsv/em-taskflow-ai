@@ -24,10 +24,10 @@ flowchart TD
     Planner -->|"Low confidence"| Clarify["❓ Clarification question"]:::fast
     Planner -->|"Documents (rag)"| RAG["🐍 Python AI service (REST :8000)<br/>hybrid retrieval + one LLM answer, figure-checked"]:::core
     Planner -->|"Capability domains"| Pipeline["⚙️ Capability pipeline<br/>10 domain tools, run in parallel, no LLM"]:::core
-    Planner -->|"Integration-only domains"| Supervisor["👑 LangGraph supervisor<br/>5 read-only integration workers"]:::core
+    Planner -->|"Integration-only domains"| Integration["🔌 5 read-only integration agents<br/>each planned system asked directly"]:::core
 
     Pipeline --> Summary["✍️ Summary agent (ADR-011)<br/>one answer, every figure checked"]:::core
-    Supervisor --> Summary
+    Integration --> Summary
 
     DirectLLM --> UI["💻 React chat, Action Hub & Admin Portal"]:::primary
     Clarify --> UI
@@ -54,9 +54,9 @@ flowchart TD
 6. **Dispatch** (`services/agentService.js`, `runEnforcedPolicy`), first match wins:
    - **Documents** (`rag`): retrieval and answer in the Python AI service over REST. The answer's figures are checked against the retrieved chunks.
    - **Capability domains** (`dora`, `delivery`, `sbi`, `people`, `sprint`, `retro`, `roadmap`, `okr`, `sop`, `critic`): the [capability pipeline](#capability-pipeline) runs the matching domain tools directly.
-   - **Integration-only domains** (`jira`, `github`, `notion`, `calendar`, `slack`): the [LangGraph supervisor](./langgraph-supervisor.md) hands off to read-only integration workers.
+   - **Integration-only domains** (`jira`, `github`, `notion`, `calendar`, `slack`): each planned system's own [read-only integration agent](./langgraph-supervisor.md) is asked directly, one model call per system.
    - Otherwise a RAG probe, or a neutral "could not gather tool-backed evidence" answer when tools were required.
-7. **Summary agent** (`agent/summaryAgent.js`, ADR-011): for the capability pipeline and the supervisor, one local LLM call writes a single answer from the deterministic draft and the tools' data. Every figure must appear in that evidence or the question; otherwise, or if the model is slow or down, the draft is shown unchanged. Cached-data notices, unverified-figure warnings and the "Not included" list are kept word for word.
+7. **Summary agent** (`agent/summaryAgent.js`, ADR-011): for the capability pipeline and the integration agents, one local LLM call writes a single answer from the deterministic draft and the tools' data. Every figure must appear in that evidence or the question; otherwise, or if the model is slow or down, the draft is shown unchanged. Cached-data notices, unverified-figure warnings and the "Not included" list are kept word for word.
 8. **Telemetry**: Langfuse Cloud traces and structured logs are written without blocking or failing the request.
 
 ---

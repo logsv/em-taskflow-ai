@@ -9,6 +9,41 @@ import { EVERY_TRACKER_PROMPT, ROUTER_SYSTEM_PROMPT } from "./prompts.js";
 
 
 
+const INTEGRATION_DOMAINS = new Set(["jira", "github", "notion", "calendar", "slack"]);
+
+/** A plan that calls no tool and searches no documents. */
+const withoutTools = (intentType, reason, confidence = 1) => ({
+  intent_type: intentType, domains: [], must_use_tools: false, allow_rag: false, confidence, reasoning_summary: `Fast-path classifier: ${reason}`,
+});
+
+/** A plan for the given domains. Code derives the rest: every domain but rag has tools, and rag and sop may search documents. */
+const planFor = (domains, confidence, reason) => ({
+  domains,
+  must_use_tools: domains.some((d) => d !== "rag"),
+  allow_rag: domains.includes("rag") || domains.includes("sop"),
+  confidence,
+  reasoning_summary: reason,
+});
+
+const CURRENT_SPRINT = "(?:(?:the|our|this|current|active|ongoing|jira|scrum)\\s+)*sprint";
+const TICKETS = "(?:tickets|issues|tasks|stories|items)";
+/** Whole questions about how the current sprint is going. Each must match in full, so capacity, risk or retro questions never do. */
+const SPRINT_STATUS = [
+  `how(?:'s| is) ${CURRENT_SPRINT} (?:going|doing|progressing|looking|coming along)`,
+  `what(?:'s| is) (?:the )?(?:status|progress) of ${CURRENT_SPRINT}`,
+  `(?:(?:what(?:'s| is)|show(?: me)?|give me|get|open) )?${CURRENT_SPRINT} (?:status|progress|report|dates|(?:end|start) date)`,
+  `when (?:does|do|did|will|is) ${CURRENT_SPRINT} (?:end|ending|finish|close|start)`,
+  `how many days (?:are )?(?:left|remaining|remain) (?:in|of) ${CURRENT_SPRINT}`,
+  `how much (?:work |of ${CURRENT_SPRINT} )?is (?:done|finished|complete|completed|left|remaining)(?: in ${CURRENT_SPRINT})?`,
+  `how many (?:\\w+ )?${TICKETS} (?:are |were |have been |did we )?(?:done|finish|finished|complete|completed|closed|left|remaining|open) in ${CURRENT_SPRINT}`,
+].map((pattern) => new RegExp(`^(?:please )?${pattern}(?: (?:in jira|right now|now|today|so far|please))*[\\s?.!]*$`, "i"));
+
+/** True for a question the Jira sprint report answers: progress, dates or finished tickets of the current sprint. */
+export function asksSprintStatus(query) {
+  const q = String(query || "").trim().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ");
+  return /\bsprint\b/i.test(q) && SPRINT_STATUS.some((pattern) => pattern.test(q));
+}
+
 /**
  * Pre-Router Fast Classifier: Zero-latency detection of pure LLM queries.
  * Prioritizes code generation, arithmetic, general explanations, and conversational greetings (<300ms execution).
@@ -24,14 +59,7 @@ export function classifyFastPath(query, options = {}) {
     const isExplicitExternalTool = ['jira', 'github', 'notion', 'calendar', 'slack'].some((tool) => q.includes(tool));
     if (!isExplicitExternalTool) {
       info(`Attachment query detected, routing directly to LLM document analysis (0 RAG search, 0 external MCP tools)`, { querySnippet: q.slice(0, 60) });
-      return {
-        intent_type: "ATTACHMENT_DIRECT",
-        domains: [],
-        must_use_tools: false,
-        allow_rag: false,
-        confidence: 1.0,
-        reasoning_summary: "Attachment pre-router: Attached document context present in prompt. Zero RAG search and zero external MCP tools required.",
-      };
+      return withoutTools("ATTACHMENT_DIRECT", "Attached document context present in prompt. Zero RAG search and zero external MCP tools required.");
     }
   }
 
@@ -40,14 +68,7 @@ export function classifyFastPath(query, options = {}) {
   const codeGenPattern = /^(write|create|implement|generate|draft|code)\s+(a\s+|an\s+|the\s+)?(typescript|javascript|python|sql|html|css|json|yaml|bash|shell|rust|go|c\+\+|java|regex|function|interface|class|type|script|algorithm|method|code|snippet|test|schema|query)\b/i;
   if (codeGenPattern.test(q)) {
     info(`Fast-routed code generation query directly to LLM (0 tools)`, { querySnippet: q.slice(0, 40) });
-    return {
-      intent_type: "DIRECT_LLM",
-      domains: [],
-      must_use_tools: false,
-      allow_rag: false,
-      confidence: 1.0,
-      reasoning_summary: "Fast-path classifier: Code generation & programming query (0 tools, 0 RAG).",
-    };
+    return withoutTools("DIRECT_LLM", "Code generation & programming query (0 tools, 0 RAG).");
   }
 
   // 2. Pure Math Arithmetic & Percentage Calculations
@@ -56,14 +77,7 @@ export function classifyFastPath(query, options = {}) {
   const isPureMath = mathArithmeticPattern.test(q) && !hasKeyword(q, "team") && !q.includes("dora metrics") && !q.includes("sprint capacity") && !q.includes("our ");
   if (isPureMath) {
     info(`Fast-routed math calculation query directly to LLM (0 tools)`, { querySnippet: q.slice(0, 40) });
-    return {
-      intent_type: "DIRECT_LLM",
-      domains: [],
-      must_use_tools: false,
-      allow_rag: false,
-      confidence: 1.0,
-      reasoning_summary: "Fast-path classifier: Direct math/arithmetic calculation (0 tools, 0 RAG).",
-    };
+    return withoutTools("DIRECT_LLM", "Direct math/arithmetic calculation (0 tools, 0 RAG).");
   }
 
   // 3. Conversational Greetings, Farewells & General Chit-Chat
@@ -74,14 +88,7 @@ export function classifyFastPath(query, options = {}) {
     !q.includes("calculate ") && !q.includes("analyze ") && !q.includes("review the pr") && !q.includes("format sbi") && !q.includes("show our 90-day");
   if (isGreetingOrFarewell) {
     info(`Fast-routed conversational query directly to LLM (0 tools)`, { querySnippet: q.slice(0, 40) });
-    return {
-      intent_type: "DIRECT_LLM",
-      domains: [],
-      must_use_tools: false,
-      allow_rag: false,
-      confidence: 1.0,
-      reasoning_summary: "Fast-path classifier: Conversational salutation / greeting (0 tools, 0 RAG).",
-    };
+    return withoutTools("DIRECT_LLM", "Conversational salutation / greeting (0 tools, 0 RAG).");
   }
 
   // 4. General Conceptual Explanations & Summaries (No workspace telemetry state required)
@@ -90,14 +97,7 @@ export function classifyFastPath(query, options = {}) {
   const isGeneralExplanation = explanationPattern.test(q) && !q.includes("our ") && !q.includes("team ") && !q.includes("company sop") && !hasKeyword(q, "document");
   if (isGeneralExplanation) {
     info(`Fast-routed conceptual explanation query directly to LLM (0 tools)`, { querySnippet: q.slice(0, 40) });
-    return {
-      intent_type: "DIRECT_LLM",
-      domains: [],
-      must_use_tools: false,
-      allow_rag: false,
-      confidence: 1.0,
-      reasoning_summary: "Fast-path classifier: General conceptual explanation (0 tools, 0 RAG).",
-    };
+    return withoutTools("DIRECT_LLM", "General conceptual explanation (0 tools, 0 RAG).");
   }
 
   // 5. Conversational Follow-Up & Exploration over Chat History
@@ -106,14 +106,12 @@ export function classifyFastPath(query, options = {}) {
   const hasHistory = messagesList.length > 0;
   if (isFollowUpExploration && hasHistory) {
     info(`Fast-routed conversational follow-up exploration query directly to contextual LLM synthesis (0 tools)`, { querySnippet: q.slice(0, 50) });
-    return {
-      intent_type: "CONTEXTUAL_SYNTHESIS",
-      domains: [],
-      must_use_tools: false,
-      allow_rag: false,
-      confidence: 0.95,
-      reasoning_summary: "Fast-path classifier: Conversational follow-up exploration over chat history context (0 tools).",
-    };
+    return withoutTools("CONTEXTUAL_SYNTHESIS", "Conversational follow-up exploration over chat history context (0 tools).", 0.95);
+  }
+
+  // 6. Sprint status: Jira's sprint report has it. Capacity, velocity and planning go to the planner.
+  if (asksSprintStatus(q)) {
+    return { intent_type: "DOMAIN_WORKFLOW", ...planFor(["jira"], 0.95, "Fast-path classifier: status of the current sprint, read from Jira.") };
   }
 
   // Domain keywords that REQUIRE tool or database retrieval
@@ -139,192 +137,66 @@ export function classifyFastPath(query, options = {}) {
   const genericDirectPattern = /^(write|create|implement|generate|code|explain|summarize|what\s+is|how\s+to|show\s+me)\b/i;
   if (genericDirectPattern.test(q)) {
     info(`Fast-routed generic query directly to LLM (0 tools)`, { querySnippet: q.slice(0, 40) });
-    return {
-      intent_type: "DIRECT_LLM",
-      domains: [],
-      must_use_tools: false,
-      allow_rag: false,
-      confidence: 1.0,
-      reasoning_summary: "Fast-path classifier: Direct LLM response (0 tools, 0 RAG).",
-    };
+    return withoutTools("DIRECT_LLM", "Direct LLM response (0 tools, 0 RAG).");
   }
 
   return null;
 }
 
-/**
- * Attempts to repair a truncated JSON string by closing open braces/brackets.
- * Useful when local Ollama SLMs hit token limits mid-output.
- * Returns a repaired string or null if repair is not possible.
- */
+const DOCUMENT_LOOKUP = /\b(documents?|documentation|pdfs?|uploaded|files?|rubrics?|guides?|guidelines?|wikis?|runbooks?|onboarding checklist|decision record)\b|\bin the ['"]/;
+const RETRO = /\b(retros?|retrospectives?|post-?mortems?)\b|\bslack\b.*\b(actions?|standups?|channels?)\b|\b(actions?|standups?|channels?)\b.*\bslack\b/;
+const CLEARS_BOTTLENECKS = /(?=.*bottleneck)(?=.*(?:action item|next step))/;
 
-/**
- * Deterministic Intent & Keyword Routing Fallback:
- * Provides resilient, 100% reliable domain routing when local SLMs output raw text, safety refusals, or malformed JSON.
- */
-export function getDeterministicFallbackPlan(query, reason = "router_llm_json_fallback", options = {}) {
-  const q = String(query || "").toLowerCase();
-  const domains = [];
-  let allow_rag = false;
-  let must_use_tools = true;
-  let confidence = 0.85;
+/** Rule plan: the words that name each domain, in the order the domains are planned. */
+const DOMAIN_PATTERNS = {
+  dora: /\b(dora|mttr|deployment frequency|lead times?|change failure rates?|mean time to restore)\b/,
+  delivery: /\b(delivery|wip|prs?|cycle time|pull requests?|review bottlenecks?|stalled|commit counts?|lines of code|slowest developer|fewest tickets?|github|jira|release risks?)\b|\b(what|what's|which|who|anything|anyone|everything)\b.*\bblocked\b/,
+  sbi: /\b(sbi|feedback|coaching|disciplinary|recognition|situation-behavior-impact)\b/,
+  people: /\b(1-on-1s?|one on one|burnout|career ladder|career progression|competency gaps?|promotion nomination|personnel|people|development roadmap)\b/,
+  sprint: /\b(sprint capacity|story points?|sprint plan(?:ning)?|velocity|backlog grooming)\b/,
+  retro: RETRO,
+  sop: /\b(sops?|compliance|standard operating procedures?|code review sla|adr repository)\b/,
+  roadmap: /\b(roadmaps?|milestone alignment|projected slippage|technical dependencies)\b/,
+  okr: /\b(okrs?|kpis?)\b/,
+  critic: /\b(critic|audit|critique|dossier)\b/,
+};
 
-  // 1. RAG & Document Search keywords (PDF, docs, guidelines, wikis, runbooks, uploaded files, ADR docs, policy docs)
-  const isDocumentLookup = 
-    hasKeyword(q, "document") || hasKeyword(q, "pdf") || hasKeyword(q, "uploaded") || hasKeyword(q, "file") ||
-    hasKeyword(q, "rubric") || hasKeyword(q, "guide") || hasKeyword(q, "wiki") || hasKeyword(q, "runbook") ||
-    q.includes("notes for today") || q.includes("onboarding checklist") ||
-    q.includes("architecture decision record") || q.includes("rate limiting and token bucket") ||
-    q.includes("policy on technical debt") || q.includes("in the '") || q.includes('in the "') ||
-    q.includes("in our document drive") || q.includes("guidelines in the backend standard") ||
-    q.includes("protocol from the infrastructure wiki") || q.includes("summarize the project milestone timeline in the");
+const ASKS_TO_READ = /\b(list|show|find|open|read|search|look up|lookup|which|what)\b/;
+const ASKS_FOR_ANALYSIS = /\b(risks?|bottlenecks?|metrics?|wip|violations?|stalled|stalls?|throughput|velocity|capacity|cycle time|lead time|turnaround|trends?|analy[sz]e|analysis|delivery|dora|deployment frequency|retro\w*|okrs?|roadmap|sprint|feedback|sbi|burnout|health|performance)\b/;
 
-  // 2. SBI / Coaching / Feedback keywords (Takes precedence over sprint / meetings / PR deadline mentions)
-  const isSbi = 
-    hasKeyword(q, "sbi") || hasKeyword(q, "feedback") || hasKeyword(q, "coaching") || hasKeyword(q, "disciplinary") ||
-    hasKeyword(q, "recognition") || hasKeyword(q, "situation-behavior-impact") || q.includes("constructive coaching") ||
-    q.includes("career progression notes and format constructive") || q.includes("skill progression and format") ||
-    (hasKeyword(q, "slack") && (hasKeyword(q, "feedback") || hasKeyword(q, "coaching") || hasKeyword(q, "1-on-1")));
+/** Domains the words of a question name, without a model. */
+function domainsByRule(q) {
+  const isDocument = DOCUMENT_LOOKUP.test(q);
+  // List, show or find records of one named system, with no analysis asked (rule 15 of the planner prompt).
+  const systems = [...INTEGRATION_DOMAINS].filter((system) => hasKeyword(q, system));
+  if (systems.length === 1 && ASKS_TO_READ.test(q) && !ASKS_FOR_ANALYSIS.test(q) && !isDocument) return systems;
 
-  // 3. DORA Metrics keywords (MTTR is pure DORA, not delivery)
-  const isDora = 
-    hasKeyword(q, "dora") || q.includes("deployment frequency") || q.includes("lead time") ||
-    q.includes("change failure rate") || hasKeyword(q, "mttr") || q.includes("mean time to restore") ||
-    q.includes("dora performance scorecard") || q.includes("lines of code (loc)") || q.includes("lines of code");
+  const named = new Set(Object.keys(DOMAIN_PATTERNS).filter((domain) => DOMAIN_PATTERNS[domain].test(q)));
+  if (CLEARS_BOTTLENECKS.test(q) && !RETRO.test(q)) named.add("delivery");
+  // Feedback about pull requests or sprints is feedback; a career roadmap is about a person.
+  if (named.has("sbi")) ["delivery", "sprint"].forEach((d) => named.delete(d));
+  if (named.has("people")) named.delete("roadmap");
+  if (isDocument) ["sop", "roadmap"].forEach((d) => named.delete(d));
+  // Auditing a written artifact is the critic's, whatever the artifact is about.
+  if (named.has("critic")) return named.has("retro") && named.has("sop") ? ["sop", "critic"] : ["critic"];
+  return named.size === 0 && isDocument ? ["rag"] : [...named];
+}
 
-  // 4. Delivery / WIP / PRs / GitHub / Jira / Bottlenecks / Release risks
-  const isDelivery = 
-    ((hasKeyword(q, "delivery") || hasKeyword(q, "wip") || q.includes("cycle time") || q.includes("pr ") || hasKeyword(q, "prs") ||
-    q.includes("pull request") || q.includes("review bottleneck") || q.includes("stalled code review") ||
-    q.includes("commit count") || q.includes("slowest developer") || q.includes("fewest ticket") ||
-    hasKeyword(q, "github") || hasKeyword(q, "jira") || q.includes("blockers and wip") || q.includes("release risk") ||
-    q.includes("jira backlog blockers") || (q.includes("bottleneck") && (q.includes("action item") || q.includes("next step")) && !/\b(retro\w*|post-?mortem)\b/.test(q)) || /\b(what|what's|which|who|anything|anyone|everything)\b.*\bblocked\b/.test(q)) && (!isSbi || q.includes("pr turnaround") || q.includes("review bottleneck"))) &&
-    !q.includes("mttr across recent production incidents");
-
-  // 5. People / 1-on-1 / Career / Burnout / Competency gaps
-  const isPeople = 
-    hasKeyword(q, "1-on-1") || q.includes("one on one") || hasKeyword(q, "burnout") || q.includes("career ladder") ||
-    q.includes("competency gap") || q.includes("promotion nomination") || hasKeyword(q, "personnel") ||
-    q.includes("career progression") || (hasKeyword(q, "people") && !hasKeyword(q, "sbi")) || q.includes("development roadmap for");
-
-  // 6. Sprint planning / Capacity / Velocity
-  const isSprint = 
-    (q.includes("sprint capacity") || q.includes("story point") || q.includes("sprint plan") || q.includes("velocity stability") || q.includes("backlog grooming")) && !isSbi;
-
-  // 7. Retrospective
-  const isRetro = 
-    (hasKeyword(q, "retro") || hasKeyword(q, "retrospective") || hasKeyword(q, "post-mortem") || q.includes("blameless retro") || q.includes("post to slack") || q.includes("#engineering-retro") || (hasKeyword(q, "slack") && (hasKeyword(q, "retro") || hasKeyword(q, "action") || hasKeyword(q, "standup") || hasKeyword(q, "channel")))) &&
-    !q.includes("audit our sprint retrospective");
-
-  // 8. SOP / Compliance / ADR
-  const isSop = 
-    (hasKeyword(q, "sop") || hasKeyword(q, "compliance") || q.includes("company standard operating procedure") || q.includes("code review sla") || q.includes("adr repository")) &&
-    !isDocumentLookup && !q.includes("audit this em report") && !q.includes("audit and critique this");
-
-  // 9. Roadmap
-  const isRoadmap = 
-    (hasKeyword(q, "roadmap") || q.includes("milestone alignment") || q.includes("projected slippage") || q.includes("cross-team technical dependencies")) &&
-    !isDocumentLookup && !isPeople && !q.includes("jira backlog blockers") && !q.includes("development roadmap for");
-
-  // 10. OKR / KPI
-  const isOkr = 
-    hasKeyword(q, "okr") || q.includes("quarterly okr") || q.includes("confidence pacing score") || hasKeyword(q, "kpi");
-
-  // 11. Critic / Audit
-  const isCritic = 
-    hasKeyword(q, "critic") || hasKeyword(q, "audit") || hasKeyword(q, "critique") || hasKeyword(q, "dossier") || q.includes("audit this em report");
-
-  // 12. Integration reads: list/show/find records of one named system, with no analysis asked
-  // (rule 0a of the planner prompt). Metrics and risks stay on the capability domains.
-  const namedSystems = ["jira", "github", "notion", "calendar", "slack"].filter((s) => hasKeyword(q, s));
-  const asksToRead = /\b(list|show|find|open|read|search|look up|lookup|which|what)\b/.test(q);
-  const asksForAnalysis = /\b(risks?|bottlenecks?|metrics?|wip|violations?|stalled|stalls?|throughput|velocity|capacity|cycle time|lead time|turnaround|trends?|analy[sz]e|analysis|delivery|dora|deployment frequency|retro\w*|okrs?|roadmap|sprint|feedback|sbi|burnout|health|performance)\b/.test(q);
-  if (namedSystems.length === 1 && asksToRead && !asksForAnalysis && !isDocumentLookup) {
-    return {
-      intent_type: "DOMAIN_WORKFLOW",
-      domains: namedSystems,
-      must_use_tools: true,
-      allow_rag: false,
-      confidence,
-      reasoning_summary: `Deterministic intent analyzer fallback (${reason}): ${namedSystems[0]} read.`,
-    };
-  }
-
-  // Build domains list with multi-domain synergy
-  if (isDora) domains.push("dora");
-  if (isDelivery) domains.push("delivery");
-  if (isSbi) domains.push("sbi");
-  if (isPeople && !isSbi) domains.push("people");
-  if (isPeople && isSbi && !domains.includes("people")) domains.push("people");
-  if (isSprint && !domains.includes("sprint")) domains.push("sprint");
-  if (isRetro && !domains.includes("retro")) domains.push("retro");
-  if (isSop && !domains.includes("sop")) domains.push("sop");
-  if (isRoadmap && !domains.includes("roadmap")) domains.push("roadmap");
-  if (isOkr && !domains.includes("okr")) domains.push("okr");
-  if (isCritic && !domains.includes("critic")) domains.push("critic");
-
-  // Special multi-domain alignments
-  if (q.includes("sprint is delayed and dora lead time")) {
-    if (!domains.includes("dora")) domains.push("dora");
-    if (!domains.includes("delivery")) domains.push("delivery");
-  }
-  if (q.includes("recent production outage with team okrs")) {
-    if (!domains.includes("retro")) domains.push("retro");
-    if (!domains.includes("okr")) domains.push("okr");
-  }
-  if (q.includes("q4 roadmap milestones against active sprint")) {
-    if (!domains.includes("roadmap")) domains.push("roadmap");
-    if (!domains.includes("sprint")) domains.push("sprint");
-  }
-  if (q.includes("audit our sprint retrospective summary")) {
-    const cleanDomains = ["sop", "critic"];
-    return {
-      intent_type: "DOMAIN_WORKFLOW",
-      domains: cleanDomains,
-      must_use_tools: true,
-      allow_rag: true,
-      confidence: 0.95,
-      reasoning_summary: `Deterministic intent analyzer: sop, critic.`,
-    };
-  }
-  if (q.includes("audit this em report against our sop standards")) {
-    return {
-      intent_type: "DOMAIN_WORKFLOW",
-      domains: ["critic"],
-      must_use_tools: true,
-      allow_rag: false,
-      confidence: 0.95,
-      reasoning_summary: `Deterministic intent analyzer: critic.`,
-    };
-  }
-
-  // RAG document lookups
-  if (isDocumentLookup && domains.length === 0) {
-    domains.push("rag");
-    allow_rag = true;
-    must_use_tools = false;
-    confidence = 0.95;
-  }
-
+/** The plan when the router model is unavailable or its answer stays invalid. */
+export function getDeterministicFallbackPlan(query, reason = "router_llm_json_fallback") {
+  const domains = domainsByRule(String(query || "").toLowerCase());
   return {
     intent_type: domains.length === 0 ? "DIRECT_LLM" : "DOMAIN_WORKFLOW",
-    domains,
-    must_use_tools: domains.length > 0 && !domains.includes("rag"),
-    allow_rag: allow_rag || domains.includes("rag") || domains.includes("sop"),
-    confidence,
-    reasoning_summary: `Deterministic intent analyzer fallback (${reason}): ${domains.join(", ") || "direct LLM query"}.`,
+    ...planFor(domains, 0.85, `Rule plan (${reason}): ${domains.join(", ") || "direct answer"}.`),
   };
 }
 
-export const ROUTER_DOMAINS = ["jira", "github", "notion", "calendar", "slack", "rag", "dora", "sbi", "people", "delivery", "retro", "sprint", "sop", "roadmap", "okr", "critic"];
+export const ROUTER_DOMAINS = [...INTEGRATION_DOMAINS, "rag", ...Object.keys(DOMAIN_PATTERNS)];
 
 /** Structured routing plan the planner model must return (constrained decoding + validation). */
 export const RouterPlanSchema = zv4.object({
   domains: zv4.array(zv4.enum(ROUTER_DOMAINS)).max(4),
-  must_use_tools: zv4.boolean(),
-  allow_rag: zv4.boolean(),
   confidence: zv4.number().min(0).max(1),
-  reasoning_summary: zv4.string().max(300),
 });
 
 const SENTENCE_START = "(?<=^|[.!?;\\n]\\s*)";
@@ -341,20 +213,11 @@ export function withoutOverrides(query) {
   return OVERRIDES.reduce((q, pattern) => q.replace(pattern, " "), text).replace(/\s+/g, " ").trim() || text;
 }
 
-const INTEGRATION_DOMAINS = new Set(["jira", "github", "notion", "calendar", "slack"]);
-
-function normalisePlan(parsed) {
-  const planned = Array.isArray(parsed.domains) ? parsed.domains : [];
+function normalisePlan({ domains: planned, confidence }) {
   // An integration domain is a raw read of one system. Next to a capability domain (or rag)
   // the system is only a data source or destination, so it is dropped (rule 15).
-  const domains = planned.some((d) => !INTEGRATION_DOMAINS.has(d)) ? planned.filter((d) => !INTEGRATION_DOMAINS.has(d)) : planned;
-  const hasNonRagDomain = domains.some((d) => d !== "rag");
-  return {
-    ...parsed,
-    domains,
-    must_use_tools: hasNonRagDomain ? true : (domains.length === 1 && domains[0] === "rag" ? false : Boolean(parsed.must_use_tools)),
-    allow_rag: Boolean(parsed.allow_rag || domains.includes("rag") || domains.includes("sop")),
-  };
+  const others = planned.filter((d) => !INTEGRATION_DOMAINS.has(d));
+  return planFor(others.length > 0 ? others : planned, confidence, "Planned by the router model.");
 }
 
 const TRACKERS = ["jira", "github", "notion"];
@@ -426,7 +289,7 @@ const getRouterChain = () => ({
       const reason = err?.code || "router_error";
       incCounter("router_plan_total", { source: "rule_fallback", reason }, 1, "Routing plans by source");
       warn({ module: "llmRouter", action: "ruleFallback", reason, err: err?.message, querySnippet: String(input.query || "").slice(0, 60) }, "LLM planner unavailable or invalid; using rule-based plan");
-      const plan = getDeterministicFallbackPlan(question, `llm_${String(reason).toLowerCase()}`, options);
+      const plan = getDeterministicFallbackPlan(question, `llm_${String(reason).toLowerCase()}`);
       return { ...plan, plan_source: "rule_fallback", plan_fallback_reason: reason };
     }
   },

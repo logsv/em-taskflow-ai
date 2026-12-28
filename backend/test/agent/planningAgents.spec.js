@@ -1,11 +1,11 @@
-import { sprintPlanTool, createSprintAgent, completedVelocities, extractStoryPoints, completedPointsInSprint } from '../../src/agent/sprintAgent.js';
+import { sprintPlanTool, completedVelocities, extractStoryPoints, completedPointsInSprint } from '../../src/agent/sprintAgent.js';
 import jiraClient from '../../src/integrations/clients/JiraClient.js';
 import { setToolResultCacheClientForTests } from '../../src/cache/toolResultCache.js';
 import databaseService from '../../src/db/postgres.js';
 import identityService from '../../src/services/identityService.js';
-import { sprintRetroTool, createRetroAgent } from '../../src/agent/retroAgent.js';
-import { roadmapAlignmentTool, createRoadmapAgent } from '../../src/agent/roadmapAgent.js';
-import { okrProgressTool, createOkrAgent } from '../../src/agent/okrAgent.js';
+import { sprintRetroTool } from '../../src/agent/retroAgent.js';
+import { roadmapAlignmentTool } from '../../src/agent/roadmapAgent.js';
+import { okrProgressTool } from '../../src/agent/okrAgent.js';
 
 describe('Phase 5 Planning & Strategy Agents Specs: Sprint, Retro, Roadmap, OKR', () => {
   let originalTimeout;
@@ -190,11 +190,6 @@ describe('Phase 5 Planning & Strategy Agents Specs: Sprint, Retro, Roadmap, OKR'
         expect(completedPointsInSprint(closedSprints.sprints[0], 'customfield_10016')).toBe(13);
       });
     });
-
-    it('should create sprintAgent safely', () => {
-      const agent = createSprintAgent();
-      expect(agent).toBeDefined();
-    });
   });
 
   describe('retroAgent & generate_sprint_retro Tool Harness', () => {
@@ -275,11 +270,6 @@ describe('Phase 5 Planning & Strategy Agents Specs: Sprint, Retro, Roadmap, OKR'
       expect(fallback.data_availability).toBe('live_data_unavailable');
       expect(analytics).not.toHaveBeenCalled();
     });
-
-    it('should create retroAgent safely', () => {
-      const agent = createRetroAgent();
-      expect(agent).toBeDefined();
-    });
   });
 
   describe('roadmapAgent & get_roadmap_alignment Tool Harness', () => {
@@ -343,11 +333,6 @@ describe('Phase 5 Planning & Strategy Agents Specs: Sprint, Retro, Roadmap, OKR'
       const res = await roadmapAlignmentTool.invoke({ quarter: 'Q4', mode: 'DRILL_DOWN', target: 'BLOCKERS', sources: ['jira'] });
       expect(res.data.mode).toBe('DRILL_DOWN');
       expect(res.data.summary).toContain('Cross-Team Technical Blockers');
-    });
-
-    it('should create roadmapAgent safely with low temperature', () => {
-      const agent = createRoadmapAgent();
-      expect(agent).toBeDefined();
     });
   });
 
@@ -428,11 +413,6 @@ describe('Phase 5 Planning & Strategy Agents Specs: Sprint, Retro, Roadmap, OKR'
       expect(res.status).toBe('SUCCESS');
       expect(res.data.mode).toBe('DRILL_DOWN');
       expect(res.data.summary).toContain('At-Risk Key Results & Gap Remediation');
-    });
-
-    it('should create okrAgent safely with low temperature', () => {
-      const agent = createOkrAgent();
-      expect(agent).toBeDefined();
     });
   });
 });

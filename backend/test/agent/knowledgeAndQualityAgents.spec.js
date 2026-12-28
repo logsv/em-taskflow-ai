@@ -1,7 +1,7 @@
-import { sopComplianceTool, createSopAgent } from '../../src/agent/sopAgent.js';
+import { sopComplianceTool } from '../../src/agent/sopAgent.js';
 import pythonAIServiceClient from '../../src/pythonAi/client.js';
 import { resolveDomains } from '../../src/capabilities/registry.js';
-import { auditReportTool, createCriticAgent } from '../../src/agent/criticAgent.js';
+import { auditReportTool } from '../../src/agent/criticAgent.js';
 
 describe('Phase 6 Knowledge & Quality Agents Specs: SOP RAG & Reflective Critic Harnesses', () => {
   describe('sopAgent & query_sop_compliance Tool Harness', () => {
@@ -96,11 +96,6 @@ describe('Phase 6 Knowledge & Quality Agents Specs: SOP RAG & Reflective Critic 
       expect(search.calls.mostRecent().args[0]).toBe(question);
       expect(data.summary).toContain('review-policy.md');
       expect(data.summary).not.toContain('menu.md');
-    });
-
-    it('should create sopAgent safely with low temperature', () => {
-      const agent = createSopAgent();
-      expect(agent).toBeDefined();
     });
   });
 
@@ -199,11 +194,6 @@ describe('Phase 6 Knowledge & Quality Agents Specs: SOP RAG & Reflective Critic 
       expect(res.data.mode).toBe('DRILL_DOWN');
       expect(res.data.violations.length).toBeGreaterThan(0);
       expect(res.data.summary).toContain('Quality Audit Violations');
-    });
-
-    it('should create criticAgent safely with low temperature', () => {
-      const agent = createCriticAgent();
-      expect(agent).toBeDefined();
     });
   });
 });

@@ -1,12 +1,10 @@
 import { z } from 'zod';
-import { peopleAgentPromptTemplate } from './prompts.js';
 import { createDeterministicToolHarness } from '../mcp/baseToolHarness.js';
-import databaseService from '../db/postgres.js';
 import settingsService from '../services/settingsService.js';
 import identityService from '../services/identityService.js';
-import { createMicroAgent, safeExecuteMCPTool, resolveMemberTarget, whichEngineerQuestion } from './baseAgent.js';
+import { safeExecuteMCPTool, resolveMemberTarget, whichEngineerQuestion } from './baseAgent.js';
 import { warn } from '../utils/logger.js';
-import { swallow, recordHandledError } from '../core/safe.js';
+import { swallow } from '../core/safe.js';
 
 // Standard 12 Competency Dimensions
 export const COMPETENCY_DIMENSIONS = [
@@ -461,13 +459,3 @@ ${notionDocs.length > 0 ? `\n**Notion career notes**:\n${notionDocs.map((d) => `
     };
   },
 });
-
-export function createPeopleAgent(customTools = null, options = {}) {
-  return createMicroAgent({
-    name: options.name || 'people_agent',
-    defaultTool: peopleGrowthTool,
-    promptTemplate: peopleAgentPromptTemplate,
-    customTools,
-    options,
-  });
-}

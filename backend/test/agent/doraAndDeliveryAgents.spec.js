@@ -1,5 +1,5 @@
-import { doraMetricsTool, createDoraAgent } from '../../src/agent/doraAgent.js';
-import { deliveryBottlenecksTool, createDeliveryAgent } from '../../src/agent/deliveryAgent.js';
+import { doraMetricsTool } from '../../src/agent/doraAgent.js';
+import { deliveryBottlenecksTool } from '../../src/agent/deliveryAgent.js';
 import databaseService from '../../src/db/postgres.js';
 import { setToolResultCacheClientForTests, toolResultKey } from '../../src/cache/toolResultCache.js';
 import githubClient from '../../src/integrations/clients/GitHubClient.js';
@@ -45,11 +45,6 @@ describe('Phase 3 Core Analytics Agents Specs: DORA & Delivery Harnesses', () =>
       // Anti-vanity verification: summary should not contain individual stack ranking
       expect(res.data.summary).not.toContain('Top Contributor:');
       expect(res.data.summary).not.toContain('Worst Developer:');
-    });
-
-    it('should create doraAgent with custom or default tools', () => {
-      const agent = createDoraAgent();
-      expect(agent).toBeDefined();
     });
 
     it('should not assign an implicit default team or repository', () => {
@@ -188,11 +183,6 @@ describe('Phase 3 Core Analytics Agents Specs: DORA & Delivery Harnesses', () =>
       expect(res.data.mode).toBe('LIST_RAW');
       expect(res.data.filter).toBe('STALLED_REVIEW');
       expect(Array.isArray(res.data.items)).toBe(true);
-    });
-
-    it('should create deliveryAgent with custom or default tools', () => {
-      const agent = createDeliveryAgent();
-      expect(agent).toBeDefined();
     });
   });
 

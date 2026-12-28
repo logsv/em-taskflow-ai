@@ -1,5 +1,5 @@
-import { sbiFeedbackTool, createSbiAgent } from '../../src/agent/sbiAgent.js';
-import { peopleGrowthTool, createPeopleAgent } from '../../src/agent/peopleAgent.js';
+import { sbiFeedbackTool } from '../../src/agent/sbiAgent.js';
+import { peopleGrowthTool } from '../../src/agent/peopleAgent.js';
 
 describe('Phase 4 People & Performance Agents Specs: SBI & People Harnesses', () => {
   describe('sbiAgent & format_sbi_feedback Tool Harness', () => {
@@ -28,11 +28,6 @@ describe('Phase 4 People & Performance Agents Specs: SBI & People Harnesses', ()
       expect(res.status).toBe('SUCCESS');
       expect(res.data.mode).toBe('LIST_RAW');
       expect(Array.isArray(res.data.items)).toBe(true);
-    });
-
-    it('should create sbiAgent instance safely', () => {
-      const agent = createSbiAgent();
-      expect(agent).toBeDefined();
     });
   });
 
@@ -66,11 +61,6 @@ describe('Phase 4 People & Performance Agents Specs: SBI & People Harnesses', ()
       expect(res.status).toBe('SUCCESS');
       expect(res.data.mode).toBe('LIST_RAW');
       expect(Array.isArray(res.data.items)).toBe(true);
-    });
-
-    it('should create peopleAgent instance safely', () => {
-      const agent = createPeopleAgent();
-      expect(agent).toBeDefined();
     });
   });
 });

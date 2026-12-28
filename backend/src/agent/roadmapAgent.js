@@ -1,11 +1,10 @@
 import { z } from 'zod';
-import { roadmapAgentPromptTemplate } from './prompts.js';
 import { createDeterministicToolHarness } from '../mcp/baseToolHarness.js';
 import identityService from '../services/identityService.js';
 import { getDirectOrFormattedJiraUrl, formatMarkdownLinkOrCode } from '../utils/urlHelper.js';
-import { info, warn, error } from '../utils/logger.js';
-import { createMicroAgent, safeExecuteMCPTool } from './baseAgent.js';
-import { swallow, recordHandledError } from '../core/safe.js';
+import { warn } from '../utils/logger.js';
+import { safeExecuteMCPTool } from './baseAgent.js';
+import { swallow } from '../core/safe.js';
 
 export const roadmapAlignmentTool = createDeterministicToolHarness({
   name: 'get_roadmap_alignment',
@@ -291,13 +290,3 @@ ${actions.length > 0 ? actions.map((a, i) => `${i + 1}. ${a}`).join('\n') : '- N
     };
   },
 });
-
-export function createRoadmapAgent(customTools = null, options = {}) {
-  return createMicroAgent({
-    name: 'roadmap_agent',
-    defaultTool: roadmapAlignmentTool,
-    promptTemplate: roadmapAgentPromptTemplate,
-    customTools,
-    options,
-  });
-}
