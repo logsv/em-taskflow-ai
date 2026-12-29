@@ -34,10 +34,10 @@ EM TaskFlow AI features an enterprise-grade Hybrid RAG pipeline combining **100%
 
 ---
 
-## 🐍 100% Python AI Service Delegation & gRPC Transport
+## 🐍 100% Python AI Service Delegation
 
 All vector embeddings, document parsing, and RRF searches execute exclusively inside the Python AI Service (`services/python-ai-service/`):
-- **Transport**: High-performance gRPC via `ai_service_grpc.py` (Node.js client in `backend/src/grpc/client.js`) with automatic REST HTTP fallback (`rest_router.py`).
+- **Transport**: REST over HTTP on port 8000: `backend/src/pythonAi/client.js` calls `app/api/rest_router.py`.
 - **Formatter Bypass**: RAG queries (`decision.ragHit = true`) bypass secondary EM JSON re-formatting in Node.js, eliminating double-LLM latency and text degradation.
 
 ---

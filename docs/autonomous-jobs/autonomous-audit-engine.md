@@ -6,7 +6,7 @@ The **Autonomous Engineering Manager (EM) Task & Health Audit Engine** provides 
 
 ## 🏗️ Architecture Blueprint
 
-The audit engine operates on a **4-Hour Durable Cron Schedule** (`0 */4 * * *`) powered by **Temporal**, executing parallel harvest activities across 10 domain micro-agents and multi-source MCP tools (GitHub, Jira, Notion, Google Calendar, and Slack).
+The audit engine operates on a **4-Hour Durable Cron Schedule** (`0 */4 * * *`) powered by **Temporal**, executing parallel harvest activities over GitHub, Jira, Notion, Google Calendar and Slack.
 
 ```mermaid
 flowchart TD

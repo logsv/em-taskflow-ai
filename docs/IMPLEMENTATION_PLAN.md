@@ -1,5 +1,7 @@
 # EM TaskFlow AI — Final Phase-wise Implementation Plan
 
+> **Dated document.** It describes the code when it was written. For the current design see [High-Level Design](./architecture/high-level-design.md) and the [ADRs](./architecture/adrs.md).
+
 > The executable plan derived from [`PRODUCT_ENGINEERING_REVIEW.md`](./PRODUCT_ENGINEERING_REVIEW.md) (the "why") and [`CODEBASE_DEEP_DIVE.md`](./CODEBASE_DEEP_DIVE.md) (the "what is").
 > Each item has a status: ✅ done · 🚧 in progress · ⬜ not started. Each phase ends with exit criteria that must hold before the next phase starts.
 

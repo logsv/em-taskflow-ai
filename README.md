@@ -12,6 +12,7 @@
 | **Chat** `/` | Ask about blocked work, pull requests, tickets, meetings or your documents. Answers from documents show the passages they used. |
 | **My Day** `/today` | Today's meetings, pull requests, tickets, to-dos and action items on one page. |
 | **Action Hub** `/actions` | Regular checks of delivery, people and process, turned into action items that you can snooze, dismiss or resolve. |
+| **Risk checks** | Every 4 hours the app looks for stalled pull requests, blocked tickets and sprints falling behind, looks for the cause and drafts a Slack message. Nothing is sent until you approve it. Approval works [through the API](docs/autonomous-jobs/durable-hitl-workflows.md) for now; a screen is planned. |
 | **1:1 prep** | One person's open work, last and next 1:1, and a short agenda built from facts. No scores and no rankings. |
 | **Admin** `/admin` | Connect tools, manage your team and documents, and check system health. |
 

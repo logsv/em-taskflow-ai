@@ -9,7 +9,7 @@ EM TaskFlow AI is packaged as a multi-container Docker Compose application ready
 ```yaml
 services:
   em-taskflow-backend:       # Node.js API (Port 4000)
-  em-taskflow-python-ai:     # FastAPI / gRPC (Ports 8000 & 50051)
+  em-taskflow-python-ai:     # FastAPI, REST (Port 8000)
   em-taskflow-frontend:      # React SPA / Nginx (Port 3000)
   em-taskflow-postgres:      # PostgreSQL 16 pgvector (Port 5432)
   em-taskflow-redis:         # Redis 7 Alpine (Port 6379)

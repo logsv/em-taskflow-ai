@@ -54,8 +54,8 @@ Open [`http://localhost:4000/api/v1/docs`](http://localhost:4000/api/v1/docs) in
 - **`DELETE /api/v1/admin/documents/:filename`**: Deletes document and purges vector embeddings.
 
 ### Administration, Cache & Team Directory
-- **`GET /api/v1/admin/system-status`**: Aggregated system diagnostics across 10 micro-agents, DBs, and Ollama.
-- **`GET /api/v1/admin/cache/stats`**: Statistics across L1 exact in-memory, L2 Redis semantic, and Tier 2 tool caches.
+- **`GET /api/v1/admin/system-status`**: Aggregated system diagnostics across the agents, databases and Ollama.
+- **`GET /api/v1/admin/cache/stats`**: Statistics across the L1 in-memory and L2 Redis answer caches.
 - **`POST /api/v1/admin/cache/flush`**: Targeted or full cache tier flush (`all`, `domain`, `documentFilename`).
 - **`GET /api/v1/admin/team`**: Synced team members with cross-platform identity mapping.
 - **`POST /api/v1/admin/team/sync`**: Triggers 4-way parallel team auto-discovery workflow.

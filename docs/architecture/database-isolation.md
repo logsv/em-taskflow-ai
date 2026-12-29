@@ -1,6 +1,6 @@
 # Database Per-Service Isolation (ADR-008)
 
-EM TaskFlow AI enforces strict **Database Per-Service Isolation** across 4 PostgreSQL database instances and isolated telemetry containers to prevent cross-domain pollution and ensure zero-downtime operations.
+EM TaskFlow AI enforces strict **Database Per-Service Isolation** on one PostgreSQL server: `taskflow_backend` for the app, `taskflow_ai` for document vectors, and `temporal` and `temporal_visibility` for Temporal. No service reads another one's database. Traces are in Langfuse Cloud.
 
 ---
 
@@ -12,7 +12,7 @@ graph TD
         BackendApp["TaskFlow Backend API"]
     end
 
-    subgraph PythonHost ["Python AI Service (Port 8000 / gRPC 50051)"]
+    subgraph PythonHost ["Python AI Service (REST, port 8000)"]
         PythonApp["Python RAG & Evaluation Engine"]
     end
 
@@ -20,7 +20,7 @@ graph TD
         TemporalApp["Temporal Workflow Engine"]
     end
 
-    BackendApp -->|App State & Fallbacks| DB1[("🐘 taskflow_backend<br/>Port 5432")]
+    BackendApp -->|App State| DB1[("🐘 taskflow_backend<br/>Port 5432")]
     PythonApp -->|Vector Chunks & HNSW| DB2[("🤖 taskflow_ai<br/>Port 5432")]
     TemporalApp -->|Workflows & Queues| DB3[("⏳ temporal & temporal_visibility<br/>Port 5432")]
 ```

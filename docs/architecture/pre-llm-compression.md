@@ -1,6 +1,6 @@
 # 📦 Pre-LLM Preprocessing & Context Compression Suite
 
-To maximize local SLM inference speed and accuracy on 8B parameter models, EM TaskFlow AI incorporates an intelligent **Pre-LLM Preprocessing & Compression Suite** that operates *before* queries reach the LangGraph supervisor or primary reasoning LLMs.
+To maximize local SLM inference speed and accuracy on 8B parameter models, EM TaskFlow AI incorporates an intelligent **Pre-LLM Preprocessing & Compression Suite** that operates *before* a question reaches the planner or the answering model.
 
 ---
 
@@ -68,13 +68,13 @@ In long-running multi-turn sessions ($>10\text{ turns}$):
 
 ## 4. Rule of Zero Misleading Fallbacks & Direct API URL Resolution
 
-- **Zero Misleading Fallbacks**: When live tool endpoints are unavailable, the system never outputs hardcoded generic placeholder strings (such as fake `@logsv` or fake GitHub issues on non-GitHub queries). Fallbacks render actual PostgreSQL database snapshots or neutral status indicators.
+- **Zero Misleading Fallbacks**: When live tool endpoints are unavailable, the system never outputs hardcoded generic placeholder strings (such as fake `@logsv` or fake GitHub issues on non-GitHub queries). A failed read shows a copy of at most 5 minutes with its time, or a neutral "unavailable" status (ADR-010).
 - **Direct API URL Resolution (`urlHelper.js`)**: Resolves native API URLs directly from Jira and GitHub responses, preventing fake domains or broken links.
 
 ---
 
 ## 5. Fast-Path Classifier Interceptor (`<300ms`)
 
-Mounted in [`backend/src/agent/llmRouter.js`](file:///Users/logsv/Documents/agent-dev/em-taskflow-ai/backend/src/agent/llmRouter.js):
+Mounted in [`backend/src/agent/llmRouter.js`](https://github.com/logsv/em-taskflow-ai/blob/main/backend/src/agent/llmRouter.js):
 - High-priority pre-classifier identifying conversational queries, math expressions, and direct code generation.
 - Executes in **$<300\text{ms}$**, completely bypassing tool execution harnesses and RAG search overhead.
