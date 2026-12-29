@@ -28,7 +28,7 @@ Sending this data to external commercial cloud LLMs exposes companies to data go
            ┌──────────────────────────┴──────────────────────────┐
            ▼                                                     ▼
 ┌─────────────────────────────┐                       ┌─────────────────────────────┐
-│  LangGraph Multi-Agent EM   │                       │ Production Hybrid RAG       │
+│  Router + 10 domain tools   │                       │ Production Hybrid RAG       │
 │  ├── DORA Tier Analytics    │                       │ ├── HyDE Query Expansion    │
 │  ├── Delivery Bottlenecks   │                       │ ├── RRF (Dense + Sparse)    │
 │  ├── SBI Feedback Generator │                       │ ├── Cross-Encoder Rerank    │
@@ -51,6 +51,7 @@ Sending this data to external commercial cloud LLMs exposes companies to data go
 ## 🚀 Key Differentiators
 
 1. **Zero Cloud API Key Dependency**: All chat completions, routing classifications, HyDE transformations, and evaluations execute against local Ollama (`qwen3:8b`).
-2. **1-Tool Sub-Agent Bounding**: Solves local Small Language Model (SLM) function-calling degradation by restricting sub-agents to at most 1 tool definition per call, boosting tool execution accuracy above **95%**.
-3. **Dual-Layer Database Fallbacks**: When live APIs time out or encounter rate limits, system automatically retrieves cached PostgreSQL snapshots with clear provenance indicators.
+2. **One tool per agent**: small local models choose badly among many tools, so each integration agent has one read-only tool (ADR-002).
+3. **Honest gaps**: when a live read fails, the app shows a copy of at most 5 minutes with its time, or says that the source is unavailable (ADR-010).
 4. **Database Per-Service Isolation**: Strict container separation between application data (`taskflow_backend`), vector embeddings (`taskflow_ai`), and workflow state (`temporal`).
+5. **Approval before action**: the app drafts Slack messages about risks it finds and sends them only after you approve (ADR-017).

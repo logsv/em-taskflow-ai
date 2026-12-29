@@ -20,7 +20,7 @@ flowchart TD
     
     Tier1 --> DualGateVerification
     DualGateVerification -->|"Both Gates Pass (<30ms)"| Resp1["⚡ Semantic Cache Hit"]
-    DualGateVerification -->|"Gate 2 Entity Mismatch / Sim < 0.95"| Tier2["⚡ Tier 2: MCP Tool Execution Hash Cache<br/>(30s–120s Parameter Hashed Read-Only JQL/PR/Pages)"]
+    DualGateVerification -->|"Gate 2 Entity Mismatch / Sim < 0.95"| Tier2["⚡ Tier 2: Live tool results<br/>(5-minute Redis copy)"]
     
     Tier2 --> Pipeline["🤖 Agents & Tools / Hybrid RAG Engine"]
 
@@ -29,7 +29,6 @@ flowchart TD
         WF --> InvAct["invalidateCacheActivity"]
         InvAct --> InvalidateL1["Purge L1 Exact Cache Keys"]
         InvAct --> InvalidateL2["Purge L2 Redis Semantic Vectors"]
-        InvAct --> InvalidateTier2["Purge Tier 2 Tool Hashes"]
     end
 ```
 
@@ -53,9 +52,9 @@ flowchart TD
   - `dora` / `people`: **30 Minutes** (Engineering velocity & 1-on-1 cadences)
   - `sprint` / `delivery`: **2 Minutes** (Real-time Jira backlog & active PRs)
 
-### Tier 2: MCP Tool Execution Hash Cache (`toolCache.js`)
-- **Latency**: $<5\text{ms}$
-- **Scope**: Hash-keyed caching for read-only Jira JQL searches, GitHub PR listings, Notion database queries, and Google Calendar events (30s–120s TTL).
+### Tier 2: Live Tool Results (`toolResultCache.js`, `recordStore.js`)
+- **Tool results**: the last usable result of a live read, kept for 5 minutes. It is used only when the next live read fails (ADR-010).
+- **Full Jira and Notion record sets**: kept for 5 minutes and used first, so follow-up questions count the same records without new API calls (ADR-016).
 
 ### Temporal Event-Driven Invalidation (`cacheInvalidator.js`)
 - Triggered automatically on document mutation, deletion, or settings rotation.

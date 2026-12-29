@@ -1,5 +1,7 @@
 # EM TaskFlow AI — Product & Engineering Review for Production
 
+> **Dated document.** It describes the code when it was written. For the current design see [High-Level Design](./architecture/high-level-design.md) and the [ADRs](./architecture/adrs.md).
+
 > Companion to [`CODEBASE_DEEP_DIVE.md`](./CODEBASE_DEEP_DIVE.md). That document describes what the code *is*; this one recommends what it *should become*.
 > All evidence cites `path:line` in the repo at commit `a7b76ae`. Recommendations are opinions. Facts are cited, and anything inferred is marked **(inferred)**.
 

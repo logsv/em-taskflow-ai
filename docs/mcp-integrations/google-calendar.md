@@ -1,6 +1,6 @@
 # Google Calendar Dynamic ID Setup
 
-The Google Calendar MCP tool powers sprint capacity planning (PTO schedules, company holidays) and 1-on-1 meeting tracking for the People micro-agent.
+The Google Calendar MCP tool powers sprint capacity planning (PTO schedules, company holidays) and 1-on-1 meeting tracking for the People tool.
 
 ---
 
@@ -17,7 +17,7 @@ The Google Calendar MCP tool powers sprint capacity planning (PTO schedules, com
 3. Restrict the key to Google Calendar API for production security.
 
 ### 3. Configure Backend Environment
-Add the credentials to [`backend/.env`](file:///Users/logsv/Documents/agent-dev/em-taskflow-ai/backend/.env):
+Add the credentials to `backend/.env`:
 ```bash
 GOOGLE_API_KEY=your_google_api_key
 GOOGLE_CALENDAR_ID=primary

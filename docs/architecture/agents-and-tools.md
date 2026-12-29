@@ -49,7 +49,16 @@ flowchart TD
 Small local models lose tool-calling accuracy as the number of tools grows, so every integration agent has exactly one tool, `<integration>_read`. The fields the call fills pick one of that integration's read tools (`backend/src/agent/integrationAgents.js`). There is no `action` field: Qwen3 called action names such as `search_issues` as tools of their own, and Ollama drops calls to tools it was not given.
 
 | Agent | Tool | Field filled → read (first match wins) |
-| :---
+| :--- | :--- | :--- |
+| `jira_agent` | `jira_read` | `issue_key` → `jira_get_issue`; `sprint_id` → `jira_get_sprint_report`; search fields → `jira_search`, which counts every match in code and lists at most 50 (ADR-016) |
+| `github_agent` | `github_read` | `issue_number` → `issue_read`; search fields → `search_issues`, or `get_dora_events` for releases and deployments; none → `get_pull_requests` (open ones) |
+| `notion_agent` | `notion_read` | `page_id` → `notion_get_page`; `database_id` → `notion_query_database`; search fields → `notion_search`, or `notion_list_tasks` for open tasks |
+| `calendar_agent` | `calendar_read` | `eventId` → `get_event_details`; otherwise `get_calendar_events` for the chosen period |
+| `slack_agent` | `slack_read` | text, channel or days → `slack_search_messages`; none → `slack_list_channels` |
+
+The search fields are fixed choices (`backend/src/agent/integrationOptions.js`), and code builds the query from them. The reads are an explicit allowlist: write tools such as `slack_post_message` and `create_calendar_event` are never given to a chat agent. Writes go through human approval in Temporal.
+
+---
 
 ## 🛡️ Tool Policy
 
@@ -60,3 +69,9 @@ Small local models lose tool-calling accuracy as the number of tools grows, so e
 ## 📎 Evidence
 
 Each `<integration>_read` call records its raw output for the current request (`AsyncLocalStorage`), and `readIntegrations` returns these in `toolOutputs`. The figure check and the summary agent use them as evidence: a figure in the answer that no tool returned is flagged, and the summary agent falls back to the draft rather than repeat it.
+
+---
+
+## 🔎 Risk Investigator (ADR-017)
+
+`backend/src/agent/riskInvestigator.js` is the one agent that takes several steps. Chat does not use it: the [risk review](../autonomous-jobs/autonomous-audit-engine.md#risk-review) calls it for each new risk. It has one read-only tool, reads at most 3 more records and gets the one playbook that fits the risk. Code checks that the cause names records that were read.

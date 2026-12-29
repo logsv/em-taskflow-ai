@@ -1,13 +1,13 @@
 # Promptfoo Matrix Server & Cloud Evaluation
 
-EM TaskFlow AI integrates with **Promptfoo** to evaluate prompt engineering variations, domain routing classification accuracy, security red-teaming, and LLM provider matrix sweeps across **32+ test assertions** with 100% local `hermes3:8b` inference.
+EM TaskFlow AI integrates with **Promptfoo** to evaluate prompt engineering variations, domain routing classification accuracy, security red-teaming, and LLM provider matrix sweeps with the local chat model.
 
 ---
 
-## 🧪 Test Matrix Coverage (32+ Assertions)
+## 🧪 Test Matrix Coverage
 
-The Promptfoo test matrix in [`backend/evaluation/promptfooconfig.yaml`](file:///Users/logsv/Documents/agent-dev/em-taskflow-ai/backend/evaluation/promptfooconfig.yaml) verifies:
-- **10 Domain Micro-Agents**: Accurate classification for `dora`, `delivery`, `sbi`, `people`, `sprint`, `retro`, `roadmap`, `okr`, `sop`, `critic`.
+The Promptfoo test matrix in [`backend/evaluation/promptfooconfig.yaml`](https://github.com/logsv/em-taskflow-ai/blob/main/backend/evaluation/promptfooconfig.yaml) verifies:
+- **10 domains**: Accurate classification for `dora`, `delivery`, `sbi`, `people`, `sprint`, `retro`, `roadmap`, `okr`, `sop`, `critic`.
 - **Fast-Path Zero-Tool Gates**: Direct routing for pure Python code generation, algorithms, math, and conversational greetings without tool overhead.
 - **Intent Disambiguation**:
   - Individual coaching vs. Sprint blockers $\rightarrow$ routes to `sbi`.
