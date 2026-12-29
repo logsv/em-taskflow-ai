@@ -64,7 +64,7 @@ export function SystemStatusDrawer({
       isOpen={isOpen}
       onClose={onClose}
       title="System Health & Infrastructure Diagnostics"
-      subtitle="Real-time multi-agent supervisor, database isolation, and local inference telemetry"
+      subtitle="Domain tools, databases and local model status"
       icon="⚡"
       size="md"
       footer={
@@ -174,11 +174,11 @@ export function SystemStatusDrawer({
         </CardBody>
       </Card>
 
-      {/* 3. LangGraph 10 Domain Micro-Agents */}
+      {/* 3. Domain tools */}
       <Card>
         <CardHeader
-          title="LangGraph Multi-Agent Supervisor"
-          subtitle="10 Specialized Domain Micro-Agents (1-Tool Constraint Gate)"
+          title="Domain tools"
+          subtitle="Run in parallel for a planned question, without a model call"
           icon="🧭"
           action={<StatusBadge status="neutral" label={`${domainAgents.length} agents`} />}
         />

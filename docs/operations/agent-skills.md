@@ -17,8 +17,9 @@ Any team member can work on any service, often with an AI agent. This page expla
 
 | Skill | Use when |
 |---|---|
-| `add-domain-agent` | Adding, renaming or removing a domain micro-agent, or changing routing |
+| `add-domain-agent` | Adding, renaming or removing a domain tool, or changing routing |
 | `add-mcp-integration` | Adding an external integration, tool, or OAuth flow |
+| `add-risk-playbook` | Adding a kind of delivery risk, or changing how one is found or investigated |
 | `db-schema-change` | Any table, column, index, new database, or data cleanup |
 | `run-evaluations` | Changes to prompts, routing, agent tools, or RAG quality |
 

@@ -1,9 +1,9 @@
 ---
 name: add-domain-agent
-description: Use when adding, renaming or removing an EM domain micro-agent (dora, delivery, sbi, people, sprint, retro, roadmap, okr, sop, critic) or changing which domain a query routes to.
+description: Use when adding, renaming or removing an EM domain tool (dora, delivery, sbi, people, sprint, retro, roadmap, okr, sop, critic) or changing which domain a query routes to.
 ---
 
-# Add or change a domain micro-agent
+# Add or change a domain tool
 
 A domain key is listed in several files. Missing one causes `unexpected_domains` policy violations or silent mis-routing. Read `backend/src/agent/AGENTS.md` first.
 
@@ -19,13 +19,13 @@ A domain key is listed in several files. Missing one causes `unexpected_domains`
    - `backend/src/config.js`: `ENABLE_<NAME>_AGENT` feature flag
    - `backend/src/application/chat/ChatApplicationService.js`: display label
    - `backend/src/scripts/promptfooServer.js`
-3. **Tests**: add `backend/test/agent/<name>Agent.spec.js` (tool output, DB fallback, disabled flag) and routing cases in `backend/test/agent/llmRouter.spec.js`.
+3. **Tests**: add `backend/test/agent/<name>Agent.spec.js` (tool output, failed live read, disabled flag) and routing cases in `backend/test/agent/llmRouter.spec.js`.
 4. **Eval data**: add 8–10 items for the domain to `backend/evaluation/golden-dataset.json` (it must validate against `golden-dataset-schema.json`).
 5. **Verify**:
    ```bash
    cd backend && npm test
    cd backend && npm run eval:multi-agent   # needs Ollama; see run-evaluations skill
    ```
-6. Add the domain to `docs/architecture/langgraph-supervisor.md`.
+6. Add the domain to `docs/architecture/agents-and-tools.md` and the table in `docs/architecture/high-level-design.md`.
 
 To **remove** or **rename** a domain, do the same list in reverse. `grep -rn "'<old>'" backend/src backend/test backend/evaluation` must come back empty.

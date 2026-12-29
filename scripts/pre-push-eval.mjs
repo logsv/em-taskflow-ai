@@ -7,13 +7,43 @@ import { fileURLToPath } from 'node:url';
 
 const BACKEND = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'backend');
 
-/** Files that decide which agent a question goes to. */
-const ROUTING_FILES = [
-  /^backend\/src\/agent\/(llmRouter|prompts)\.js$/,
-  /^backend\/src\/llm\//,
-  /^backend\/src\/services\/(preRouterRewriter|threadContext)\.js$/,
-  /^backend\/src\/utils\/keywords\.js$/,
-  /^backend\/evaluation\/(run-evaluation\.js|golden-dataset\.json|evaluators\/)/,
+/** Files every evaluation depends on: the prompts and the model calls. */
+const SHARED_FILES = [/^backend\/src\/agent\/prompts\.js$/, /^backend\/src\/llm\//];
+
+/** Each evaluation, with the files whose change can alter its result. */
+const EVALUATIONS = [
+  {
+    name: 'routing',
+    args: (mode) => ['evaluation/run-evaluation.js', ...(mode === 'full' ? [] : ['--quick'])],
+    files: [
+      ...SHARED_FILES,
+      /^backend\/src\/agent\/llmRouter\.js$/,
+      /^backend\/src\/services\/(preRouterRewriter|threadContext)\.js$/,
+      /^backend\/src\/utils\/keywords\.js$/,
+      /^backend\/evaluation\/(run-evaluation\.js|golden-dataset\.json)$/,
+      /^backend\/evaluation\/evaluators\/(?!integration-options|risk-investigation)/,
+    ],
+  },
+  {
+    name: 'integration agents',
+    args: () => ['evaluation/evaluators/integration-options-eval.js'],
+    files: [
+      ...SHARED_FILES,
+      /^backend\/src\/agent\/integration(Agents|Options)\.js$/,
+      /^backend\/src\/mcp\/(jira|github|notion|google|slack)\.js$/,
+      /^backend\/evaluation\/evaluators\/integration-options-eval\.js$/,
+    ],
+  },
+  {
+    name: 'risk investigator',
+    args: () => ['evaluation/evaluators/risk-investigation-eval.js'],
+    files: [
+      ...SHARED_FILES,
+      /^backend\/src\/agent\/riskInvestigator\.js$/,
+      /^backend\/src\/domain\/risks\.js$/,
+      /^backend\/evaluation\/evaluators\/risk-investigation-eval\.js$/,
+    ],
+  },
 ];
 
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -42,25 +72,31 @@ async function main() {
     return 1;
   }
   if (mode === 'skip') {
-    say('Routing evaluation skipped (EVAL=skip).');
+    say('Evaluations skipped (EVAL=skip).');
     return 0;
   }
-  const affected = pushedFiles(fs.readFileSync(0, 'utf8')).filter((file) => ROUTING_FILES.some((re) => re.test(file)));
-  if (mode === 'auto' && affected.length === 0) return 0;
+  const files = pushedFiles(fs.readFileSync(0, 'utf8'));
+  const due = EVALUATIONS
+    .map((evaluation) => ({ ...evaluation, changed: files.filter((file) => evaluation.files.some((re) => re.test(file))) }))
+    .filter(({ changed }) => mode === 'full' || changed.length > 0);
+  if (due.length === 0) return 0;
 
   if (!(await ollamaIsUp())) {
-    say('Push stopped: the routing evaluation needs Ollama, which is not running. Start it, or push with EVAL=skip.');
+    say('Push stopped: the evaluations need Ollama, which is not running. Start it, or push with EVAL=skip.');
     return 1;
   }
-  say(mode === 'full' ? 'Running the full golden evaluation.' : `Routing files changed (${affected.join(', ')}). Running the quick evaluation.`);
-  const args = ['evaluation/run-evaluation.js', ...(mode === 'full' ? [] : ['--quick'])];
-  const { status } = spawnSync(process.execPath, args, {
-    cwd: BACKEND,
-    stdio: ['ignore', 'inherit', 'inherit'],
-    env: { ...process.env, LOG_LEVEL: process.env.LOG_LEVEL || 'error' },
+  // One after the other: they share one local model. All run, so one push shows every problem.
+  const failed = due.filter(({ name, args, changed }) => {
+    say(`Running the ${name} evaluation (${mode === 'full' ? 'EVAL=full' : `changed: ${changed.join(', ')}`}).`);
+    return spawnSync(process.execPath, args(mode), {
+      cwd: BACKEND,
+      stdio: ['ignore', 'inherit', 'inherit'],
+      env: { ...process.env, LOG_LEVEL: process.env.LOG_LEVEL || 'error' },
+    }).status !== 0;
   });
-  if (status !== 0) say('Push stopped: the routing evaluation did not pass. Fix it, or push with EVAL=skip.');
-  return status === 0 ? 0 : 1;
+  if (failed.length === 0) return 0;
+  say(`Push stopped: did not pass: ${failed.map(({ name }) => name).join(', ')}. Fix it, or push with EVAL=skip.`);
+  return 1;
 }
 
 process.exitCode = await main();

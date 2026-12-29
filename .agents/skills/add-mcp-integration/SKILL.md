@@ -20,7 +20,7 @@ Read `backend/src/mcp/AGENTS.md` first. Use the Jira files as the reference impl
 
 ## New tool on an existing integration
 
-Add the method to the existing client, then the tool in `backend/src/mcp/<name>.js`, then a spec. If an agent should use it, the agent still gets **one** tool. Wire it through that agent's harness executors; do not add a second tool to the agent.
+Add the method to the existing client, then the tool in `backend/src/mcp/<name>.js`, then a spec. If an agent should use it, the agent still gets **one** tool. For chat, add the read to `INTEGRATION_READ_TOOLS` in `backend/src/agent/integrationAgents.js` (reads only) and cases to `backend/evaluation/evaluators/integration-options-eval.js`. For a domain tool, wire it through that tool's harness executors.
 
 ## Verify
 
