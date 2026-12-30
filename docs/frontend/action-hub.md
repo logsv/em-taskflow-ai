@@ -40,9 +40,7 @@ The card then shows the result: sent, not sent, no longer needed, expired, or un
 ## 🔍 Action Details Drawer (`ActionDetailsDrawer.jsx`)
 
 **Details** on an action item opens a drawer. There you can also set a due date, snooze the item, or send a reminder on Slack:
-- **Impact Rationale**: Clear explanation of why this item matters to team velocity.
-- **Deterministic Diagnostic Signals**: Exact API metrics (e.g. `PR #89 waiting 36.4h`, `Deploy Frequency 0.2/day`).
-- **Policy Rule Attribution**: Direct link to the governing SOP or ADR rule.
+- **Evidence**: what the audit found, who it is assigned to, where it came from and a link to the record.
 - **In-Drawer Resolution Logger**: Allows the manager to record resolution notes and mark completion with audit trails.
 
 ---

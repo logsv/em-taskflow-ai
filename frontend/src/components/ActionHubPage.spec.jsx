@@ -86,6 +86,15 @@ describe('ActionHubPage', () => {
     expect(screen.queryByLabelText(/Resolution Notes/)).toBeNull();
   });
 
+  it('explains an item only with what the audit stored, not with a guess from its category', async () => {
+    items = [{ ...PR, title: 'Overdue ticket E-1', description: 'Due 2 days ago.', externalReference: { source: 'jira', id: 'E-1', url: 'https://j/browse/E-1' } }];
+    render(<ActionHubPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Details: Overdue ticket E-1' }));
+    const drawer = within(screen.getByRole('dialog', { name: 'Overdue ticket E-1' }));
+    expect(drawer.getByText('Jira')).toBeInTheDocument();
+    expect(drawer.queryByText(/pull request/i)).toBeNull();
+  });
+
   it('keeps the drawer and notes open when saving fails', async () => {
     failWrites = 'Database unavailable';
     await renderHub();
