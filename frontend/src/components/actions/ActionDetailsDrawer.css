@@ -131,19 +131,6 @@
 }
 
 /* Callout Box (Why this matters) */
-.ah-drawer-callout {
-  background: rgba(30, 41, 59, 0.4);
-  border-left: 3px solid var(--ah-info);
-  border-radius: var(--ah-radius-xs);
-  padding: 10px 12px;
-}
-
-.ah-callout-text {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--ah-text-secondary);
-  line-height: 1.45;
-}
 
 /* Evidence Card */
 .ah-evidence-card {
@@ -193,30 +180,6 @@
   font-size: 11px;
   color: var(--ah-text-muted);
   margin-left: 4px;
-}
-
-.ah-evidence-rule-box {
-  background: var(--ah-bg-card);
-  border: 1px solid var(--ah-border-medium);
-  border-radius: var(--ah-radius-sm);
-  padding: 8px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.ah-rule-label {
-  font-size: 10px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
-  color: var(--ah-warning-text);
-}
-
-.ah-rule-text code {
-  font-size: 11.5px;
-  color: var(--ah-text-primary);
-  font-family: monospace;
 }
 
 .ah-evidence-footer-ref {

@@ -65,7 +65,11 @@ export function unevenWork(openPerAssignee) {
   return total >= 4 && count > total / 2 ? `${name} holds ${count} of the ${total} open tickets` : null;
 }
 
-const RULE_TITLES = { stalled_pr: 'Stalled pull request', blocked_ticket: 'Blocked ticket', sprint_at_risk: 'Sprint at risk' };
+const RULES = {
+  stalled_pr: { title: 'Stalled pull request', text: `Open for more than ${STALLED_PR_HOURS} hours` },
+  blocked_ticket: { title: 'Blocked ticket', text: 'Blocked by its status, a flag or an unfinished ticket' },
+  sprint_at_risk: { title: 'Sprint at risk', text: `Finished tickets ${SPRINT_GAP_POINTS} or more points behind the time used` },
+};
 
 /** One line on what is wrong, from the figures only. */
 export function describeRisk({ rule, figures }) {
@@ -73,6 +77,9 @@ export function describeRisk({ rule, figures }) {
   if (rule === 'blocked_ticket') return figures.reasons.join(' ');
   return `${figures.tickets_done} of ${figures.tickets_total} tickets are done (${figures.done_pct}%) with ${figures.time_used_pct}% of the time used.`;
 }
+
+/** A stored risk with its rule and figures in words, for the inbox. */
+export const presentRisk = (stored) => ({ ...stored, ruleTitle: RULES[stored.rule].title, ruleText: RULES[stored.rule].text, description: describeRisk(stored) });
 
 /** Slack reads &, < and > as markup: text from a record must not be able to mention a channel. */
 const escapeSlack = (text) => String(text ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -85,7 +92,7 @@ const slackLink = ({ url, id }) => (url ? `<${url}|${escapeSlack(id)}>` : escape
  */
 export function draftNudge({ rule, recordId, recordUrl, title, ownerName, figures, finding }) {
   return [
-    `*${RULE_TITLES[rule]}:* ${slackLink({ url: recordUrl, id: recordId })} ${escapeSlack(title)}`,
+    `*${RULES[rule].title}:* ${slackLink({ url: recordUrl, id: recordId })} ${escapeSlack(title)}`,
     escapeSlack(describeRisk({ rule, figures })),
     ...(finding?.causeFound ? [`Likely cause: ${escapeSlack(finding.cause)} (${finding.records.map(slackLink).join(', ')})`] : []),
     `${ownerName ? `${escapeSlack(ownerName)}, ` : ''}${finding?.causeFound && finding.nextStep ? `suggested next step: ${escapeSlack(finding.nextStep)}` : 'what is needed to move this forward?'}`,

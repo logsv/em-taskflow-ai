@@ -21,10 +21,8 @@ Traditional AI chatbots clutter the user interface with model parameters, agent 
       │     └── Developer Diagnostics & Advanced Settings Modal
       │
       ├── 2. Interactive EM Action Hub (/actions)
-      │     ├── Executive Summary Strip & Health Score Breakdown Drawer
-      │     ├── High-urgency "Needs Attention" Morning Triage Strip with SLA countdowns
-      │     ├── Segmented Workspace: Kanban Board vs Linear-style Dense Table
-      │     ├── Floating Bulk Action Bar for batch triage
+      │     ├── Summary cards & health score breakdown
+      │     ├── Inbox: risks with evidence and a message to approve, action items, history
       │     ├── Action Details Drawer with deterministic diagnostic signal mapping
       │     └── Team 1-on-1 Cadence Tracking Matrix
       │

@@ -4,6 +4,7 @@
 import express from 'express';
 import databaseService from '../../db/postgres.js';
 import { startSlackPostHITLWorkflow, signalSlackPostApproval, startEmAutonomousAuditWorkflow, getWorkflowStatus } from '../../temporal/client.js';
+import { presentRisk } from '../../domain/risks.js';
 import { sendError } from '../../middleware/errorHandler.js';
 
 const router = express.Router();
@@ -44,7 +45,7 @@ router.post('/temporal/slack-post/approve', async (req, res) => {
       return res.status(400).json({ error: 'workflowId parameter is required' });
     }
 
-    const signalRes = await signalSlackPostApproval(workflowId, {
+    await signalSlackPostApproval(workflowId, {
       approved: true,
       approver,
       modifiedMessage,
@@ -52,7 +53,7 @@ router.post('/temporal/slack-post/approve', async (req, res) => {
     });
 
     res.json({
-      success: signalRes.signalSent !== false,
+      success: true,
       message: `Human approval signal dispatched for workflow ${workflowId}`,
       workflowId,
       approved: true,
@@ -71,14 +72,14 @@ router.post('/temporal/slack-post/reject', async (req, res) => {
       return res.status(400).json({ error: 'workflowId parameter is required' });
     }
 
-    const signalRes = await signalSlackPostApproval(workflowId, {
+    await signalSlackPostApproval(workflowId, {
       approved: false,
       approver,
       reason,
     });
 
     res.json({
-      success: signalRes.signalSent !== false,
+      success: true,
       message: `Human rejection signal dispatched for workflow ${workflowId}`,
       workflowId,
       approved: false,
@@ -113,7 +114,7 @@ router.get('/temporal/slack-post/status', async (req, res) => {
 // outcome. Approve, edit or reject a nudge through the slack-post routes above, by its workflowId.
 router.get('/risks', async (req, res) => {
   try {
-    res.json({ risks: await databaseService.listRisks(), requestId: req.requestId });
+    res.json({ risks: (await databaseService.listRisks()).map(presentRisk), requestId: req.requestId });
   } catch (err) {
     return sendError(req, res, err, 'Failed to read the risks');
   }

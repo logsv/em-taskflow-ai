@@ -3,13 +3,19 @@
  * Triggers and monitors RAG Ingestion Workflows on Temporal Server.
  */
 
-import { Connection, Client } from '@temporalio/client';
+import { Connection, Client, WorkflowNotFoundError } from '@temporalio/client';
 import { info, warn, debug } from '../utils/logger.js';
 import { DEFAULT_CHAT_MODEL } from '../llm/models.js';
 import { config } from '../config.js';
+import { AppError } from '../core/errors.js';
 
 let temporalClient = null;
 let hasLoggedTestWarning = false;
+
+/** Test hook: use this client instead of connecting (null to connect again). */
+export function setTemporalClientForTests(client) {
+  temporalClient = client;
+}
 
 export async function getTemporalClient() {
   if (temporalClient) return temporalClient;
@@ -317,58 +323,26 @@ export async function startSlackPostHITLWorkflow(params = {}) {
 }
 
 /**
- * Signal a running Slack Post HITL Workflow with approval or rejection.
+ * Tell a waiting Slack Post HITL Workflow that its message was approved or rejected.
+ * @throws {AppError} when the decision was not delivered; nothing is sent to Slack in that case
  */
 export async function signalSlackPostApproval(workflowId, options = {}) {
-  const {
-    approved = true,
-    approver = 'Engineering Manager',
-    modifiedMessage = null,
-    targetChannel = null,
-    reason = '',
-  } = options;
-
+  const { approved = true, approver = 'Engineering Manager', modifiedMessage = null, targetChannel = null, reason = '' } = options;
   const client = await getTemporalClient();
-  if (!client) {
-    info({ module: 'temporalClient', action: 'signalSlackPostApprovalSimulated', workflowId, approved }, 'Simulated signal dispatch (Temporal offline)');
-    return {
-      workflowId,
-      signalSent: true,
-      approved,
-      status: approved ? 'APPROVED_SIMULATED' : 'REJECTED_SIMULATED',
-    };
-  }
+  if (!client) throw new AppError('DEPENDENCY_UNAVAILABLE', 'Temporal is not running, so your decision was not delivered and nothing was sent.');
 
   try {
     const handle = client.workflow.getHandle(workflowId);
-    if (approved) {
-      await handle.signal('approveSlackPost', {
-        approver,
-        modifiedMessage,
-        targetChannel,
-      });
-      info({ module: 'temporalClient', action: 'signalApproveSlackPost', workflowId, approver }, 'Dispatched approveSlackPost signal');
-    } else {
-      await handle.signal('rejectSlackPost', {
-        rejectedBy: approver,
-        reason: reason || 'Post rejected by reviewer',
-      });
-      info({ module: 'temporalClient', action: 'signalRejectSlackPost', workflowId, approver }, 'Dispatched rejectSlackPost signal');
-    }
-
-    return {
-      workflowId,
-      signalSent: true,
-      approved,
-    };
+    if (approved) await handle.signal('approveSlackPost', { approver, modifiedMessage, targetChannel });
+    else await handle.signal('rejectSlackPost', { rejectedBy: approver, reason: reason || 'Post rejected by reviewer' });
   } catch (err) {
-    warn({ module: 'temporalClient', action: 'signalSlackPostApprovalError', workflowId, err }, 'Failed to signal Temporal Slack Post Workflow');
-    return {
-      workflowId,
-      signalSent: false,
-      error: err.message,
-    };
+    if (err instanceof WorkflowNotFoundError) {
+      throw new AppError('CONFLICT', 'This message no longer waits for a decision. It was already answered, or its time ran out.', { cause: err });
+    }
+    throw new AppError('DEPENDENCY_UNAVAILABLE', 'Temporal did not confirm your decision, so it is not known whether it arrived. Refresh to check.', { cause: err });
   }
+  info({ module: 'temporalClient', action: 'signalSlackPostApproval', workflowId, approved, approver }, 'Delivered a decision on a Slack post');
+  return { workflowId, signalSent: true, approved };
 }
 
 export async function startEmAutonomousAuditWorkflow(params = {}) {

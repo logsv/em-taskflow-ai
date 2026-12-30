@@ -48,7 +48,7 @@ flowchart TD
     Synthesis --> Notifications
 
     subgraph UI ["5. Interactive EM Action Hub (/actions)"]
-        COCKPIT["EM Action Hub Decision Cockpit<br/>• 📊 Executive Summary & Health Score Breakdown<br/>• 🚨 Needs Attention Morning Triage Strip<br/>• 🗂️ Kanban Board (Pending / In Progress / Resolved)<br/>• 📑 Dense Table (Multi-select bulk batch triage)<br/>• 🔍 Action Details Drawer (Signals, Policy Rules & Resolver)<br/>• 👥 Team 1-on-1 Cadence Matrix"]
+        COCKPIT["EM Action Hub Decision Cockpit<br/>• 📊 Executive Summary & Health Score Breakdown<br/>• 📥 Inbox (risks to decide on, action items, history)<br/>• 🔍 Action Details Drawer (Signals, Policy Rules & Resolver)<br/>• 👥 Team 1-on-1 Cadence Matrix"]
     end
 
     Persistence --> UI

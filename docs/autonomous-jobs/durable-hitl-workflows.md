@@ -63,7 +63,9 @@ The workflow is in `backend/src/temporal/workflows.js`. It waits for the signal 
 
 A message is sent at most once. A call to Slack that broke off is reported as unknown and never repeated.
 
-Nudges proposed by the [risk review](./autonomous-audit-engine.md#risk-review) use this workflow with the ID `risk-nudge-<risk id>`. The decision is stored with the risk.
+Nudges proposed by the [risk review](./autonomous-audit-engine.md#risk-review) use this workflow with the ID `risk-nudge-<risk id>`. The decision is stored with the risk. You decide on them in the [Action Hub inbox](../frontend/action-hub.md#inbox).
+
+Approve and reject answer with an error when the decision was not delivered: `409` when the message no longer waits for one, `503` when Temporal is not reachable or did not confirm.
 
 ---
 

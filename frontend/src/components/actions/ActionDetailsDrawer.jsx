@@ -1,13 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { Badge, Button, IconButton, Divider } from '../ui';
 import ActionLifecycleControls from './ActionLifecycleControls.jsx';
-import { ageNote, hasAssignee } from './primaryAction.js';
+import { ageNote, hasAssignee } from './assignee.js';
 import './ActionDetailsDrawer.css';
 
 /**
  * Standardized Action Details Drawer
  * `onResolve(item, notes)` saves and resolves to an error message or null.
- * Deep diagnostic attribution, impact analysis, evidence signals, and resolution workflow
  */
 export function ActionDetailsDrawer({
   item,
@@ -38,61 +37,16 @@ export function ActionDetailsDrawer({
   const sevNorm = (item.severity || 'info').toLowerCase();
   const statusNorm = (item.status || 'pending').toLowerCase();
 
-  // Compute domain-specific "Why this matters" rationale
-  const getWhyThisMatters = () => {
-    const cat = item.category?.toUpperCase() || '';
-    if (cat.includes('DELIVERY') || cat.includes('PR')) {
-      return 'PR turnaround stalls delay release train velocity, cause branch divergence, and increase merge conflict risk across the team.';
-    }
-    if (cat.includes('PEOPLE') || cat.includes('1ON1')) {
-      return 'Cadence gaps in 1-on-1s hinder timely feedback loops, career advancement tracking, and early risk detection for team satisfaction.';
-    }
-    if (cat.includes('OKR') || cat.includes('SPRINT')) {
-      return 'Unaddressed delivery bottlenecks threaten sprint commitment completion and milestone pacing for quarterly team OKRs.';
-    }
-    if (cat.includes('SOP') || cat.includes('ADR') || cat.includes('GOVERNANCE')) {
-      return 'Architecture drift and SOP non-compliance compromise system stability, observability, and database-per-service isolation boundaries.';
-    }
-    return 'Action item flagged during multi-agent audit to unblock team engineering operations and maintain engineering velocity.';
-  };
+  const source = { github: 'GitHub', jira: 'Jira' }[item.externalReference?.source] || 'Latest audit';
 
-  // Signal explainability mapping
-  const getSignalName = () => {
-    const cat = item.category?.toUpperCase() || '';
-    if (cat.includes('DELIVERY') || cat.includes('PR')) return 'Pull request age';
-    if (cat.includes('PEOPLE') || cat.includes('1ON1')) return '1-on-1 Cadence Sync Gap';
-    if (cat.includes('OKR')) return 'Quarterly OKR Milestone Pacing';
-    if (cat.includes('SPRINT')) return 'Sprint Velocity & Story Point Capacity';
-    if (cat.includes('SOP') || cat.includes('ADR')) return 'ADR Architecture Governance & Isolation';
-    return 'Engineering Manager Audit Signal';
-  };
-
-  const getSourceTool = () => {
-    if (item.externalReference?.url?.includes('github.com')) return 'GitHub';
-    if (item.externalReference?.url?.includes('atlassian.net') || item.externalReference?.id?.includes('ENG-') || item.externalReference?.id?.includes('PROJ-')) return 'Jira';
-    if (item.category?.toUpperCase().includes('PEOPLE')) return 'Google Calendar';
-    if (item.category?.toUpperCase().includes('SOP')) return 'Latest audit';
-    return 'Latest audit';
-  };
-
-  const getEvaluationRule = () => {
-    const cat = item.category?.toUpperCase() || '';
-    if (cat.includes('DELIVERY') || cat.includes('PR')) return 'Pull request open for more than 24 hours';
-    if (cat.includes('PEOPLE') || cat.includes('1ON1')) return 'Last 1-on-1 more than 14 days ago';
-    if (cat.includes('OKR')) return 'Key result marked at risk';
-    if (cat.includes('SPRINT')) return 'Sprint backlog points exceed remaining capacity';
-    if (cat.includes('SOP') || cat.includes('ADR')) return 'SOP check did not pass';
-    return 'Flagged by the latest audit';
-  };
-
-  const getEvaluatedAgo = () => {
+  const foundAgo = () => {
     const diffMs = Date.now() - new Date(item.createdAt).getTime();
     const mins = Math.floor(diffMs / (60 * 1000));
-    if (mins < 1) return 'Evaluated just now';
-    if (mins < 60) return `Evaluated ${mins}m ago`;
+    if (mins < 1) return 'just now';
+    if (mins < 60) return `${mins}m ago`;
     const hours = Math.floor(mins / 60);
-    if (hours < 24) return `Evaluated ${hours}h ago`;
-    return `Evaluated on ${new Date(item.createdAt).toLocaleDateString()}`;
+    if (hours < 24) return `${hours}h ago`;
+    return `on ${new Date(item.createdAt).toLocaleDateString()}`;
   };
 
   const handleResolveSubmit = async (e) => {
@@ -162,36 +116,12 @@ export function ActionDetailsDrawer({
             </div>
           )}
 
-          {/* Why This Matters */}
-          <div className="ah-drawer-section">
-            <h3 className="ah-drawer-section-title">⚡ Why this matters</h3>
-            <div className="ah-drawer-callout">
-              <p className="ah-callout-text">{getWhyThisMatters()}</p>
-            </div>
-          </div>
-
           <Divider />
 
           {/* Evidence & Tool Signals */}
           <div className="ah-drawer-section">
-            <h3 className="ah-drawer-section-title">🔍 Evidence & Tool Signals</h3>
+            <h3 className="ah-drawer-section-title">🔍 Evidence</h3>
             <div className="ah-evidence-card">
-              <div className="ah-evidence-row">
-                <div className="ah-evidence-cell">
-                  <span className="ah-evidence-label">Primary Signal</span>
-                  <span className="ah-evidence-val">{getSignalName()}</span>
-                </div>
-                <div className="ah-evidence-cell">
-                  <span className="ah-evidence-label">Source Tool</span>
-                  <span className="ah-evidence-val">{getSourceTool()}</span>
-                </div>
-              </div>
-
-              <div className="ah-evidence-rule-box">
-                <span className="ah-rule-label">Evaluation Rule / Policy:</span>
-                <span className="ah-rule-text"><code>{getEvaluationRule()}</code></span>
-              </div>
-
               <div className="ah-evidence-row">
                 <div className="ah-evidence-cell">
                   <span className="ah-evidence-label">Assignee / Owner</span>
@@ -201,8 +131,12 @@ export function ActionDetailsDrawer({
                   </span>
                 </div>
                 <div className="ah-evidence-cell">
-                  <span className="ah-evidence-label">Evaluation Freshness</span>
-                  <span className="ah-evidence-val">⏱ {getEvaluatedAgo()}</span>
+                  <span className="ah-evidence-label">Source</span>
+                  <span className="ah-evidence-val">{source}</span>
+                </div>
+                <div className="ah-evidence-cell">
+                  <span className="ah-evidence-label">First found</span>
+                  <span className="ah-evidence-val">⏱ {foundAgo()}</span>
                 </div>
               </div>
 

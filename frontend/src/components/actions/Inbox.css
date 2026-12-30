@@ -1,0 +1,28 @@
+.inbox { display: flex; flex-direction: column; gap: var(--space-6); max-width: 60rem; }
+.inbox-section { display: flex; flex-direction: column; gap: var(--space-3); }
+.inbox-section > summary, .inbox-card summary { cursor: pointer; color: var(--ah-text-secondary); font-size: var(--font-size-sm); }
+details.inbox-section > .inbox-card { margin-top: var(--space-3); }
+.inbox p { margin: 0; }
+.inbox a { color: var(--ah-primary-text); }
+.inbox-card { display: flex; flex-direction: column; gap: var(--space-3); font-size: var(--font-size-base); overflow-wrap: anywhere; }
+.inbox-card-head { display: flex; align-items: flex-start; gap: var(--space-3); }
+.inbox-card-head .ah-badge { flex-shrink: 0; }
+.inbox-card-head h3 { flex: 1; margin: 0; font-size: var(--font-size-base); }
+.inbox-facts { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-1) var(--space-4); margin: 0; font-size: var(--font-size-sm); }
+.inbox-facts dt, .inbox-muted, .inbox-label { color: var(--ah-text-secondary); }
+.inbox-facts dd { margin: 0; }
+.inbox-muted, .inbox-label, .inbox-linked { font-size: var(--font-size-sm); }
+.inbox-problem { color: var(--ah-warning-text); font-size: var(--font-size-sm); }
+.inbox-proposal { display: flex; flex-direction: column; gap: var(--space-3); }
+.inbox-message-text { padding: var(--space-3); border-left: 3px solid var(--ah-border-medium); background: var(--ah-bg-subtle); white-space: pre-wrap; }
+.inbox-edit { display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--font-size-sm); }
+.inbox-edit select, .inbox-edit textarea {
+  padding: var(--space-2);
+  border: 1px solid var(--ah-border-medium);
+  border-radius: var(--ah-radius-sm);
+  background: var(--ah-bg-surface);
+  color: var(--ah-text-primary);
+  font: inherit;
+}
+.inbox-buttons { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.inbox-linked { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); color: var(--ah-text-secondary); }

@@ -34,7 +34,7 @@ features:
     details: Temporal 4-hour background audit cron, durable Human-in-the-Loop Slack approval queues, cross-platform team auto-discovery, and event-driven cache invalidation.
   - icon: 💻
     title: Copilot Cockpit & Action Hub
-    details: Low-distraction ⌘K Quick Actions Palette, morning Needs Attention strip, Kanban vs Dense Table triage, Floating Bulk Action Bar, and Standalone Admin Portal (/admin).
+    details: Low-distraction ⌘K Quick Actions Palette, an inbox of risks to decide on and action items, and Standalone Admin Portal (/admin).
   - icon: 🔍
     title: Production Hybrid RAG Engine
     details: 100% Python AI Service delegation over REST, HyDE query expansion, HNSW dense + BM25 sparse RRF search, and single-pass markdown generation with formatter bypass.
