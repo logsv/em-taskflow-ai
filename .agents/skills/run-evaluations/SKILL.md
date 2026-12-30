@@ -21,10 +21,12 @@ Unit tests check code. Evaluations check model behaviour. Run the suite that mat
 | Pre-LLM compression, fast-path | `npm run eval:pre-llm` |
 | An agent's answer text (DORA, delivery, sprint, retro, people, SBI) | `node scripts/generate-judge-fixtures.mjs`, then `cd ../services/python-ai-service && uv run pytest tests/test_deepeval_agent_trajectories.py` |
 | Integration agents, their search fields or read tools | `node evaluation/evaluators/integration-options-eval.js` (add `jira`, `github`, `notion`, `calendar` or `slack` for one) |
+| Follow-up questions (`followUp.js`, `buildWithin`) | `npm run eval:follow-ups` (add `follow-up`, `new` or words of a question) |
+| Questions in several steps (`steps.js`) | `npm run eval:steps steps` (without `steps` it also measures the router path) |
 | Risk investigator, its playbooks or record facts | `npm run eval:risks` |
 | Several of the above, or before a release | `npm run evaluate` |
 
-The pre-push hook (`scripts/pre-push-eval.mjs`) runs the quick routing, integration and risk evaluations when the pushed files can change them.
+The pre-push hook (`scripts/pre-push-eval.mjs`) runs the quick routing, integration, follow-up, multi-step and risk evaluations when the pushed files can change them.
 
 ## Reading results
 

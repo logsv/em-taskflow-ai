@@ -128,6 +128,7 @@ This document records the foundational architectural decisions, rationale, and t
   5. The supervisor keeps only each worker's last message, so `<integration>_read` also records its raw output for the request (`AsyncLocalStorage`). `executeAgentQuery` returns these in `toolOutputs`, the evidence for the figure check and the summary agent (ADR-011).
 - **Consequences**: Integration-only questions get live data. The supervisor has 15 handoff tools instead of 10. An unconfigured integration's worker reports the tool's "unavailable" status rather than guessing.
 - **Update (2026-12-27)**: The supervisor is removed. The router already chooses the systems, so `readIntegrations` (`agent/integrationReader.js`) asks each one's agent directly: one model call per system instead of three. The 10 domain agents, which only the supervisor called, are removed too; their tools run through the capability pipeline.
+- **Update (2026-12-30)**: Questions that need one system's result to ask the next run these agents one after the other (ADR-018).
 
 ---
 
@@ -187,6 +188,7 @@ This document records the foundational architectural decisions, rationale, and t
   4. In chat, questions about open work (status, type, priority, due date) are filters on one set of all open tickets. Questions about a person, a topic, a sprint, finished or recently changed work search Jira for their own set. Domain agents still search live.
   5. A set says when it is partial and why. A read that broke off is not kept. A failed read is an error, never an empty set. Without Redis, every call reads live.
   6. Before the app proposes an action on a record, it reads that record live.
+  7. A follow-up ("which of those are overdue?") searches only the records of the last answer (`backend/src/agent/followUp.js`). Each chat answer stores which records it found, not their content. Code writes the reply: how many match, the condition that was applied and the list.
 - **Consequences**: Fewer API calls, the same counts across follow-up questions, and a prompt that does not grow with the number of records. A change made in the last 5 minutes can be missing from an answer, which is why the read time is shown.
 
 ---
@@ -203,3 +205,18 @@ This document records the foundational architectural decisions, rationale, and t
   6. The only outside action is a Slack message through the existing approval workflow, written by code from the risk and the checked cause. It is sent at most once.
   7. The next audit stores whether the risk cleared, next to the decision that was made.
 - **Consequences**: Every risk can be traced to a rule, records and a decision. Chat questions go before investigations in the model queue. A nudge whose sending broke off is stored as unknown, and a person has to look in Slack. Only three kinds of risk are covered.
+
+---
+
+## 📜 ADR-018: Questions in Several Steps Are Planned Once and Run by Code
+- **Status**: Accepted
+- **Context**: "Find the blocked tickets, then check whether their pull requests are stuck" needs the result of one system to ask the next. The router sends such a question to all named systems at the same time, each agent sees the whole question, and nothing connects the records. A supervisor that calls the agents as tools and decides after each reply was removed in ADR-012, and an 8B model is slow and unreliable at choosing the next step and copying ticket keys.
+- **Decision**:
+  1. A rule in `backend/src/agent/steps.js` picks these questions: two or more systems are named, a word links them ("their", "whether", "linked"), and nothing is to be written or analysed. All other questions keep the router.
+  2. One model call splits the question into at most 4 steps, one connected system each. The schema allows only the systems that the question names.
+  3. Code asks those systems' own read-only agents (ADR-012) in that order. It carries the ticket keys between Jira and GitHub, so the model never copies one. A pull request belongs to a ticket when its title or description names the key.
+  4. When a step asks something about all the records ("whether they are stuck", "who opened them"), code reads them without asking the agent, which took such words for a filter.
+  5. A step that fails, or finds no ticket key to go on with, ends the run. The answer names each system that was not checked, and why.
+  6. Whether open pull requests are stuck follows the audit's rules (`backend/src/domain/auditSignals.js`).
+- **Comparison**: `npm run eval:steps` asks both paths the same 16 questions on fixed records. The router path answered 0 correctly. The step path answered all 16, with 2.8 model calls per question and a median of 12 seconds. The prompts and rules were adjusted while measuring on these questions, so expect a lower score on new ones.
+- **Consequences**: The plan does not change after a step, so a question whose next system depends on what was found is not covered. Notion, Calendar and Slack are not linked by keys: their agents get the text of the step before.

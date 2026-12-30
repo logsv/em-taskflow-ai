@@ -208,6 +208,12 @@ export async function composeFinalAnswer({ query, draft, evidence = [], decision
   const listOnly = topics.length === 0 && onlyWorkItems(evidence);
   // Without a usable answer the records are shown as they are; a list draft is the model's own retelling.
   const fallback = listOnly ? renderWorkItems(workItems, true) : draft;
+  if (listOnly && decision.routingPlan?.plan_source === 'follow_up') {
+    // A count and a list, which code has exactly. The model argued with the filter ("none are overdue").
+    record(false, 'follow_up_list');
+    const total = workItems.reduce((n, group) => n + group.total, 0);
+    return `### ${total === 0 ? 'None of those records match' : `${total} of those records match`}\n\n${fallback}`;
+  }
   try {
     // A team report is shown in full above the composed text; the model writes only about the other topic.
     const composeDraft = topics.length === 1 && verbatim.some(isTeamReport) ? topics[0].data.summary : text;

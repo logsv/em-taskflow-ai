@@ -103,13 +103,15 @@ export async function runWithIntegrationEvidence(fn, question = '', within = [])
  * Takes the record IDs out of a tool's output, for the next question; the model never sees them.
  * @returns {string} the output for the model and the answer
  */
-function keepFound(store, output, found, last) {
+function keepFound(store, output, { applied, ...found }, last) {
   if (!store || !canNarrow(found.tool)) return output;
-  const { record_ids: ids, ...data } = JSON.parse(output);
+  const { record_ids: ids, ticket_keys: ticketKeys, ...data } = JSON.parse(output);
   if (NO_DATA.has(data.status)) return output;
   // When none match, the next "those" still means the records asked about.
-  store.focus.push(last && ids?.length === 0 ? last : { ...found, ...(ids ? { ids } : {}) });
-  const outOf = last?.ids && `These are out of the ${last.ids.length} from the last answer.`;
+  store.focus.push(last && !last.note && ids?.length === 0 ? last : { ...found, ...(ids ? { ids } : {}), ...(ticketKeys ? { ticketKeys } : {}) });
+  const outOf = last?.note || (last?.ids && (applied
+    ? `${data.total ?? data.total_count} of the ${last.ids.length} records from the last answer match (${applied}).`
+    : `These are all ${last.ids.length} records from the last answer: no condition was applied.`));
   return JSON.stringify(outOf ? { ...data, note: [data.note, outOf].filter(Boolean).join(' ') } : data);
 }
 
@@ -121,7 +123,7 @@ function shapeOf(tool) {
 const whenFields = (read) => read.when || Object.keys(read.options?.shape || {});
 
 /** Statuses of a read that failed. */
-const NO_DATA = new Set(['UNAVAILABLE', 'FAILED']);
+export const NO_DATA = new Set(['UNAVAILABLE', 'FAILED']);
 
 const isSet = (v) => v !== undefined && v !== null && v !== '';
 
@@ -165,8 +167,9 @@ export function createIntegrationReadTool(integration, loadedTools = []) {
       const given = 'person' in fields ? fitToQuestion(filled, store?.question, integration) : filled;
       const last = store?.within.find((records) => records.integration === integration);
       const byField = keyed.find((r) => whenFields(r).some((k) => k in given));
-      // A follow-up may choose no option at all: "list them again".
-      const within = last && (!byField || byField.options) ? last : null;
+      // A follow-up may choose no option at all ("list them again") or open one record. A step has its
+      // records already: the model sometimes makes up the number of one.
+      const within = last && (last.note || !byField || byField.options) ? last : null;
       const read = within ? reads.find((r) => r.tool === within.tool) : byField || fallback;
       let text;
       if (!read) {
@@ -184,7 +187,7 @@ export function createIntegrationReadTool(integration, loadedTools = []) {
             const target = built.tool ? reads.find((r) => r.tool === built.tool) : read;
             if (!target) throw new Error(`${built.tool} is not available`);
             const out = await loaded.get(target.tool).invoke(built.args);
-            text = keepFound(store, typeof out === 'string' ? out : JSON.stringify(out), { integration, tool: target.tool, args: built.args }, within);
+            text = keepFound(store, typeof out === 'string' ? out : JSON.stringify(out), { integration, tool: target.tool, args: built.args, applied: built.applied }, within);
           }
         } catch (err) {
           recordHandledError(`agent.integrationAgents.${integration}.${read.tool}`, err);

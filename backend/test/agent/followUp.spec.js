@@ -73,13 +73,14 @@ describe('Follow-up questions about the last answer (SCRUM-65)', () => {
       const search = spyOn(jiraClient, 'searchAll').and.resolveTo({ issues: [issue('ENG-2', '2020-01-01')], total: 1, more: false, complete: true });
       const { outputs, focus } = await readWithin(JIRA, createNativeJiraTools(), { overdue: true });
       expect(search.calls.mostRecent().args[0]).toBe('key in (ENG-1, ENG-2) AND duedate < startOfDay() AND statusCategory != Done ORDER BY updated DESC');
-      expect(JSON.parse(outputs[0]).note).toBe('These are out of the 2 from the last answer.');
+      expect(JSON.parse(outputs[0]).note).toBe('1 of the 2 records from the last answer match (overdue: yes).');
       expect(focus[0].ids).toEqual(['ENG-2']);
     });
 
     it('read all of them again when nothing narrows them', async () => {
       const search = spyOn(jiraClient, 'searchAll').and.resolveTo({ issues: [], total: 0, more: false, complete: true });
-      await readWithin(JIRA, createNativeJiraTools(), {});
+      const { outputs } = await readWithin(JIRA, createNativeJiraTools(), {});
+      expect(JSON.parse(outputs[0]).note).toContain('no condition was applied');
       expect(search.calls.mostRecent().args[0]).toBe('key in (ENG-1, ENG-2) ORDER BY updated DESC');
     });
 
@@ -102,6 +103,14 @@ describe('Follow-up questions about the last answer (SCRUM-65)', () => {
       expect(search.calls.mostRecent().args[0]).toBe('is:pr is:merged author:priyas');
       expect(JSON.parse(outputs[0]).total_count).toBe(2);
       expect(focus[0].ids).toEqual(['7', '9']);
+    });
+
+    it('take no "nobody" for pull requests, which always have an author', async () => {
+      const search = spyOn(githubClient, 'searchIssues').and.resolveTo({ total_count: 0, items: [] });
+      const { asks, focus } = await readWithin(GITHUB, createNativeGithubTools(), { person: 'nobody' });
+      expect(asks).toEqual([]);
+      expect(search.calls.mostRecent().args[0]).toBe('is:pr is:open author:priyas');
+      expect(focus).toEqual([GITHUB]);
     });
 
     it('say so when GitHub had too many matches to check', async () => {

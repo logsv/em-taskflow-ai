@@ -4,7 +4,9 @@
 
 For integration-only plans (jira/github/notion/calendar/slack), `integrationReader.js` asks each planned system's own agent directly. These are 5 read-only agents in `integrationAgents.js` (ADR-012): one tool each, `<integration>_read`, which dispatches to an explicit allowlist of that integration's read tools. Never add a write tool to that allowlist; writes go through Temporal approval. Background: `docs/architecture/agents-and-tools.md`, ADR-002.
 
-`riskInvestigator.js` is the one agent that takes several steps (ADR-017). The audit's risk review calls it, chat does not. Its tool is read-only and its playbooks are in `prompts.js`. Changes need `npm run eval:risks`.
+`followUp.js` keeps a follow-up on the records of the last answer (ADR-016); `steps.js` runs questions that need one system's result to ask the next (ADR-018). Both use the same 5 agents, and code carries the records, never the model. Changes need `npm run eval:follow-ups` or `npm run eval:steps`.
+
+`riskInvestigator.js` is the one agent that decides its next read itself (ADR-017). The audit's risk review calls it, chat does not. Its tool is read-only and its playbooks are in `prompts.js`. Changes need `npm run eval:risks`.
 
 ## Pattern every domain tool follows (copy an existing one, e.g. `criticAgent.js`)
 

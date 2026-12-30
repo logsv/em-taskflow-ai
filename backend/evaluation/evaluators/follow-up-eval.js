@@ -93,7 +93,7 @@ const NEW_QUESTIONS = [
   ['tasks', 'Draft SBI feedback for Priya about code reviews', ['sbi']],
   ['openTickets', 'Thanks!', []],
   ['openTickets', 'Open ticket ENG-12', ['jira']],
-  ['blocked', 'Is Priya busy tomorrow?', ['calendar']],
+  ['blocked', 'Is Priya busy tomorrow?', ['people']], // planner rule 8d: schedules of engineers
   ['openPrs', 'What did Priya merge this week?', ['github']],
   ['openPrs', 'What did Alex say about them in Slack?', ['slack']],
   ['blocked', 'Do those match our quarterly OKRs?', ['okr']],

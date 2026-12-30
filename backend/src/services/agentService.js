@@ -25,7 +25,8 @@ import { whichEngineerQuestion } from '../agent/baseAgent.js';
 import { buildTeam } from '../agent/teamReport.js';
 import { understandRequest } from '../agent/understandRequest.js';
 import { followUpPlan, recordsAskedAbout } from '../agent/followUp.js';
-import { DIRECT_ANSWER_PROMPT, EARLIER_ATTACHMENT_PROMPT, followUpContext } from "../agent/prompts.js";
+import { planSteps, runSteps } from '../agent/steps.js';
+import { DIRECT_ANSWER_PROMPT, EARLIER_ATTACHMENT_PROMPT, knownRecordsContext } from "../agent/prompts.js";
 
 const VALID_DOMAINS = new Set(ROUTER_DOMAINS);
 
@@ -258,7 +259,7 @@ export class LangGraphAgentService {
         routingPlan = attachmentPlan(threadFile.filename, "Overview question about the file attached in this chat");
       }
       if (!routingPlan) {
-        routingPlan = (await this.planFollowUp(queryToRun, options)) || (await this.routeQueryPlan(queryToRun, runtime.mode, options));
+        routingPlan = (await this.planFollowUp(queryToRun, options)) || (await planSteps(queryToRun)) || (await this.routeQueryPlan(queryToRun, runtime.mode, options));
       }
       const lowConfidence = !bypassConfidenceCheck && routingPlan.confidence < (routerRuntime.lowConfidenceThreshold ?? 0.45);
       const fileUse = resumed || result || bypassConfidenceCheck ? null : threadAttachmentUse(queryToRun, routingPlan, threadFile, lowConfidence);
@@ -556,13 +557,13 @@ export class LangGraphAgentService {
     // directly.
     if (decision.mcpReady && selectedDomains.length > 0) {
       const threadContext = options.within?.length > 0
-        ? followUpContext(lastQuestionOf(options.messages))
+        ? knownRecordsContext(`the records already found for "${lastQuestionOf(options.messages)}"`)
         : threadContextFor("integration", options.messages, query);
-      const read = (request) => readIntegrations(selectedDomains, request, {
+      const read = (request) => (routingPlan.steps ? runSteps(routingPlan.steps, request, options) : readIntegrations(selectedDomains, request, {
         ...options,
         // Context only, never the thread's messages.
         history: threadContext ? [{ role: "system", content: threadContext }] : [],
-      });
+      }));
       const askUser = (answer) => {
         decision.selectedPath = "clarification";
         decision.needsClarification = true;
@@ -573,7 +574,7 @@ export class LangGraphAgentService {
       const readNothing = ({ toolsUsed, asks }) => toolsUsed.length === 0 && asks.length === 0;
 
       let result = await read(query);
-      if (readNothing(result)) {
+      if (readNothing(result) && !routingPlan.steps) {
         // The agent did not know what to read: work out what the user means, or ask.
         const understood = await understandRequest(query, threadContext);
         if (understood?.clear) {

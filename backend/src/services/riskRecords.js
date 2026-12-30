@@ -6,12 +6,10 @@ import { githubClient } from '../integrations/clients/GitHubClient.js';
 import { jiraClient } from '../integrations/clients/JiraClient.js';
 import { openPullRequest, ticketSignal, jiraIssueUrl } from '../domain/auditSignals.js';
 import { blockedTicketRisk, isDone, sprintRisk, stalledPrRisk, unevenWork } from '../domain/risks.js';
+import { ticketKeys } from '../utils/ticketKeys.js';
 
-const TICKET_KEY = /\b[A-Z][A-Z0-9]+-\d+\b/g;
 const MAX_TEXT = 400;
 const MAX_LISTED = 8;
-
-const ticketKeys = (...texts) => [...new Set(texts.join(' ').match(TICKET_KEY) || [])];
 
 /** Plain text of a Jira description: a string, or Atlassian's document format. */
 function plainText(node) {

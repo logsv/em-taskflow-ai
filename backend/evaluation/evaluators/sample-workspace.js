@@ -145,7 +145,7 @@ const jiraIssue = (t) => ({
 });
 
 const githubItem = (x) => ({
-  number: x.number, title: x.title, state: x.state, html_url: `https://github.com/acme/app/${x.isPr ? 'pull' : 'issues'}/${x.number}`, user: { login: x.author.githubUsername },
+  number: x.number, title: x.title, state: x.state, html_url: `https://github.com/acme/app/${x.isPr ? 'pull' : 'issues'}/${x.number}`, user: { login: x.author.githubUsername }, ...(x.isPr ? { pull_request: {} } : {}),
   repository_url: 'https://api.github.com/repos/acme/app', created_at: new Date(NOW.getTime() - (x.updatedDaysAgo + 2) * DAY).toISOString(), body: '',
 });
 
@@ -166,6 +166,9 @@ export function useSampleWorkspace() {
     return { total_count: items.length, items: items.slice(0, perPage) };
   };
   githubClient.getIssue = async (number) => githubItem(GITHUB_ITEMS.find((x) => x.number === Number(number)));
+  githubClient.getOpenPrStates = async () => new Map(GITHUB_ITEMS.filter((x) => x.isPr && x.state === 'open').map((x) => [x.number, {
+    number: x.number, mergeable: 'MERGEABLE', reviewDecision: { approved: 'APPROVED', changes_requested: 'CHANGES_REQUESTED' }[x.review], reviewRequests: { totalCount: 1 },
+  }]));
   githubClient.getPullRequests = async () => GITHUB_ITEMS.filter((x) => x.isPr && x.state === 'open').map(githubItem);
   notionClient.listOpenTasks = async () => ({
     tasks: NOTION_TASKS.map((t) => ({ title: t.ref, url: `https://notion.so/${encodeURIComponent(t.ref)}`, status: t.status, priority: t.priority, due: t.due, assignee: t.who?.displayName || null, database: 'Team tasks' })),

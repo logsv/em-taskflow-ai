@@ -62,15 +62,28 @@ const NAMES_TASK_TYPE = /\btype\b/i;
 const ASKS_FOR_TICKETS = /\b(?:list|show|find|give|which|what)\b.*\b(?:tickets|issues|bugs|tasks|stories|epics)\b/i;
 const ACTIVE_SPRINT = /^(?:active|current|open|this|ongoing)/i;
 
+/** What a question says about reviews, in GitHub's words. */
+const REVIEW_STATES = [
+  ['changes_requested', /\bneed(?:s|ing)? (?:changes|work)\b|\bchanges (?:were |are )?requested\b|\brequested changes\b/i],
+  ['approved', /(?<!(?:\bnot|n't) (?:\w+ )?)\bapproved\b/i],
+  ['required', /\b(?:waiting|waits?) for (?:a |the )?review\b|\bnot (?:yet )?reviewed\b/i],
+];
+const ASKS_FOR_BLOCKED = /(?<!(?:\bnot|n't) (?:\w+ )?)\bblocked\b/i;
+
 /**
  * Corrects choices the model gets wrong but the question settles. "Open tasks" means all open work, not
  * Jira's type Task, which would leave out stories and bugs without a word. "Show the tickets in the
- * current sprint" is a search, not a sprint report.
+ * current sprint" is a search, not a sprint report. "Open tickets that are blocked" are the blocked ones.
  */
 export function fitToQuestion(options, question, integration) {
   const fitted = { ...options };
+  const text = String(question || '');
+  if (integration === 'github' && fitted.type !== 'issue' && !fitted.review) {
+    const [review] = REVIEW_STATES.find(([, words]) => words.test(text)) || [];
+    if (review) fitted.review = review;
+  }
   if (integration === 'jira') {
-    const text = String(question || '');
+    if (fitted.status === 'open' && ASKS_FOR_BLOCKED.test(text)) fitted.status = 'blocked';
     if (fitted.issue_type === 'Task' && !NAMES_TASK_TYPE.test(text)) delete fitted.issue_type;
     // A report has no filters, so a call that also fills one wants tickets.
     const filters = Object.keys(fitted).some((k) => !['sprint_id', 'current_sprint'].includes(k));
@@ -114,7 +127,8 @@ const github = {
       if (who.ask) return who;
       parts.push(`review-requested:${who.id}`);
     }
-    if (o.person && isNobody(o.person) && !isPr) parts.push('no:assignee');
+    // A pull request always has an author, so "nobody" is no condition there.
+    if (o.person && isNobody(o.person)) parts.push(...(isPr ? [] : ['no:assignee']));
     else if (o.person) {
       const who = await accountOf(o.person, 'github');
       if (who.ask) return who;
@@ -252,9 +266,10 @@ export const SEARCH_OPTIONS = { github, jira, notion, calendar, slack };
 
 /**
  * The records an integration's agent found for the last answer, kept with that answer.
- * @typedef {{ integration: string, tool: string, args: Record<string, any>, ids?: string[] }} FoundRecords
+ * @typedef {{ integration: string, tool: string, args: Record<string, any>, ids?: string[], ticketKeys?: string[], mentions?: string[], note?: string }} FoundRecords
  *   tool, args: the read that found them. ids: all of them, not only the ones listed; left out when the
- *   source had more than were read
+ *   source had more than were read. ticketKeys: the Jira tickets that GitHub items name. Between two
+ *   steps (steps.js), mentions: only items that name these tickets; note: what the reader must know
  */
 
 /** A search for this many keys still fits in a web address. */
@@ -286,17 +301,25 @@ export const canNarrow = (tool) => tool in NARROW;
  * them, and code keeps the search to them.
  * @param {FoundRecords} last
  * @param {Record<string, any>} options as chosen by the model and corrected by fitToQuestion
- * @returns {Promise<{ tool: string, args: Record<string, any> } | { ask: string }>}
+ * @returns {Promise<{ tool: string, args: Record<string, any>, applied: string } | { ask: string }>}
+ *   applied: the conditions in words, so that the reader sees one that was missed
  */
 export async function buildWithin(last, options) {
-  const chosen = { ...options };
+  const { shape, build } = SEARCH_OPTIONS[last.integration];
+  const chosen = Object.fromEntries(Object.entries(options).filter(([k]) => k in shape || k === 'reviewer'));
+  // Between two steps the ticket keys decide. A word like "stuck" is often given as a topic, and matches no title.
+  if (last.note) delete chosen.text;
   // The kind of record is known, and the model sometimes picks the other one.
-  if (last.integration === 'github') chosen.type = /\bis:pr\b/.test(last.args.query) ? 'pull_request' : 'issue';
+  if (last.integration === 'github') {
+    chosen.type = /\bis:pr\b/.test(last.args.query) ? 'pull_request' : 'issue';
+    if (chosen.type === 'pull_request' && isNobody(chosen.person || '')) delete chosen.person;
+  }
   if (last.integration === 'notion') chosen.tasks = true;
-  const next = Object.keys(chosen).length > 0 ? await SEARCH_OPTIONS[last.integration].build(chosen) : { args: null };
+  const next = Object.keys(chosen).length > 0 ? await build(chosen) : { args: null };
   if (next.ask) return next;
   const args = NARROW[last.tool](last, next.args);
   // Listing tasks ignores the topic outside a follow-up, where "todos" is often given as one.
   if (last.integration === 'notion' && chosen.text) args.text = chosen.text;
-  return { tool: last.tool, args: { ...args, ...(last.ids ? { only: last.ids } : {}) } };
+  const applied = Object.entries(chosen).filter(([k]) => !['type', 'tasks'].includes(k)).map(([k, v]) => `${k.replaceAll('_', ' ')}: ${v === true ? 'yes' : v}`).join(', ');
+  return { tool: last.tool, applied, args: { ...args, ...(last.ids ? { only: last.ids } : {}), ...(last.mentions ? { mentions: last.mentions } : {}) } };
 }

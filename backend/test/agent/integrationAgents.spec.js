@@ -300,6 +300,17 @@ describe('Search built from the options an agent picks', () => {
 });
 
 describe('fitToQuestion', () => {
+  it('takes "blocked" and the review state from the question\'s own words', () => {
+    expect(fitToQuestion({ status: 'open' }, 'Show the open tickets that are blocked', 'jira').status).toBe('blocked');
+    expect(fitToQuestion({ status: 'open' }, 'Show the open tickets that are not blocked', 'jira').status).toBe('open');
+    expect(fitToQuestion({ type: 'pull_request' }, 'Which of them need changes?', 'github').review).toBe('changes_requested');
+    expect(fitToQuestion({ type: 'pull_request' }, 'Which are waiting for review?', 'github').review).toBe('required');
+    expect(fitToQuestion({ type: 'pull_request' }, 'Which are approved?', 'github').review).toBe('approved');
+    expect(fitToQuestion({ type: 'pull_request' }, 'Which are not yet approved?', 'github').review).toBeUndefined();
+    expect(fitToQuestion({ type: 'pull_request' }, "Which aren't approved?", 'github').review).toBeUndefined();
+    expect(fitToQuestion({ type: 'issue' }, 'Which issues need changes?', 'github').review).toBeUndefined();
+  });
+
   const jira = (options, question) => fitToQuestion(options, question, 'jira');
 
   it('reads "tasks" as all open work unless the question names the type', () => {
