@@ -231,18 +231,17 @@ export class JiraClient extends BaseIntegrationClient {
 
   /**
    * Open issues matching `filter` (JQL without ORDER BY; '' for all), with the keys Jira has flagged.
-   * `more` is true when Jira holds more matches than were returned; `complete` only when Jira
+   * `more` is true when Jira holds more matches than were returned, `partialReason` says why; `complete` only when Jira
    * showed that these are all of them (it may say neither); `flagsRead` is false when the
    * flags could not be read.
    * @param {string} filter
-   * @param {{ maxResults?: number }} options
    */
-  async searchOpenIssues(filter = '', { maxResults = MAX_RECORDS } = {}) {
+  async searchOpenIssues(filter = '') {
     const open = `${filter ? `(${filter}) AND ` : ''}statusCategory != Done`;
     const [found, flagged] = await Promise.all([
-      this.searchAll(`${open} ORDER BY priority DESC, created DESC`, { limit: maxResults }),
+      this.searchAll(`${open} ORDER BY priority DESC, created DESC`),
       // Sites without the Flagged field reject this query (400): then nothing can be flagged.
-      this.searchAll(`${open} AND Flagged is not EMPTY`, { limit: maxResults })
+      this.searchAll(`${open} AND Flagged is not EMPTY`)
         .catch((err) => {
           recordHandledError('integrations.clients.JiraClient.searchOpenIssues.flagged', err);
           return { issues: [], failed: err.response?.status !== 400 };
@@ -256,6 +255,7 @@ export class JiraClient extends BaseIntegrationClient {
       siteUrl: this.getCredentials().url,
       more: found.more,
       complete: found.complete,
+      ...(found.partialReason ? { partialReason: found.partialReason } : {}),
     };
   }
 

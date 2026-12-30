@@ -73,7 +73,7 @@ export function readNotionTaskRecords() {
   return readRecords('notion', { list: 'open_tasks' }, async () => {
     const { tasks, more, ...read } = await notionClient.listOpenTasks();
     const records = tasks.map((t) => ({
-      ref: t.title, title: t.title, url: t.url || null, status: t.status, done: false, priority: t.priority, assignee: null, due_date: t.due, updated: null, blocked_by: null, database: t.database,
+      ref: t.title, title: t.title, url: t.url || null, status: t.status, done: false, priority: t.priority, assignee: t.assignee || null, due_date: t.due, updated: null, blocked_by: null, database: t.database,
     }));
     return { ...read, records, total: records.length, more, complete: !more };
   });
@@ -92,7 +92,7 @@ export const RecordQuery = z.object({
   status_group: z.enum(['to_do', 'in_progress', 'done']).optional().describe('Jira only'),
   type: z.string().optional().describe('Jira only, e.g. Bug'),
   priority: z.string().optional(),
-  assignee: z.string().optional().describe('Name as the source writes it, or "unassigned"'),
+  assignee: z.string().optional().describe('Name of one person, or "unassigned"'),
   text: z.string().optional().describe('Words in the title'),
   open: z.boolean().optional().describe('true: not done, false: done'),
   blocked: z.boolean().optional().describe('true: waits on another record'),
@@ -111,6 +111,13 @@ const SORTS = {
   priority: (a, b) => urgency(a) - urgency(b),
   updated: (a, b) => (Date.parse(b.updated) || 0) - (Date.parse(a.updated) || 0),
 };
+
+const words = (name) => lower(name).split(/\s+/);
+/** Whether two names can be the same person: "Priya" and "Priya Sharma", but not "Priya Sharma" and "Priya Rao". */
+function sameName(a, b) {
+  const [short, long] = [words(a), words(b)].sort((x, y) => x.length - y.length);
+  return short.every((word) => long.includes(word));
+}
 
 /** The date `offset` days from `now`, in the server's time zone, as sources write due dates. */
 function dayOf(now, offset = 0) {
@@ -133,7 +140,7 @@ export function queryRecords(set, query = {}, now = new Date()) {
     q.status_group && ((r) => r.status_group === q.status_group),
     q.type && ((r) => lower(r.type) === lower(q.type)),
     q.priority && ((r) => lower(r.priority) === lower(q.priority)),
-    q.assignee && ((r) => lower(GROUPS.assignee(r)) === lower(q.assignee)),
+    q.assignee && ((r) => GROUPS.assignee(r).split(', ').some((name) => sameName(name, q.assignee))),
     q.text && ((r) => lower(q.text).split(/\s+/).every((word) => lower(r.title).includes(word))),
     q.open !== undefined && ((r) => r.done !== q.open),
     q.blocked !== undefined && ((r) => Boolean(r.blocked_by) === q.blocked),

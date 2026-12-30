@@ -172,10 +172,13 @@ router.post('/cache/flush', async (req, res) => {
     const { domain, documentFilename, all = false } = req.body || {};
 
     if (all || (!domain && !documentFilename)) {
-      await cacheInvalidator.invalidateAll();
+      const { toolResultsCleared } = await cacheInvalidator.invalidateAll();
       return res.json({
         success: true,
-        message: '✅ Flushed all cache tiers (L1 exact, L2 semantic, Tier 2 MCP tool cache)',
+        message: toolResultsCleared
+          ? '✅ Cleared the saved answers and the kept results of live reads.'
+          : '⚠️ Cleared the saved answers. Redis could not be reached, so kept results of live reads can still be used for up to 5 minutes.',
+        toolResultsCleared,
         flushed: 'all',
         requestId: req.requestId,
       });

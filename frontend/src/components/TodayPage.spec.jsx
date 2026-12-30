@@ -42,6 +42,11 @@ describe('My Day', () => {
     expect(await screen.findByText('No open action items.')).toBeInTheDocument();
   });
 
+  it('says when only part of the tickets could be read', async () => {
+    show({ tickets: { status: 'ok', total: 100, more: true, note: 'Jira stopped answering partway, so some tickets are missing.', items: [{ key: 'E-1', summary: 'Pay', url: null, kind: null, reasons: [] }] } });
+    expect(await screen.findByText('Showing 1 of 100 or more, most urgent first. Jira stopped answering partway, so some tickets are missing.')).toBeInTheDocument();
+  });
+
   it('never links to an address that is not a web page', async () => {
     show({ meetings: { status: 'ok', items: [{ id: 'e', summary: 'Sync', start: '2026-12-22', allDay: true, people: 0, url: 'javascript:alert(1)' }] } });
     expect((await screen.findByText('Sync')).closest('a')).toBeNull();

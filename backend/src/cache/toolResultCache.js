@@ -94,7 +94,28 @@ export async function readToolResult(toolName, source, args) {
   }
 }
 
-/** Test hook: use this client (an ioredis-like object with get/set), or null to disable. */
+/**
+ * Remove every kept result, so the next read is live.
+ * @returns {Promise<boolean>} false when Redis could not be reached or did not finish
+ */
+export async function clearToolResults() {
+  try {
+    const redis = await getClient();
+    if (!redis) return false;
+    let cursor = '0';
+    do {
+      const [next, keys] = await redis.scan(cursor, 'MATCH', `${KEY_PREFIX}*`, 'COUNT', 200);
+      if (keys.length > 0) await redis.del(...keys);
+      cursor = next;
+    } while (cursor !== '0');
+    return true;
+  } catch (err) {
+    recordHandledError('cache.toolResultCache.clear', err);
+    return false;
+  }
+}
+
+/** Test hook: use this client (an ioredis-like object), or null to disable. */
 export function setToolResultCacheClientForTests(testClient) {
   injected = testClient !== undefined;
   client = testClient || null;

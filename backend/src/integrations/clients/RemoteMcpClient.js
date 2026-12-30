@@ -13,7 +13,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { BaseIntegrationClient, PAGE_SIZE } from './BaseIntegrationClient.js';
 import { getRemoteMcpAccess, REMOTE_MCP_SERVERS } from '../../mcp/remoteMcpOAuth.js';
 import { readToolResult, saveToolResult } from '../../cache/toolResultCache.js';
-import { recordHandledError } from '../../core/safe.js';
+import { recordHandledError, swallow } from '../../core/safe.js';
 
 /** The most results notion-search returns. */
 const NOTION_SEARCH_MAX = 50;
@@ -192,7 +192,22 @@ export class RemoteMcpClient extends BaseIntegrationClient {
       if (!Array.isArray(res?.results)) throw new Error('Unexpected Notion MCP query response');
       return { rows: res.results, more: Boolean(res.has_more), next: res.next_cursor };
     });
-    return { title: String(db.title || '').trim(), properties: Object.fromEntries(properties), ...read };
+    return { title: String(db.title || '').trim(), properties: Object.fromEntries(properties), ...read, rows: await this.withUserNames(read.rows) };
+  }
+
+  /** Notion returns people as `user://<id>`: puts their names, or leaves the ID when it cannot be looked up. */
+  async withUserNames(rows) {
+    if (!JSON.stringify(rows).includes('user://')) return rows;
+    const { rows: users } = await this.readAllPages('notionUsers', async ({ cursor }) => {
+      const res = await this.callTool('notion', 'notion-get-users', cursor ? { start_cursor: cursor } : {});
+      return { rows: res?.results || [], more: Boolean(res?.has_more), next: res?.next_cursor };
+    }).catch(swallow('integrations.clients.RemoteMcpClient.notionUsers', { rows: [] }));
+    const names = new Map(users.map((u) => [u.id, u.name]));
+    const named = (value) => {
+      const ids = [...String(typeof value === 'string' ? value : JSON.stringify(value) ?? '').matchAll(/user:\/\/([0-9a-f-]{36})/gi)].map(([, id]) => id);
+      return ids.length > 0 && ids.every((id) => names.has(id)) ? ids.map((id) => names.get(id)).join(', ') : value;
+    };
+    return rows.map((row) => Object.fromEntries(Object.entries(row).map(([key, value]) => [key, named(value)])));
   }
 
   /** @returns {Promise<{ id, url, title, blocks_count, blocks }>} the shape NotionClient.getPageContent returns */

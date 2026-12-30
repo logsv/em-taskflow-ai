@@ -3,6 +3,7 @@ import {
   toolResultKey,
   saveToolResult,
   readToolResult,
+  clearToolResults,
   setToolResultCacheClientForTests,
 } from '../../src/cache/toolResultCache.js';
 import { createDeterministicToolHarness } from '../../src/mcp/baseToolHarness.js';
@@ -55,6 +56,23 @@ describe('toolResultCache (Redis copy of live tool results, ADR-010)', () => {
     expect(entry.data).toEqual({ value: 1 });
     expect(Date.parse(entry.cachedAt)).not.toBeNaN();
     expect(await readToolResult('t', 'jira', { a: 9 })).toBeNull();
+  });
+
+  it('clears the kept results and nothing else', async () => {
+    await saveToolResult('t', 'jira', { a: 1 }, 1);
+    await saveToolResult('record_store', 'notion', {}, 2);
+    redis.entries.set('semcache:1', 'answer');
+    redis.scan = async (cursor, match, pattern) => (cursor === '0' ? ['7', []] : ['0', [...redis.entries.keys()].filter((k) => k.startsWith(pattern.replace('*', '')))]);
+    redis.del = async (...keys) => keys.forEach((k) => redis.entries.delete(k));
+    expect(await clearToolResults()).toBeTrue();
+    expect([...redis.entries.keys()]).toEqual(['semcache:1']);
+  });
+
+  it('says when the results could not be cleared', async () => {
+    redis.scan = async () => { throw new Error('down'); };
+    expect(await clearToolResults()).toBeFalse();
+    setToolResultCacheClientForTests(null);
+    expect(await clearToolResults()).toBeFalse();
   });
 
   it('treats Redis failures as a miss instead of throwing', async () => {

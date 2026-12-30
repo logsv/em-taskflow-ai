@@ -60,9 +60,13 @@ async function pullRequests() {
 
 async function tickets() {
   if (!(await jiraClient.isReadable())) return NOT_CONNECTED;
-  const { issues, flaggedKeys, siteUrl, more } = await jiraClient.searchOpenIssues('assignee = currentUser()', { maxResults: 100 });
+  const { issues, flaggedKeys, flagsRead, siteUrl, more, partialReason } = await jiraClient.searchOpenIssues('assignee = currentUser()');
   const rows = issues.map((issue) => toTicketRow(issue, { flaggedKeys, siteUrl })).sort((x, y) => urgency(x) - urgency(y));
-  return { items: rows.slice(0, SHOWN), total: rows.length, more };
+  const note = [
+    partialReason === 'page_failed' ? 'Jira stopped answering partway, so some tickets are missing.' : null,
+    flagsRead ? null : 'Jira did not say which tickets are flagged, so blocked ones may not be marked.',
+  ].filter(Boolean).join(' ') || null;
+  return { items: rows.slice(0, SHOWN), total: rows.length, more, note };
 }
 
 async function todos() {
