@@ -55,6 +55,17 @@ export const EVERY_TRACKER_PROMPT = `Work items are kept in three systems: Jira 
 
 Reply with JSON only.`;
 
+/** Asked when the last answer listed records and the next message may be about them (agent/followUp.js). */
+export const FOLLOW_UP_PROMPT = `The last answer listed records. Decide whether the new message asks about those same records.
+
+"same_records": true when it narrows, counts, sorts, groups or repeats that list, even without saying "those" ("only the overdue ones", "how many are bugs?", "which are blocked?", "group them by status").
+false when it is a complete question of its own that names what to list ("Show the open tickets", "Which Jira tickets are blocked?", "What is Alex working on?"), when it opens one single record, and when it asks for something other than the list: metrics, meetings, documents, messages, feedback, advice or a written text.
+
+Reply with JSON only.`;
+
+/** Goes to the integration agents with a follow-up, in place of the conversation. */
+export const followUpContext = (lastQuestion) => `The request is about the records already found for "${lastQuestion}". Your tool looks only at those. Always call it: fill only the fields that say which of them are wanted.`;
+
 /** What to look at for each kind of risk. Only the one that fits is sent (agent/riskInvestigator.js). */
 const INVESTIGATION_PLAYBOOKS = {
   stalled_pr: `Playbook: stalled pull request.
@@ -183,6 +194,7 @@ export const PROMPTS = Object.entries({
   "understand-request": UNDERSTAND_REQUEST_PROMPT,
   ...Object.fromEntries(Object.keys(INVESTIGATION_PLAYBOOKS).map((rule) => [`investigate-${rule.replaceAll("_", "-")}`, investigatorPrompt(rule)])),
   "every-tracker": EVERY_TRACKER_PROMPT,
+  "follow-up": FOLLOW_UP_PROMPT,
   "direct-answer": DIRECT_ANSWER_PROMPT,
   "thread-summary": THREAD_SUMMARY_PROMPT,
   "rag-single-pass-synthesis": DOCUMENT_ANSWER_PROMPT,

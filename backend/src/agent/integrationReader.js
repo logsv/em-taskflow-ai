@@ -42,27 +42,29 @@ export function resetIntegrationReader() {
  * Read one or more systems for one request. Each system's agent decides what to read there.
  * @param {string[]} domains integration domains, at least one
  * @param {string} query
- * @param {{ history?: Array<{ role: string, content: string }> }} [options] history: context only
- * @returns {Promise<{ toolsUsed: string[], asks: string[], toolOutputs: string[] }>} asks: what the user
- *   must answer first; a system that was not read is reported as failed in toolOutputs
+ * @param {{ history?: Array<{ role: string, content: string }>, within?: import('./integrationOptions.js').FoundRecords[] }} [options]
+ *   history: context only; within: search only these records of the last answer
+ * @returns {Promise<{ toolsUsed: string[], asks: string[], toolOutputs: string[], focus: import('./integrationOptions.js').FoundRecords[] }>}
+ *   asks: what the user must answer first; a system that was not read is reported as failed in
+ *   toolOutputs; focus: the records that were found
  * @throws the first agent's error when no agent could run
  */
-export async function readIntegrations(domains, query, { history = [], ...options } = {}) {
+export async function readIntegrations(domains, query, { history = [], within = [], ...options } = {}) {
   const { agents } = await initializeIntegrationReader();
   const callbacks = getTracerCallbacks(options);
   const messages = [...history, { role: 'user', content: query }];
   const failures = [];
-  const { outputs, toolsUsed, asks } = await runWithIntegrationEvidence(() => Promise.all(domains.map(async (domain) => {
+  const { outputs, toolsUsed, asks, focus } = await runWithIntegrationEvidence(() => Promise.all(domains.map(async (domain) => {
     try {
       await agents.get(domain)?.invoke({ messages }, { recursionLimit: MAX_AGENT_STEPS, callbacks });
     } catch (err) {
       failures.push(err);
       recordHandledError(`agent.integrationReader.${domain}`, err);
     }
-  })), query);
+  })), query, within);
   // No agent could run (the model is down): report that error, not a problem with the connections.
   if (toolsUsed.length === 0 && failures.length === domains.length) throw failures[0];
   const missing = domains.filter((domain) => !toolsUsed.includes(integrationToolName(domain)))
     .map((service) => JSON.stringify({ status: 'FAILED', service, message: 'This system was not read.' }));
-  return { toolsUsed: [...new Set(toolsUsed)], asks: [...new Set(asks)], toolOutputs: [...outputs, ...missing] };
+  return { toolsUsed: [...new Set(toolsUsed)], asks: [...new Set(asks)], toolOutputs: [...outputs, ...missing], focus };
 }

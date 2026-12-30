@@ -10,12 +10,14 @@
 import { z } from 'zod';
 import identityService from '../services/identityService.js';
 import { whichEngineerQuestion } from './baseAgent.js';
+import { UNASSIGNED } from '../cache/recordStore.js';
 
-const person = z.string().optional().describe('Whose work. Always "me" when the request says I, me or my ("What did I finish?"); otherwise the name as written, if it names one');
+const person = z.string().optional().describe('Whose work. Always "me" when the request says I, me or my ("What did I finish?"); otherwise the name as written, if it names one, or "nobody" for unassigned work');
 const withinDays = z.number().int().positive().optional().describe('Only when the request gives a time span: number of days back, e.g. 7 for the last week');
 const text = z.string().optional().describe('Topic words to look for. Leave out words the other fields already cover');
 
 const isSelf = (name) => /^(me|my|myself|mine|i)$/i.test(name.trim());
+const isNobody = (name) => /^(nobody|no[ -]?one|none|unassigned)$/i.test(name.trim());
 
 /** The account of a named roster member in one tool, or what to ask. Nothing outside the roster is searched. */
 async function accountOf(name, tool) {
@@ -112,7 +114,8 @@ const github = {
       if (who.ask) return who;
       parts.push(`review-requested:${who.id}`);
     }
-    if (o.person) {
+    if (o.person && isNobody(o.person) && !isPr) parts.push('no:assignee');
+    else if (o.person) {
       const who = await accountOf(o.person, 'github');
       if (who.ask) return who;
       parts.push(`${isPr ? 'author' : 'assignee'}:${who.id}`);
@@ -123,7 +126,7 @@ const github = {
     }
     // Topic words only: a qualifier typed as text must not change what is searched.
     if (o.text) parts.push(o.text.replace(/[":]/g, ' ').replace(/\s+/g, ' ').trim());
-    return { args: { query: parts.join(' ') } };
+    return { args: { query: parts.join(' '), full: true } };
   },
 };
 
@@ -156,7 +159,8 @@ const jira = {
     if (o.overdue) parts.push('duedate < startOfDay()', ...(o.status ? [] : [JIRA_STATUS.open]));
     if (o.due_within_days) parts.push('duedate >= startOfDay()', `duedate <= ${o.due_within_days}d`);
     if (o.current_sprint) parts.push('sprint in openSprints()');
-    if (o.person) {
+    if (o.person && isNobody(o.person)) parts.push('assignee is EMPTY');
+    else if (o.person) {
       const who = await accountOf(o.person, 'jira');
       if (who.ask) return who;
       parts.push(`assignee = ${quoted(who.id)}`);
@@ -187,12 +191,14 @@ const notion = {
     tasks: z.boolean().optional().describe('true to list open tasks, issues, tickets or to-dos. Never when the request says page, document, note or database: fill text for those'),
     overdue: z.boolean().optional().describe('true for tasks past their due date'),
     due_within_days: z.number().int().positive().optional().describe('Only for tasks due soon: days ahead, e.g. 7 for due this week'),
-    person: z.string().optional().describe('Only for tasks: whose they are. "me" when the request says I, me or my; otherwise the name as written'),
+    priority: z.enum(['High', 'Medium', 'Low']).optional().describe('Only for tasks: the priority the request names'),
+    person: z.string().optional().describe('Only for tasks: whose they are. "me" when the request says I, me or my; otherwise the name as written, or "nobody" for unassigned tasks'),
   },
   async build(o) {
-    if (o.tasks || o.overdue || o.due_within_days || (o.person && !o.text && !o.within_days)) {
-      const args = { ...(o.overdue ? { overdue: true } : {}), ...(o.due_within_days ? { due_within_days: o.due_within_days } : {}) };
+    if (o.tasks || o.overdue || o.due_within_days || o.priority || (o.person && !o.text && !o.within_days)) {
+      const args = { ...(o.overdue ? { overdue: true } : {}), ...(o.due_within_days ? { due_within_days: o.due_within_days } : {}), ...(o.priority ? { priority: o.priority } : {}) };
       if (!o.person) return { tool: 'notion_list_tasks', args };
+      if (isNobody(o.person)) return { tool: 'notion_list_tasks', args: { ...args, assignee: UNASSIGNED } };
       const who = await accountOf(o.person, 'notion');
       // The user's own tasks are listed even when nothing says which ones those are; the tool says so.
       if (isSelf(o.person)) return { tool: 'notion_list_tasks', args: { ...args, mine: true, ...(who.id ? { assignee: who.id } : {}) } };
@@ -243,3 +249,54 @@ const slack = {
 };
 
 export const SEARCH_OPTIONS = { github, jira, notion, calendar, slack };
+
+/**
+ * The records an integration's agent found for the last answer, kept with that answer.
+ * @typedef {{ integration: string, tool: string, args: Record<string, any>, ids?: string[] }} FoundRecords
+ *   tool, args: the read that found them. ids: all of them, not only the ones listed; left out when the
+ *   source had more than were read
+ */
+
+/** A search for this many keys still fits in a web address. */
+const MAX_KEYS_IN_SEARCH = 200;
+const withoutOrder = (jql) => jql.replace(/\s+ORDER BY .*$/i, '');
+
+/** The parts of a GitHub search by what they decide, so that a new part replaces an old one of its kind. */
+function githubParts(query) {
+  const kind = (part) => (/^is:(?:open|closed|merged)$/.test(part) ? 'state' : /^(?:is|no|[\w-]+):/.test(part) && !part.startsWith('label:') ? part.split(':')[0] : part);
+  return new Map((query.match(/[\w-]+:"[^"]*"|\S+/g) || []).map((part) => [kind(part), part]));
+}
+
+/** How a search is kept to the records of the last answer, per read tool. `next`: the new search, or null for "all of them". */
+const NARROW = {
+  jira_search: ({ args, ids }, next) => {
+    const those = ids?.length <= MAX_KEYS_IN_SEARCH ? `key in (${ids.join(', ')})` : `(${withoutOrder(args.jql)})`;
+    return { jql: `${those}${next ? ` AND ${withoutOrder(next.jql)}` : ''} ORDER BY updated DESC`, max_results: args.max_results, full: true };
+  },
+  // GitHub cannot search for a list of numbers: the old search goes along, and `only` drops the rest.
+  search_issues: ({ args }, next) => ({ query: [...new Map([...githubParts(args.query), ...githubParts(next?.query || '')]).values()].join(' '), full: true }),
+  notion_list_tasks: (_last, next) => next || {},
+};
+
+/** Whether the records this read finds can be asked about again. */
+export const canNarrow = (tool) => tool in NARROW;
+
+/**
+ * The search for a question about the records of the last answer: the chosen options decide which of
+ * them, and code keeps the search to them.
+ * @param {FoundRecords} last
+ * @param {Record<string, any>} options as chosen by the model and corrected by fitToQuestion
+ * @returns {Promise<{ tool: string, args: Record<string, any> } | { ask: string }>}
+ */
+export async function buildWithin(last, options) {
+  const chosen = { ...options };
+  // The kind of record is known, and the model sometimes picks the other one.
+  if (last.integration === 'github') chosen.type = /\bis:pr\b/.test(last.args.query) ? 'pull_request' : 'issue';
+  if (last.integration === 'notion') chosen.tasks = true;
+  const next = Object.keys(chosen).length > 0 ? await SEARCH_OPTIONS[last.integration].build(chosen) : { args: null };
+  if (next.ask) return next;
+  const args = NARROW[last.tool](last, next.args);
+  // Listing tasks ignores the topic outside a follow-up, where "todos" is often given as one.
+  if (last.integration === 'notion' && chosen.text) args.text = chosen.text;
+  return { tool: last.tool, args: { ...args, ...(last.ids ? { only: last.ids } : {}) } };
+}

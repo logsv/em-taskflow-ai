@@ -59,7 +59,7 @@ export function workItemsIn(evidence = []) {
   };
   for (const data of evidence.map(parsed)) {
     if (Array.isArray(data?.issues)) add('Jira', data.issues.filter((i) => i?.key).map(ticket), data);
-    if (Array.isArray(data?.items) && data.source === 'github_live_api') add('GitHub', data.items.filter((i) => i?.number).map(githubItem), { total: data.total_count });
+    if (Array.isArray(data?.items) && data.source === 'github_live_api') add('GitHub', data.items.filter((i) => i?.number).map(githubItem), { total: data.total_count, note: data.note });
     if (Array.isArray(data?.tasks) && data.source === 'notion_live_api') add('Notion', data.tasks.map(notionTask), data);
     if (NOT_READ.has(data?.status) && SYSTEMS[data.service]) groups.set(SYSTEMS[data.service], { system: SYSTEMS[data.service], items: [], total: 0, more: false, notRead: true });
     if (Array.isArray(data?.high_priority_tickets)) add('Jira', data.high_priority_tickets.map(ticket));

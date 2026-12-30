@@ -103,6 +103,9 @@ export class ChatApplicationService {
     const lastMessage = existingMessages[existingMessages.length - 1];
     const pendingRequest = lastMessage?.role === 'assistant' ? lastMessage.metadata?.pendingRequest || null : null;
 
+    // The records the last answer was about, for "which of those are overdue?".
+    const recordFocus = lastMessage?.role === 'assistant' ? lastMessage.metadata?.recordFocus || null : null;
+
     // The last answer in full, for "audit this report". A question back to the user is not a report.
     const lastWasQuestion = lastMessage?.metadata?.needsClarification || String(lastMessage?.metadata?.summaryAgent?.reason || '').startsWith('asked_for_');
     const previousAnswer = lastMessage?.role === 'assistant' && !lastWasQuestion
@@ -120,6 +123,7 @@ export class ChatApplicationService {
       contextMatrix,
       entities: extractedEntities,
       pendingRequest,
+      recordFocus,
       previousAnswer,
       threadAttachment: latestThreadAttachment(existingMessages),
     });

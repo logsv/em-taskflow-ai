@@ -9,18 +9,25 @@ import githubClient from "../integrations/clients/GitHubClient.js";
 import { info, warn, debug } from "../utils/logger.js";
 import { measureMergedPrs } from "../utils/doraMetrics.js";
 
+/** Most results GitHub gives in one page of a search. */
+const MAX_SEARCH_PAGE = 100;
+
 export function createNativeGithubTools() {
   const searchIssuesTool = new DynamicStructuredTool({
     name: "search_issues",
     description: "Search GitHub issues and pull requests. Searches the repository configured in Admin → Settings unless the query names another with repo:owner/name. Example query for open issues: is:issue is:open",
     schema: z.object({
       query: z.string().describe("GitHub search query string, e.g. is:issue is:open (the configured repository is added automatically)"),
+      full: z.boolean().optional().describe("Read up to 100 matches and return the numbers of all of them; 15 are still returned in full"),
+      only: z.array(z.string()).optional().describe("With full: count and return only the items with these numbers"),
     }),
-    func: async ({ query }) => {
+    func: async ({ query, full, only }) => {
       try {
         debug({ module: "githubMCP", action: "search_issues", query }, `Executing search_issues: query="${query}"`);
-        const res = await githubClient.searchIssues(query);
-        const items = res?.items || [];
+        const res = await githubClient.searchIssues(query, full ? { perPage: MAX_SEARCH_PAGE } : {});
+        const found = res?.items || [];
+        const items = only ? found.filter((item) => only.includes(String(item.number))) : found;
+        const total = Number.isFinite(res?.total_count) ? res.total_count : found.length;
         const formatted = items.slice(0, 15).map((item) => ({
           title: item.title,
           number: item.number,
@@ -33,7 +40,10 @@ export function createNativeGithubTools() {
         }));
         // total_count is GitHub's full match count; items holds at most 15 of them.
         return JSON.stringify({
-          total_count: Number.isFinite(res?.total_count) ? res.total_count : formatted.length,
+          total_count: only ? items.length : total,
+          // Only when every match was read: a part of the numbers would pass for all.
+          ...(full && total <= found.length ? { record_ids: items.map((item) => String(item.number)) } : {}),
+          ...(only && total > found.length ? { note: "GitHub has more matches than could be checked, so some may be missing here." } : {}),
           items: formatted,
           source: "github_live_api",
         }, null, 2);

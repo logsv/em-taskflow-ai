@@ -79,10 +79,22 @@ export function readNotionTaskRecords() {
   });
 }
 
+/** Two Notion tasks can have the same title, so their link tells them apart. */
+const idOf = (r) => r.url || r.ref;
+
+/** The set without the records outside `ids`. */
+export function onlyRecords(set, ids) {
+  const wanted = new Set(ids);
+  return { ...set, records: set.records.filter((r) => wanted.has(idOf(r))) };
+}
+
+/** Asks for the records that nobody is assigned to. */
+export const UNASSIGNED = 'unassigned';
+
 const GROUPS = {
   status: (r) => r.status || 'not set',
   priority: (r) => r.priority || 'not set',
-  assignee: (r) => r.assignee || 'unassigned',
+  assignee: (r) => r.assignee || UNASSIGNED,
   database: (r) => r.database || 'not set',
 };
 
@@ -156,6 +168,7 @@ export function queryRecords(set, query = {}, now = new Date()) {
   return {
     found: found.length,
     counts: Object.fromEntries(q.group_by.map((name) => [name, count(GROUPS[name])])),
+    ids: found.map(idOf),
     records: (q.sort_by ? [...found].sort(SORTS[q.sort_by]) : found).slice(0, q.limit),
     read: set.records.length,
     more: set.more,
