@@ -9,6 +9,27 @@ import notionClient from "../integrations/clients/NotionClient.js";
 import { MAX_PAGE, queryRecords, readNotionTaskRecords } from "../cache/recordStore.js";
 import { info, warn, debug } from "../utils/logger.js";
 
+/**
+ * The filter that can be applied to these tasks, and what the reader must know about it. A task
+ * without a due date or assignee cannot match, so leaving it out without a word would look like "none".
+ */
+export function notionTaskFilter(records, { overdue, due_within_days, assignee }, mine) {
+  const query = { ...(overdue ? { overdue } : {}), ...(due_within_days ? { due_within_days } : {}) };
+  const notes = [];
+  const without = (field, name) => {
+    const count = records.filter((r) => !r[field]).length;
+    if (count > 0) notes.push(`${count} of the ${records.length} open tasks have no ${name} and are left out.`);
+  };
+  if (overdue || due_within_days) without("due_date", "due date");
+  if (mine && records.length > 0 && (!assignee || records.every((r) => !r.assignee))) {
+    notes.push("It is not known which of these tasks are yours, so they are not limited to you.");
+  } else if (assignee) {
+    query.assignee = assignee;
+    without("assignee", "assignee");
+  }
+  return { query, note: notes.join(" ") || undefined };
+}
+
 export function createNativeNotionTools() {
   const notionSearchTool = new DynamicStructuredTool({
     name: "notion_search",
@@ -129,19 +150,27 @@ export function createNativeNotionTools() {
   const notionListTasksTool = new DynamicStructuredTool({
     name: "notion_list_tasks",
     description: "List the tasks that are not done in the workspace's Notion task databases.",
-    schema: z.object({}),
-    func: async () => {
+    schema: z.object({
+      overdue: z.boolean().optional(),
+      due_within_days: z.number().int().positive().optional(),
+      assignee: z.string().optional().describe("Name of one person"),
+      mine: z.boolean().optional().describe("The assignee is the user"),
+    }),
+    func: async ({ mine, ...filter }) => {
       try {
-        // Exact counts over every open task, and the most urgent of them (ADR-016).
-        const found = queryRecords(await readNotionTaskRecords(), { group_by: ["status", "priority"], sort_by: "priority", limit: MAX_PAGE });
+        const set = await readNotionTaskRecords();
+        const { query, note } = notionTaskFilter(set.records, filter, mine);
+        // Exact counts over every matching task, and the most urgent of them (ADR-016).
+        const found = queryRecords(set, { ...query, group_by: ["status", "priority"], sort_by: "priority", limit: MAX_PAGE });
         return JSON.stringify({
           total: found.found,
           counted: found.found,
+          note,
           more: found.more,
           partial_reason: found.partialReason,
           counts: found.counts,
           read_at: found.readAt,
-          tasks: found.records.map((r) => ({ title: r.title, status: r.status, priority: r.priority, due: r.due_date, url: r.url, database: r.database })),
+          tasks: found.records.map((r) => ({ title: r.title, status: r.status, priority: r.priority, due: r.due_date, assignee: r.assignee, url: r.url, database: r.database })),
           source: "notion_live_api",
         }, null, 2);
       } catch (err) {

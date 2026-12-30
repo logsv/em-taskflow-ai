@@ -17,7 +17,7 @@ const ticket = (i) => ({
 });
 const githubItem = (i) => ({ ref: `#${i.number}`, url: getDirectOrFormattedGithubUrl(i), title: i.title, status: i.state, priority: null, who: i.user || i.author, due: null });
 
-const notionTask = (i) => ({ ref: i.title, url: i.url, title: i.database, status: i.status, priority: i.priority || null, who: null, due: i.due || null });
+const notionTask = (i) => ({ ref: i.title, url: i.url, title: i.database, status: i.status, priority: i.priority || null, who: i.assignee || null, due: i.due || null });
 
 const NOT_READ = new Set(['UNAVAILABLE', 'FAILED', 'INVALID_INPUT']);
 const SYSTEMS = { jira: 'Jira', github: 'GitHub', notion: 'Notion' };
@@ -41,14 +41,15 @@ export function onlyWorkItems(evidence = []) {
 /**
  * The work items in the tools' results, one group per system (empty when it found none).
  * @param {Array<object|string>} evidence tool runs or raw tool outputs
- * @returns {Array<{ system: string, items: Array<object>, total: number, more: boolean, counts?: object, counted?: number, readAt?: string }>}
+ * @returns {Array<{ system: string, items: Array<object>, total: number, more: boolean, counts?: object, counted?: number, note?: string, readAt?: string }>}
  *   counts: the tool's own counts over all `counted` records it read, of which `items` is a part
  */
 export function workItemsIn(evidence = []) {
   const groups = new Map();
-  const add = (system, items, { total, more = false, counts, counted, partial_reason: partialReason, read_at: readAt } = {}) => {
+  const add = (system, items, { total, more = false, counts, counted, note, partial_reason: partialReason, read_at: readAt } = {}) => {
     // Counts of one read do not cover a second one.
     const group = groups.has(system) ? { ...groups.get(system), counts: undefined } : { system, items: [], total: 0, more: false, counts, counted, partialReason };
+    group.note = [...new Set([group.note, note].filter(Boolean))].join(' ') || undefined;
     const known = new Set(group.items.map((i) => i.url || i.ref));
     group.items.push(...items.filter((i) => i.ref && !known.has(i.url || i.ref)));
     group.total = Math.max(group.total, total || 0, group.items.length);
@@ -71,7 +72,7 @@ export function workItemsIn(evidence = []) {
 const COLUMNS = {
   Jira: [['Ticket', 'Title', 'Status', 'Priority', 'Assignee', 'Due'], (i) => [cell(i.priority || 'not set'), cell(i.who || 'unassigned'), cell(i.due || '—')]],
   GitHub: [['Item', 'Title', 'State', 'Opened by'], (i) => [cell(i.who || 'unknown')]],
-  Notion: [['Task', 'Database', 'Status', 'Priority', 'Due'], (i) => [cell(i.priority || 'not set'), cell(i.due || '—')]],
+  Notion: [['Task', 'Database', 'Status', 'Priority', 'Assignee', 'Due'], (i) => [cell(i.priority || 'not set'), cell(i.who || '—'), cell(i.due || '—')]],
 };
 
 /** Most names a count line lists, so that it does not grow with the number of people or statuses. */
@@ -87,8 +88,9 @@ function countBy({ items, counts }, field, label = (name) => name) {
 }
 
 /** What the reader must know about a read: that it is not whole, and when it was made. */
-function readNotes({ system, counts, counted, more, partialReason, readAt }) {
+function readNotes({ system, counts, counted, more, note, partialReason, readAt }) {
   return [
+    ...(note ? [note] : []),
     ...(counts && more ? [`${partialReason === 'page_failed' ? `${system} stopped answering partway` : `${system} has more than was read`}, so the counts cover only the ${counted} items read.`] : []),
     ...(readAt ? [`Read at ${readAt.slice(11, 16)} UTC, kept for up to 5 minutes.`] : []),
   ].join(' ');
@@ -126,6 +128,7 @@ function totalLines({ system, items, total, counts, counted, more }) {
 export function describeWorkItems(groups) {
   return groups.map((group) => (group.notRead ? [`${group.system}: could not be read. Say so; do not report it as zero.`] : [
     ...totalLines(group),
+    ...(group.note ? [`Say this too: ${group.note}`] : []),
     `${group.system} by status: ${countBy(group, 'status')}.`,
     ...(group.system !== 'GitHub' ? [`${group.system} by priority: ${countBy(group, 'priority')}.`] : []),
     ...(group.system === 'Jira' ? [`${group.system} by assignee: ${countBy(group, 'assignee')}.`] : []),

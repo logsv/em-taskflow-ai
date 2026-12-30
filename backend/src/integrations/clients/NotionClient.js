@@ -17,9 +17,14 @@ const DONE_RE = /^(done|complete[d]?|closed|cancell?ed|resolved|archived|won'?t 
 /** The text of a REST property value. */
 function plainValue(property) {
   const value = property?.[property?.type];
-  if (Array.isArray(value)) return value.map((v) => v.plain_text || v.name || '').join('');
+  // Text comes in pieces of one sentence; people and tags are separate names.
+  if (Array.isArray(value)) return value.map((v) => v.plain_text ?? v.name ?? '').join(['title', 'rich_text'].includes(property.type) ? '' : ', ');
   return value && typeof value === 'object' ? value.name || value.start || null : value ?? null;
 }
+
+const USER_ID = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i;
+/** The names in a person property, or null. An ID that could not be turned into a name tells nobody who it is. */
+const personNames = (value) => (value && !USER_ID.test(value) ? value : null);
 
 /** The rows of one database that are not done, when it has a title and a status. */
 function openTasks({ title: database, properties, rows }) {
@@ -29,9 +34,10 @@ function openTasks({ title: database, properties, rows }) {
   if (!title || !status) return [];
   const priority = named(/^priority$/i);
   const due = named(/^(due|due date|deadline)$/i);
+  const assignee = named(/^(assignees?|assigned to|assign|owner|responsible)$/i) || Object.keys(properties || {}).find((name) => ['people', 'person'].includes(properties[name]));
   return rows.filter((row) => row[title] && !DONE_RE.test(String(row[status] || '').trim())).map((row) => ({
     title: row[title], status: row[status] || null, priority: row[priority] || null,
-    due: row[due] || row[`date:${due}:start`] || null, url: row.url, database,
+    due: row[due] || row[`date:${due}:start`] || null, assignee: personNames(row[assignee]), url: row.url, database,
   }));
 }
 
@@ -263,7 +269,7 @@ export class NotionClient extends BaseIntegrationClient {
    * is left out: nothing in it says which rows are open.
    * The zero-setup search returns at most 50 pages and databases and does not say when it found more,
    * so a task database ranked below them is missed without `more` being set.
-   * @returns {Promise<{ tasks: Array<{ title, status, priority, due, url, database }>, more: boolean, cachedAt?: string, partialReason?: string }>}
+   * @returns {Promise<{ tasks: Array<{ title, status, priority, due, assignee, url, database }>, more: boolean, cachedAt?: string, partialReason?: string }>}
    *   cachedAt: when the oldest Redis copy used was read
    */
   async listOpenTasks() {

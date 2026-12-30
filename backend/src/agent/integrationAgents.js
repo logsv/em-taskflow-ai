@@ -54,7 +54,7 @@ export const INTEGRATION_READ_TOOLS = {
     reads: [
       { tool: 'notion_get_page', when: ['page_id'], use: 'page_id to read one page' },
       { tool: 'notion_query_database', when: ['database_id'], use: 'database_id to query a database' },
-      { tool: 'notion_search', options: SEARCH_OPTIONS.notion, use: 'text to find pages or databases, or tasks to list open tasks' },
+      { tool: 'notion_search', options: SEARCH_OPTIONS.notion, use: 'text to find pages or databases, or tasks with overdue, due_within_days or person to list open tasks' },
       { tool: 'notion_list_tasks', viaOptions: true },
     ],
   },

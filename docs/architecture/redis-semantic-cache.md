@@ -58,4 +58,4 @@ flowchart TD
 
 ### Temporal Event-Driven Invalidation (`cacheInvalidator.js`)
 - Triggered automatically on document mutation, deletion, or settings rotation.
-- Executes `cacheInvalidationWorkflow` to purge stale entries atomically across all tiers.
+- Executes `cacheInvalidationWorkflow` to clear outdated answers. A full flush also removes the kept live results, and Admin says so when Redis could not be reached.

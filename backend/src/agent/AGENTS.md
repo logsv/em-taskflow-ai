@@ -2,7 +2,7 @@
 
 10 domain tools (`dora`, `delivery`, `sbi`, `people`, `sprint`, `retro`, `roadmap`, `okr`, `sop`, `critic`), each in its own `<domain>Agent.js`. The planner in `llmRouter.js` picks domains; the tools run through `src/capabilities/registry.js` and `src/pipeline/`.
 
-For integration-only plans (jira/github/notion/calendar/slack), `integrationReader.js` asks each planned system's own agent directly. These are 5 read-only agents in `integrationAgents.js` (ADR-012): one tool each, `<integration>_read`, which dispatches to an explicit allowlist of that integration's read tools. Never add a write tool to that allowlist; writes go through Temporal approval. Background: `docs/architecture/langgraph-supervisor.md`, ADR-002.
+For integration-only plans (jira/github/notion/calendar/slack), `integrationReader.js` asks each planned system's own agent directly. These are 5 read-only agents in `integrationAgents.js` (ADR-012): one tool each, `<integration>_read`, which dispatches to an explicit allowlist of that integration's read tools. Never add a write tool to that allowlist; writes go through Temporal approval. Background: `docs/architecture/agents-and-tools.md`, ADR-002.
 
 `riskInvestigator.js` is the one agent that takes several steps (ADR-017). The audit's risk review calls it, chat does not. Its tool is read-only and its playbooks are in `prompts.js`. Changes need `npm run eval:risks`.
 

@@ -46,4 +46,4 @@ Assistant responses in the copilot chat automatically parse key decision outcome
 To keep the primary chat viewport clean, technical controls are isolated inside the Developer Settings Modal:
 - **Advanced RAG Mode Toggle**: Switches between standard fast-path inference and deep parent-child hybrid RAG synthesis.
 - **Session & Thread ID Copying**: Diagnostic inspection of active PostgreSQL session UUIDs and thread identifiers.
-- **Cache Flush Shortcuts**: 1-click targeted flushing of L1 exact in-memory, L2 Redis semantic, and Tier 2 tool caches.
+- **Cache Flush Shortcuts**: 1-click targeted flushing of L1 exact in-memory, L2 Redis semantic, and kept live results.

@@ -2,6 +2,7 @@ import express from 'express';
 import supertest from 'supertest';
 import adminRouter from '../../src/routes/admin/index.js';
 import { l1ExactCache } from '../../src/cache/l1ExactCache.js';
+import { setToolResultCacheClientForTests } from '../../src/cache/toolResultCache.js';
 import { cacheInvalidator } from '../../src/cache/cacheInvalidator.js';
 
 describe('Admin Cache Management Endpoints Contract', () => {
@@ -52,6 +53,15 @@ describe('Admin Cache Management Endpoints Contract', () => {
       expect(res.body.success).toBe(true);
       expect(res.body.flushed).toBe('all');
       expect(l1ExactCache.get('test_q1', { domain: 'sprint' })).toBeNull();
+    });
+
+    it('says whether the kept live results were cleared', async () => {
+      const flushAll = async () => (await request.post('/api/admin/cache/flush').send({ all: true }).expect(200)).body;
+      setToolResultCacheClientForTests({ scan: async () => ['0', []] });
+      expect((await flushAll()).message).toContain('kept results of live reads.');
+      setToolResultCacheClientForTests(null);
+      expect(await flushAll()).toEqual(jasmine.objectContaining({ toolResultsCleared: false, message: jasmine.stringContaining('Redis could not be reached') }));
+      setToolResultCacheClientForTests(undefined);
     });
 
     it('should flush targeted domain entries when domain is specified', async () => {

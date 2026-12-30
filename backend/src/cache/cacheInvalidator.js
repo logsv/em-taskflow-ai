@@ -1,28 +1,22 @@
 import { EventEmitter } from 'events';
 import { l1ExactCache } from './l1ExactCache.js';
+import { clearToolResults } from './toolResultCache.js';
 import { info, warn } from '../utils/logger.js';
 
 /**
  * Centralized Event-Driven Cache Invalidator Bus.
- * Coordinates cross-tier invalidation (L1 In-Memory, L2 Redis, Tool Cache)
+ * Coordinates cross-tier invalidation (L1 in-memory, L2 Redis, kept live results)
  * upon data mutations, document ingestion, and admin actions.
  */
 class CacheInvalidator extends EventEmitter {
   constructor() {
     super();
     this.l2Invalidators = new Set();
-    this.toolInvalidators = new Set();
   }
 
   registerL2Invalidator(fn) {
     if (typeof fn === 'function') {
       this.l2Invalidators.add(fn);
-    }
-  }
-
-  registerToolInvalidator(fn) {
-    if (typeof fn === 'function') {
-      this.toolInvalidators.add(fn);
     }
   }
 
@@ -71,6 +65,7 @@ class CacheInvalidator extends EventEmitter {
     return { filename, l1Count: l1Rag + l1Sop, l2Count };
   }
 
+  /** @returns {Promise<{ toolResultsCleared: boolean }>} false: the kept live results may still be used until they expire */
   async invalidateAll() {
     info('🧹 Invalidate all cache tiers requested');
     l1ExactCache.clear();
@@ -83,15 +78,9 @@ class CacheInvalidator extends EventEmitter {
       }
     }
 
-    for (const handler of this.toolInvalidators) {
-      try {
-        await Promise.resolve(handler({ type: 'all' }));
-      } catch (err) {
-        warn(`Tool cache clear-all error: ${err.message}`);
-      }
-    }
-
+    const toolResultsCleared = await clearToolResults();
     this.emit('allInvalidated', { timestamp: Date.now() });
+    return { toolResultsCleared };
   }
 
   /**

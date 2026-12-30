@@ -15,9 +15,11 @@ const person = z.string().optional().describe('Whose work. Always "me" when the 
 const withinDays = z.number().int().positive().optional().describe('Only when the request gives a time span: number of days back, e.g. 7 for the last week');
 const text = z.string().optional().describe('Topic words to look for. Leave out words the other fields already cover');
 
+const isSelf = (name) => /^(me|my|myself|mine|i)$/i.test(name.trim());
+
 /** The account of a named roster member in one tool, or what to ask. Nothing outside the roster is searched. */
 async function accountOf(name, tool) {
-  if (/^(me|my|myself|mine|i)$/i.test(name.trim())) {
+  if (isSelf(name)) {
     const owner = await identityService.getOwnerMember();
     if (!owner) return { ask: 'Your own profile is not in the team roster. Add it in Admin → Team, or name the person.' };
     return account(owner, tool);
@@ -32,6 +34,7 @@ function account(member, tool) {
     github: member.githubUsername,
     jira: member.jiraAccountId || member.jiraEmail || member.email,
     calendar: member.gcalEmail || member.email,
+    notion: member.displayName,
   }[tool];
   return id ? { id } : { ask: `${member.displayName} has no ${tool} account in Admin → Team. Add it there first.` };
 }
@@ -49,7 +52,7 @@ export function withSelf(options, question, integration = 'github') {
     const { person: _author, ...rest } = options;
     return { ...rest, reviewer: 'me' };
   }
-  const isSearch = !options.issue_number && !options.issue_key;
+  const isSearch = !options.issue_number && !options.issue_key && (integration !== 'notion' || options.tasks);
   return isSearch && !options.person && ASKS_ABOUT_SELF.test(String(question || '')) ? { ...options, person: 'me' } : options;
 }
 
@@ -182,9 +185,19 @@ const notion = {
     text,
     within_days: withinDays,
     tasks: z.boolean().optional().describe('true to list open tasks, issues, tickets or to-dos. Never when the request says page, document, note or database: fill text for those'),
+    overdue: z.boolean().optional().describe('true for tasks past their due date'),
+    due_within_days: z.number().int().positive().optional().describe('Only for tasks due soon: days ahead, e.g. 7 for due this week'),
+    person: z.string().optional().describe('Only for tasks: whose they are. "me" when the request says I, me or my; otherwise the name as written'),
   },
   async build(o) {
-    if (o.tasks) return { tool: 'notion_list_tasks', args: {} };
+    if (o.tasks || o.overdue || o.due_within_days || (o.person && !o.text && !o.within_days)) {
+      const args = { ...(o.overdue ? { overdue: true } : {}), ...(o.due_within_days ? { due_within_days: o.due_within_days } : {}) };
+      if (!o.person) return { tool: 'notion_list_tasks', args };
+      const who = await accountOf(o.person, 'notion');
+      // The user's own tasks are listed even when nothing says which ones those are; the tool says so.
+      if (isSelf(o.person)) return { tool: 'notion_list_tasks', args: { ...args, mine: true, ...(who.id ? { assignee: who.id } : {}) } };
+      return who.ask ? who : { tool: 'notion_list_tasks', args: { ...args, assignee: who.id } };
+    }
     if (!o.text && !o.within_days) return { ask: 'Say what to look for in Notion.' };
     return { args: { ...(o.text ? { query: o.text } : {}), ...(o.within_days ? { edited_within_days: o.within_days } : {}) } };
   },
@@ -212,7 +225,7 @@ const calendar = {
   },
   async build(o, now = new Date()) {
     const args = { ...periodRange(o.period, now), max_results: 25 };
-    if (!o.person || /^(me|my|myself|mine|i)$/i.test(o.person.trim())) return { args };
+    if (!o.person || isSelf(o.person)) return { args };
     const who = await accountOf(o.person, 'calendar');
     return who.ask ? who : { args: { ...args, calendarId: who.id } };
   },

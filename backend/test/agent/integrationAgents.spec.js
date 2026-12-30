@@ -278,6 +278,18 @@ describe('Search built from the options an agent picks', () => {
     expect(JSON.parse(await read.invoke({ text: 'onboarding' })).source).toBe('notion_search');
   });
 
+  it('builds the task filters, and lists the user\'s own tasks even without a team profile', async () => {
+    const tasks = fakeTool('notion_list_tasks', { overdue: z.boolean().optional(), assignee: z.string().optional(), mine: z.boolean().optional() });
+    const read = createIntegrationReadTool('notion', [fakeTool('notion_search', { query: z.string() }).tool, tasks.tool]);
+    spyOn(identityService, 'findMemberCandidates').and.resolveTo([{ displayName: 'Priya Sharma' }]);
+    spyOn(identityService, 'getOwnerMember').and.resolveTo(null);
+    const args = async (input) => { return JSON.parse(await read.invoke(input)).args; };
+    expect(await args({ overdue: true })).toEqual({ overdue: true });
+    expect(await args({ tasks: true, person: 'Priya' })).toEqual({ assignee: 'Priya Sharma' });
+    expect(await args({ tasks: true, person: 'me' })).toEqual({ mine: true });
+    expect(JSON.parse(await read.invoke({ text: 'onboarding', person: 'Priya' })).source).toBe('notion_search');
+  });
+
   it('runs releases through the deployment read', async () => {
     const search = fakeTool('search_issues', { query: z.string() });
     const events = fakeTool('get_dora_events', { time_window: z.string() });

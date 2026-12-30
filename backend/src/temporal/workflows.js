@@ -198,7 +198,7 @@ export async function emAutonomousAuditWorkflow(params = {}) {
 
 /**
  * Durable Cache Invalidation Workflow.
- * Executes cross-tier cache invalidation activity across L1 exact, L2 semantic, and Tier 2 tool caches.
+ * Clears cached answers; a full run also clears the kept live results.
  */
 export async function cacheInvalidationWorkflow(params = {}) {
   const result = await activities.invalidateCacheActivity(params);

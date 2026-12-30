@@ -64,6 +64,24 @@ describe('GET /api/v1/today/:source', () => {
     expect(search.calls.allArgs().every(([jql]) => jql.startsWith('(assignee = currentUser()) AND statusCategory != Done'))).toBeTrue();
   });
 
+  it('reads past the first 100 tickets, and says when Jira breaks off or withholds the flags', async () => {
+    spyOn(jiraClient, 'isReadable').and.resolveTo(true);
+    const page = (from, rest) => ({ issues: Array.from({ length: 100 }, (_, n) => ({ key: `E-${from + n}`, fields: { summary: 's', status: { name: 'To Do', statusCategory: { key: 'new' } } } })), ...rest });
+    let second = async () => page(100, { isLast: true });
+    let flags = async () => ({ issues: [], isLast: true });
+    spyOn(jiraClient, 'searchJql').and.callFake(async (jql, { nextPageToken } = {}) => {
+      if (jql.includes('Flagged')) return flags();
+      return nextPageToken ? second() : page(0, { isLast: false, nextPageToken: 'p2', total: 200 });
+    });
+    expect((await get('tickets')).body).toEqual(jasmine.objectContaining({ total: 200, more: false, note: null }));
+    second = async () => { throw new Error('timeout'); };
+    flags = async () => { throw new Error('timeout'); };
+    const { body } = await get('tickets');
+    expect(body).toEqual(jasmine.objectContaining({ total: 100, more: true }));
+    expect(body.note).toContain('some tickets are missing');
+    expect(body.note).toContain('flagged');
+  });
+
   it('says so when GitHub withholds the review states', async () => {
     spyOn(githubClient, 'resolveCredentials').and.resolveTo({ authHeader: 't', owner: 'o', repo: 'r' });
     spyOn(githubClient, 'getPullRequests').and.resolveTo([{ number: 5, title: 'Mine', user: { login: 'priya' }, created_at: '2026-12-20T00:00:00Z' }]);

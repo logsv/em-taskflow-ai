@@ -74,7 +74,8 @@ function sectionNote(source, data) {
     return <>From <ExternalLink url={data.page.url}>{data.page.title}</ExternalLink>{edited}.</>;
   }
   if (source === 'tickets' && (data.more || data.total > data.items.length)) {
-    return `Showing ${data.items.length} of ${data.total}${data.more ? ' or more' : ''}, most urgent first.`;
+    const shown = `Showing ${data.items.length} of ${data.total}${data.more ? ' or more' : ''}, most urgent first.`;
+    return data.note ? `${shown} ${data.note}` : shown;
   }
   if (source === 'actions' && data.total > data.items.length) return `Showing the ${data.items.length} most severe of ${data.total}.`;
   return data.note || null;

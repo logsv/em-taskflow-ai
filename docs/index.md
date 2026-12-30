@@ -40,7 +40,7 @@ features:
     details: 100% Python AI Service delegation over REST, HyDE query expansion, HNSW dense + BM25 sparse RRF search, and single-pass markdown generation with formatter bypass.
   - icon: ⚡
     title: 5-Tier Production Caching Suite
-    details: Sub-2ms Tier 0 L1 exact LRU cache, Tier 1 L2 Redis vector semantic cache with Dual-Gate anti-hallucination verification, Tier 2 MCP tool hash cache, and adaptive TTLs.
+    details: Sub-2ms Tier 0 L1 exact LRU cache, Tier 1 L2 Redis vector semantic cache with Dual-Gate anti-hallucination verification, 5-minute copies of live results, and adaptive TTLs.
   - icon: 🔌
     title: Multi-Source MCP Integrations
     details: Native Jira OAuth 2.0 PKCE, Notion REST API, GitHub PAT/OAuth with repo scoping, Slack Web API, and Google Calendar tool harnesses with circuit breakers.
