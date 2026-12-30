@@ -334,15 +334,6 @@
         }
       }
     },
-    "/api/v1/actions/batch": {
-      "post": {
-        "tags": ["Action Hub & Autonomous Audit"],
-        "summary": "Batch Update Action Items",
-        "responses": {
-          "200": { "description": "Action items updated in batch" }
-        }
-      }
-    },
     "/api/v1/rag/upload": {
       "post": {
         "tags": ["RAG & Documents"],

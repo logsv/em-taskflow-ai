@@ -43,7 +43,7 @@ flowchart TD
     DEDUP --> DB
 
     subgraph Triage ["5. Interactive Action Hub (/actions) & Slack"]
-        HUB["EM Action Hub Cockpit<br/>• Needs Attention morning strip<br/>• Kanban Board & Linear-style Dense Table<br/>• 1-Click Slack Reminders & Nudges"]
+        HUB["EM Action Hub Cockpit<br/>• Inbox: risks to decide on and open action items<br/>• 1-Click Slack Reminders & Nudges"]
     end
 
     DB --> HUB

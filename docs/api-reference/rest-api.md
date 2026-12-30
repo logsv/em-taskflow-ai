@@ -37,7 +37,6 @@ Open [`http://localhost:4000/api/v1/docs`](http://localhost:4000/api/v1/docs) in
 - **`GET /api/v1/actions`**: Lists action items filtered by `status`, `category`, and `severity`.
 - **`GET /api/v1/actions/summary`**: Aggregated health metrics, pending actions, and overall Engineering Health Score ($20 \le \text{Score} \le 100$).
 - **`PATCH /api/v1/actions/:id`**: Updates action status (`IN_PROGRESS`, `COMPLETED`, `DISMISSED`) with resolution notes and resolver name.
-- **`POST /api/v1/actions/batch`**: Bulk status transitions and multi-item operations.
 - **`POST /api/v1/actions/audit/trigger`**: Triggers immediate on-demand autonomous audit harvest.
 - **`POST /api/v1/actions/slack/dispatch`**: Dispatches executive briefing to Slack in Consolidated or Threaded format.
 - **`POST /api/v1/actions/:id/nudge`**: Dispatches targeted Slack DM to assigned engineer with PR/Jira deep links.

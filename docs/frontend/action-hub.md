@@ -1,53 +1,45 @@
 # 📋 Interactive EM Action Hub (`/actions`)
 
-The **EM Action Hub** serves as the central command cockpit for Engineering Managers to triage blockers, enforce review SLAs, review 1-on-1 cadences, and manage team actions.
+The Action Hub shows what waits for the engineering manager: risks with their evidence and a drafted message, and open action items. It is not a ticket board. Tickets stay in Jira and Notion.
 
 ---
 
-## 📊 Executive Summary Strip
+## 📊 Summary
 
-Mounted at the top of the Action Hub, the Executive Summary provides 4 high-impact decision metric cards:
-1. **Needs Attention**: Total count of critical blockers and stalled workflows.
-2. **Overdue SLAs**: Pull requests $>24\text{h}$, 1-on-1s $>14\text{d}$, and blocked Jira tickets $>3\text{d}$.
-3. **Engineering Health Score**: Composite score ($20 \le \text{Score} \le 100$) with a slide-out Health Score Breakdown Drawer detailing all positive and negative penalty triggers.
-4. **Autonomous Audit Status**: Live status of the 4-hour background cron with a 1-click **"🚀 Run Audit Now"** trigger button.
+Four cards at the top: messages **waiting for your decision**, **open action items**, the **engineering health** score of the last audit (click it for the breakdown), and how often the audit runs. A figure that was not read shows as `n/a`. **Run Audit** starts an audit now.
 
 ---
 
-## 🚨 Morning "Needs Attention" Triage Strip
+## 📥 Inbox
 
-A dedicated high-urgency section spotlighting items requiring immediate morning attention:
-- Visual SLA countdown badges (*"Waiting 38h (>24h SLA)"*).
-- 1-Click Primary CTAs: **"⏳ In Progress"**, **"✅ Done"**, and **"💬 Nudge on Slack"**.
+| Section | What it holds |
+| :--- | :--- |
+| Waiting for your decision | Open risks with a drafted Slack message that nobody has answered yet |
+| Other open risks | Risks you already decided on, and risks without a message yet |
+| Action items | Every open action item |
+| History | Risks that cleared, and action items that are done, dismissed or snoozed |
 
----
+An action item about the same pull request or ticket as an open risk is shown with that risk, so each problem appears once. A list that could not be read says so and never looks empty.
 
-## 🗂️ Segmented Workspace: Kanban vs. Dense Table
+Each risk shows its rule, its figures, when they were read, the cause, and links to the records behind it. "Cause not found" and "Could not be checked" are stated as such. How risks are found and investigated: [risk review](../autonomous-jobs/autonomous-audit-engine.md#risk-review).
 
-Operators can toggle instantly between two visual triage paradigms:
+### Deciding on a message
 
-### 1. Kanban Board Mode (`viewMode: 'kanban'`)
-- 3 interactive swimlanes:
-  - 🟡 **Pending Triage** (`column-pending`)
-  - 🔵 **In Progress** (`column-in-progress`)
-  - 🟢 **Resolved / Completed** (`column-completed`)
-- Scannable action cards with severity pills (`CRITICAL`, `WARNING`, `INFO`), category badges, and external tool origin tags (GitHub, Jira, GCal, Notion).
+The channel and the final text are always visible. **Edit** changes both.
 
-### 2. Dense Table Mode (`viewMode: 'table'`)
-- High-density Linear/Jira-style table optimized for rapid scanning.
-- Multi-select checkboxes for batch triage.
-- Floating **Bulk Action Bar** (`BulkActionBar.jsx`):
-  - **"⏳ In Progress (N)"**
-  - **"✅ Mark Done (N)"**
-  - **"💬 Share Selected to Slack"**
-  - **"🚫 Dismiss (N)"**
-  - **"✕ Clear Selection"** (`Esc`)
+| You choose | What happens |
+| :--- | :--- |
+| Send | The record is read live once more, then the message goes to Slack. If the problem is already gone, nothing is sent |
+| Dismiss, send nothing | Nothing is sent, and the risk stays open |
+| Nothing, for 24 hours | The proposal expires and nothing is sent |
+
+The card then shows the result: sent, not sent, no longer needed, expired, or unknown when Slack did not confirm. A message is sent at most once. If the decision could not be delivered, the card says why. See [approval workflows](../autonomous-jobs/durable-hitl-workflows.md).
 
 ---
 
 ## 🔍 Action Details Drawer (`ActionDetailsDrawer.jsx`)
 
-Clicking any card or table row opens a slide-out drawer providing deep context:
+**Details** on an action item opens a drawer. There you can also set a due date, snooze the item, or send a reminder on Slack:
 - **Impact Rationale**: Clear explanation of why this item matters to team velocity.
 - **Deterministic Diagnostic Signals**: Exact API metrics (e.g. `PR #89 waiting 36.4h`, `Deploy Frequency 0.2/day`).
 - **Policy Rule Attribution**: Direct link to the governing SOP or ADR rule.

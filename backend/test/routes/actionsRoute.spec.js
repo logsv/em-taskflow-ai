@@ -256,6 +256,16 @@ describe('EM Action Hub & Audit REST API Routes', () => {
     });
   });
 
+  it('GET /api/actions reports a failed read as an error, not as an empty list', async () => {
+    const kept = databaseService.inMemoryActionItems;
+    databaseService.inMemoryActionItems = [];
+    spyOn(databaseService, 'ensureInitialized').and.rejectWith(new Error('database down'));
+    const res = await request.get('/api/actions');
+    databaseService.inMemoryActionItems = kept;
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    expect(res.body.items).toBeUndefined();
+  });
+
   describe('Slack Dispatch & Nudge Endpoints (/api/actions/slack/* & /:id/nudge)', () => {
     it('GET /api/actions/slack/channels should list accessible channels', async () => {
       const res = await request.get('/api/actions/slack/channels');
@@ -306,40 +316,6 @@ describe('EM Action Hub & Audit REST API Routes', () => {
 
       expect(res.status).toBe(404);
       expect(res.body.success).toBe(false);
-    });
-
-    it('POST /api/actions/batch should update status of multiple action items', async () => {
-      const res = await request
-        .post('/api/actions/batch')
-        .send({
-          actionIds: ['act_test_pr_42', 'act_test_1on1_sarah'],
-          operation: 'status_update',
-          status: 'COMPLETED',
-          resolutionNotes: 'Batch completed during sprint sync',
-        });
-
-      expect(res.status).toBe(200);
-      expect(res.body.success).toBe(true);
-      expect(res.body.updatedCount).toBe(2);
-    });
-
-    it('POST /api/actions/batch should refuse to dismiss without a reason (400 VALIDATION)', async () => {
-      const res = await request
-        .post('/api/actions/batch')
-        .send({ actionIds: ['act_test_pr_42'], status: 'DISMISSED' });
-
-      expect(res.status).toBe(400);
-      expect(res.body.code).toBe('VALIDATION');
-    });
-
-    it('POST /api/actions/batch should dismiss with a reason and store it', async () => {
-      const res = await request
-        .post('/api/actions/batch')
-        .send({ actionIds: ['act_test_pr_42', 'act_test_1on1_sarah'], status: 'DISMISSED', dismissedReason: 'Handled in planning' });
-
-      expect(res.status).toBe(200);
-      expect(res.body.updatedCount).toBe(2);
-      expect(res.body.items.every((i) => i.dismissedReason === 'Handled in planning')).toBe(true);
     });
   });
 

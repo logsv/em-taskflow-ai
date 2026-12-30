@@ -2,40 +2,15 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Card } from '../ui';
 import './ExecutiveSummary.css';
 
-/**
- * Redesigned Decision-Oriented Executive Summary (4 KPI Cards)
- */
+/** What waits for the manager, and the health score of the last audit. Counts are null until they are read. */
 export function ExecutiveSummary({
   summary,
-  actionItems = [],
+  waitingCount,
+  openItems,
   sopData,
-  onSelectSeverityFilter,
-  onSelectStatusFilter,
-  activeSeverityFilter,
-  activeStatusFilter,
 }) {
   const [showHealthPopover, setShowHealthPopover] = useState(false);
   const popoverRef = useRef(null);
-
-  const criticalPending = summary?.summary?.criticalPending ?? 0;
-  const warningPending = summary?.summary?.warningPending ?? 0;
-  const needsAttentionCount = criticalPending + warningPending;
-
-  // Determine overdue count based on real items in actionItems
-  const overdueCount = actionItems.filter(
-    (i) =>
-      i.status === 'PENDING' &&
-      (i.severity === 'CRITICAL' ||
-        i.title?.toLowerCase().includes('overdue') ||
-        i.title?.toLowerCase().includes('stalled'))
-  ).length;
-
-  // Derive oldest age note
-  const oldestCritical = actionItems.find((i) => i.severity === 'CRITICAL' && i.status === 'PENDING');
-  let oldestNote = 'Review & 1-on-1 SLAs';
-  if (oldestCritical) {
-    oldestNote = 'Past the 24h target';
-  }
 
   const healthScore = summary?.healthScore ?? null;
   const m = summary?.metrics || {};
@@ -43,6 +18,7 @@ export function ExecutiveSummary({
   const healthSeverity = healthScore === null ? 'info' : healthScore >= 85 ? 'success' : healthScore >= 65 ? 'warning' : 'critical';
   // One failed check out of four is not "0% compliant": show how many were checked and passed.
   const checkedRules = (sopData?.rules || []).filter((r) => r.status !== 'NOT_CHECKED');
+  const severe = (severity) => openItems.filter((i) => i.severity === severity).length;
   const sopNote = checkedRules.length
     ? `${checkedRules.filter((r) => r.status === 'PASS').length} of ${checkedRules.length} checked passed`
     : 'not checked';
@@ -61,53 +37,23 @@ export function ExecutiveSummary({
 
   return (
     <section className="ah-summary-grid" aria-label="Executive Summary Metrics">
-      {/* 1. Needs Attention Card */}
-      <Card
-        interactive
-        severity={criticalPending > 0 ? 'critical' : 'warning'}
-        selected={activeSeverityFilter === 'CRITICAL' || activeStatusFilter === 'PENDING'}
-        onClick={() => {
-          if (onSelectSeverityFilter) {
-            onSelectSeverityFilter(activeSeverityFilter === 'CRITICAL' ? 'ALL' : 'CRITICAL');
-          }
-        }}
-        className="ah-summary-card"
-        title="Click to filter actions needing attention"
-      >
+      <Card severity={waitingCount ? 'critical' : 'info'} className="ah-summary-card">
         <div className="ah-summary-card-header">
-          <span className="ah-summary-card-label">Needs Attention</span>
-          <span className="ah-summary-card-icon" aria-hidden="true">🚨</span>
+          <span className="ah-summary-card-label">Waiting for your decision</span>
         </div>
-        <div className="ah-summary-card-val">{needsAttentionCount}</div>
-        <div className="ah-summary-card-sub">
-          <strong className="text-critical">{criticalPending} critical</strong> · {warningPending} warnings
-        </div>
+        <div className="ah-summary-card-val">{fmt(waitingCount)}</div>
+        <div className="ah-summary-card-sub">Risks with a message to approve</div>
       </Card>
 
-      {/* 2. Overdue Items Card */}
-      <Card
-        interactive
-        severity="warning"
-        selected={activeSeverityFilter === 'WARNING'}
-        onClick={() => {
-          if (onSelectSeverityFilter) {
-            onSelectSeverityFilter(activeSeverityFilter === 'WARNING' ? 'ALL' : 'WARNING');
-          }
-        }}
-        className="ah-summary-card"
-        title="Click to filter warning & overdue items"
-      >
+      <Card severity="warning" className="ah-summary-card">
         <div className="ah-summary-card-header">
-          <span className="ah-summary-card-label">Overdue</span>
-          <span className="ah-summary-card-icon" aria-hidden="true">⏱️</span>
+          <span className="ah-summary-card-label">Open action items</span>
         </div>
-        <div className="ah-summary-card-val">{overdueCount}</div>
-        <div className="ah-summary-card-sub">
-          <span>{oldestNote}</span>
-        </div>
+        <div className="ah-summary-card-val">{fmt(openItems?.length)}</div>
+        <div className="ah-summary-card-sub">{openItems && `${severe('CRITICAL')} critical, ${severe('WARNING')} warnings`}</div>
       </Card>
 
-      {/* 3. Engineering Health Card (with breakdown popover) */}
+      {/* Engineering Health Card (with breakdown popover) */}
       <div className="ah-health-card-wrapper" ref={popoverRef}>
         <Card
           interactive
@@ -170,7 +116,7 @@ export function ExecutiveSummary({
         )}
       </div>
 
-      {/* 4. Automation & Cron Card */}
+      {/* Automation & Cron Card */}
       <Card
         severity="info"
         className="ah-summary-card"

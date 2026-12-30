@@ -431,7 +431,11 @@ export class AuditRepository {
 
       const res = await this.pool.query(query, values);
       return res.rows.map(mapActionItemRow);
-    } catch (_e) { recordHandledError('db.postgres.listActionItems', _e); }
+    } catch (err) {
+      // Nothing kept in memory either: a failed read must not look like "no action items".
+      if (this.inMemoryActionItems.length === 0) throw err;
+      recordHandledError('db.postgres.listActionItems', err);
+    }
 
     let items = [...this.inMemoryActionItems];
     if (status && status !== 'ALL') items = items.filter((i) => i.status === status);

@@ -10,6 +10,13 @@ const PR = {
   suggestedAction: 'Open the PR and check what blocks it: conflicts, failing checks or a missing review.',
   externalReference: { source: 'github', id: '#131', url: 'https://github.com/o/r/pull/131' },
 };
+const RISK = {
+  id: 7, rule: 'stalled_pr', ruleTitle: 'Stalled pull request', ruleText: 'Open for more than 24 hours', recordId: '#140', title: 'Retry uploads',
+  recordUrl: 'https://github.com/o/r/pull/140', ownerName: 'Alex', description: 'Open for 40 hours: it has no reviewer.', readAt: '2026-12-29T08:00:00Z', checkedAt: '2026-12-29T08:00:00Z',
+  outcome: 'STILL_OPEN', clearedAt: null, workflowId: 'risk-nudge-7', channel: '#team', decision: null,
+  finding: { causeFound: true, cause: 'No reviewer was asked', records: [{ id: '#140', url: 'https://github.com/o/r/pull/140' }], unread: [], nextStep: 'Ask Sam for a review' },
+  draftMessage: '*Stalled:* <https://github.com/o/r/pull/140|#140> needs a &lt;review&gt;',
+};
 const SOP = {
   complianceScore: 0, totalRules: 2, checkedRules: 1,
   rules: [
@@ -20,39 +27,45 @@ const SOP = {
 
 let writes;
 let failWrites;
+let risks; // null: the read fails
+let items;
+let onAnswer; // what the workflow stores after a decision
 
 beforeEach(() => {
   writes = [];
   failWrites = null;
+  risks = [];
+  items = [PR];
+  onAnswer = null;
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init = {}) => {
     const reply = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
     if (init.method) {
       writes.push({ url: String(url), method: init.method, body: JSON.parse(init.body) });
-      return failWrites ? reply({ error: failWrites }, 400) : reply({ success: true });
+      if (failWrites) return reply({ error: failWrites }, 400);
+      if (onAnswer) risks = risks.map((r) => ({ ...r, ...onAnswer }));
+      return reply({ success: true });
     }
     if (url.includes('/actions/summary')) return reply({ healthScore: 90, summary: {}, metrics: {} });
+    if (url.includes('/admin/risks')) return risks ? reply({ risks }) : reply({ error: 'database down' }, 500);
     if (url.includes('/audit-runs')) return reply({ runs: [] });
     if (url.includes('/sop/compliance')) return reply(SOP);
     if (url.includes('/team/owner')) return reply({ owner: { id: 'mem_1', displayName: 'Priya' } });
     if (url.includes('/admin/team')) return reply({ members: [] });
-    if (url.includes('/slack/channels')) return reply({ channels: [] });
-    return reply({ items: [PR] });
+    if (url.includes('/slack/channels')) return reply({ channels: [{ id: 'C1', name: 'other' }] });
+    return items ? reply({ items, summary: { total: items.length } }) : reply({ error: 'database down' }, 500);
   });
 });
 afterEach(() => vi.restoreAllMocks());
 
 const renderHub = async () => {
   render(<ActionHubPage onBackToChat={() => {}} onOpenAdmin={() => {}} />);
-  await screen.findByRole('button', { name: `Inspect action details: ${PR.title}` });
+  await screen.findByRole('button', { name: `Details: ${PR.title}` });
 };
 const openDrawer = () => {
-  fireEvent.click(screen.getByRole('button', { name: `Inspect action details: ${PR.title}` }));
+  fireEvent.click(screen.getByRole('button', { name: `Details: ${PR.title}` }));
   return within(screen.getByRole('dialog', { name: PR.title }));
 };
-const startBulkDismiss = () => {
-  fireEvent.click(screen.getByRole('checkbox', { name: `Select action ${PR.title}` }));
-  fireEvent.click(within(screen.getByRole('toolbar')).getByRole('button', { name: 'Dismiss' }));
-};
+const riskCard = async () => within(await screen.findByRole('article', { name: 'Stalled pull request: Retry uploads' }));
 
 describe('ActionHubPage', () => {
   it('keeps the tab bar from shrinking (it collapsed to 1px)', () => {
@@ -84,36 +97,77 @@ describe('ActionHubPage', () => {
     expect(drawer.getByRole('textbox').value).toBe('Merged');
   });
 
-  it('asks for one reason before a bulk dismiss and sends it', async () => {
+  it('asks for a reason before an item is dismissed, and keeps it when saving fails', async () => {
+    failWrites = 'Not allowed';
     await renderHub();
-    startBulkDismiss();
-    expect(writes).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: `Dismiss: ${PR.title}` }));
     const confirm = screen.getByRole('button', { name: 'Confirm Dismiss' });
     expect(confirm).toBeDisabled();
     fireEvent.change(screen.getByLabelText(/Reason for dismissing/), { target: { value: 'Handled in planning' } });
     fireEvent.click(confirm);
-    await waitFor(() => expect(screen.queryByRole('toolbar')).toBeNull());
-    expect(writes[0].url).toContain('/actions/batch');
-    expect(writes[0].body).toMatchObject({ actionIds: ['act_pr_131'], status: 'DISMISSED', dismissedReason: 'Handled in planning' });
-  });
-
-  it('shows the error and keeps the selection when a bulk change fails', async () => {
-    failWrites = 'Not allowed';
-    await renderHub();
-    startBulkDismiss();
-    fireEvent.change(screen.getByLabelText(/Reason for dismissing/), { target: { value: 'Handled' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm Dismiss' }));
     expect((await screen.findByRole('alert')).textContent).toBe('Not allowed');
-    expect(screen.getByRole('toolbar')).toBeInTheDocument();
+    expect(writes).toEqual([{ url: expect.stringContaining('/actions/act_pr_131'), method: 'PATCH', body: { status: 'DISMISSED', dismissedReason: 'Handled in planning' } }]);
   });
 
-  it('opens a stalled PR instead of pinging its author', async () => {
-    const open = vi.spyOn(window, 'open').mockReturnValue(null);
-    await renderHub();
-    expect(screen.queryByText(/Ping @/)).toBeNull();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Open PR' })[0]);
-    expect(open).toHaveBeenCalledWith(PR.externalReference.url, '_blank', 'noopener,noreferrer');
-    expect(writes).toHaveLength(0);
+  it('shows a waiting risk with its evidence, and the message as Slack will show it', async () => {
+    risks = [RISK];
+    render(<ActionHubPage />);
+    const card = await riskCard();
+    for (const text of ['Open for 40 hours: it has no reviewer.', 'Open for more than 24 hours', 'No reviewer was asked', 'Ask Sam for a review', 'Message to #team']) {
+      expect(card.getByText(text)).toBeInTheDocument();
+    }
+    expect(card.getByText(/needs a <review>/)).toBeInTheDocument();
+    expect(card.getAllByRole('link', { name: '#140' })[0]).toHaveAttribute('href', RISK.recordUrl);
+  });
+
+  it('sends the edited text to the chosen channel once, and shows the result', async () => {
+    risks = [RISK];
+    onAnswer = { decision: 'EDITED', decidedBy: 'Priya', nudgeStatus: 'SENT', channel: '#other', sentMessage: 'Please review', decidedAt: '2026-12-29T09:00:00Z' };
+    render(<ActionHubPage />);
+    const card = await riskCard();
+    fireEvent.click(card.getByRole('button', { name: 'Edit' }));
+    await waitFor(() => expect(card.getByRole('option', { name: '#other' })).toBeInTheDocument());
+    fireEvent.change(card.getByLabelText('Channel'), { target: { value: '#other' } });
+    fireEvent.change(card.getByLabelText('Text'), { target: { value: 'Please review' } });
+    const send = card.getByRole('button', { name: 'Send to #other' });
+    fireEvent.click(send);
+    fireEvent.click(send);
+    expect(await screen.findByText(/Edited and approved by Priya. Sent to #other./)).toBeInTheDocument();
+    expect(writes).toEqual([{ url: expect.stringContaining('/slack-post/approve'), method: 'POST', body: { workflowId: 'risk-nudge-7', approver: 'Priya', modifiedMessage: 'Please review', targetChannel: '#other' } }]);
+    expect(screen.queryByRole('button', { name: /Send to #/ })).toBeNull();
+  });
+
+  it('dismisses a proposal without sending anything', async () => {
+    risks = [RISK];
+    onAnswer = { decision: 'REJECTED', decidedBy: 'Priya', nudgeStatus: 'NOT_SENT', decidedAt: '2026-12-29T09:00:00Z' };
+    render(<ActionHubPage />);
+    fireEvent.click((await riskCard()).getByRole('button', { name: 'Dismiss, send nothing' }));
+    expect(await screen.findByText(/Dismissed by Priya. Nothing was sent./)).toBeInTheDocument();
+    expect(writes[0].url).toContain('/slack-post/reject');
+  });
+
+  it('says why a decision was not delivered, and lets the manager try again', async () => {
+    risks = [RISK];
+    failWrites = 'Temporal is not running, so your decision was not delivered and nothing was sent.';
+    render(<ActionHubPage />);
+    const card = await riskCard();
+    fireEvent.click(card.getByRole('button', { name: 'Send to #team' }));
+    expect((await card.findByRole('alert')).textContent).toBe(failWrites);
+    expect(card.getByRole('button', { name: 'Send to #team' })).toBeEnabled();
+  });
+
+  it('never shows a failed read as an empty inbox', async () => {
+    risks = null;
+    items = null;
+    render(<ActionHubPage />);
+    expect(await screen.findAllByText(/This list could not be read/)).toHaveLength(2);
+    expect(screen.queryByText('Nothing waits for your decision.')).toBeNull();
+    expect(screen.queryByText('No open action items.')).toBeNull();
+    risks = [];
+    items = [];
+    fireEvent.click(screen.getAllByRole('button', { name: 'Try again' })[0]);
+    expect(await screen.findByText('Nothing waits for your decision.')).toBeInTheDocument();
+    expect(await screen.findByText('No open action items.')).toBeInTheDocument();
   });
 
   it('shows unchecked SOP rules as "Not checked", not as warnings', async () => {

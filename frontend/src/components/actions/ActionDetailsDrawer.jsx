@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Badge, Button, IconButton, Divider } from '../ui';
 import ActionLifecycleControls from './ActionLifecycleControls.jsx';
-import { ageNote, hasAssignee } from './primaryAction.js';
+import { ageNote, hasAssignee } from './assignee.js';
 import './ActionDetailsDrawer.css';
 
 /**

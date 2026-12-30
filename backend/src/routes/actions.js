@@ -384,46 +384,4 @@ router.post('/:id/nudge', async (req, res) => {
   }
 });
 
-// POST /api/actions/batch - Batch update statuses or batch Slack operations
-router.post('/batch', async (req, res) => {
-  try {
-    const {
-      actionIds = [], operation = 'status_update', status = 'COMPLETED', resolutionNotes = null,
-      completedBy = 'Engineering Manager', dismissedReason, snoozedUntil,
-    } = req.body || {};
-
-    if (!Array.isArray(actionIds) || actionIds.length === 0) {
-      return res.status(400).json({ success: false, error: 'actionIds array is required' });
-    }
-    if (operation !== 'status_update') {
-      throw new AppError('VALIDATION', `Unsupported batch operation: ${operation}`);
-    }
-
-    // Same lifecycle rules as PATCH /:id: dismissing needs a reason, snoozing a future time.
-    const patch = validateActionItemUpdate({
-      status,
-      resolutionNotes: resolutionNotes || `Batch updated to ${status}`,
-      ...(status === 'COMPLETED' ? { completedBy } : {}),
-      ...(dismissedReason !== undefined ? { dismissedReason } : {}),
-      ...(snoozedUntil !== undefined ? { snoozedUntil } : {}),
-    });
-
-    const updatedItems = [];
-    for (const id of actionIds) {
-      const item = await databaseService.updateActionItem(id, patch);
-      if (item) updatedItems.push(item);
-    }
-
-    res.json({
-      success: true,
-      operation,
-      updatedCount: updatedItems.length,
-      items: updatedItems,
-      message: `✅ Batch updated ${updatedItems.length} action items to ${status}`,
-    });
-  } catch (err) {
-    return sendError(req, res, err, 'actions.js');
-  }
-});
-
 export default router;

@@ -32,9 +32,12 @@ export class RiskRepository {
     return this.queryRisks('SELECT * FROM em_risks WHERE cleared_at IS NULL ORDER BY id');
   }
 
-  /** Newest first, cleared ones included. */
-  async listRisks({ limit = 50 } = {}) {
-    return this.queryRisks('SELECT * FROM em_risks ORDER BY id DESC LIMIT $1', [limit]);
+  /** Every open risk and the last cleared ones, newest first. */
+  async listRisks({ clearedLimit = 50 } = {}) {
+    return this.queryRisks(`
+      SELECT * FROM em_risks
+      WHERE cleared_at IS NULL OR id IN (SELECT id FROM em_risks WHERE cleared_at IS NOT NULL ORDER BY cleared_at DESC LIMIT $1)
+      ORDER BY id DESC`, [clearedLimit]);
   }
 
   /** @param {'CLEARED'|'NOT_CHECKED'} outcome NOT_CHECKED leaves the risk open */

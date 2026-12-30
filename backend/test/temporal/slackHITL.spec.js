@@ -1,3 +1,4 @@
+import { WorkflowNotFoundError } from '@temporalio/client';
 import settingsService from '../../src/services/settingsService.js';
 import express from 'express';
 import supertest from 'supertest';
@@ -5,6 +6,7 @@ import axios from 'axios';
 import { postSlackMessageActivity } from '../../src/temporal/activities.js';
 import {
   startSlackPostHITLWorkflow,
+  setTemporalClientForTests,
   signalSlackPostApproval,
 } from '../../src/temporal/client.js';
 import adminRoutes from '../../src/routes/admin/index.js';
@@ -87,6 +89,18 @@ describe('Temporal Human-in-the-Loop (HITL) Slack Post Specs', () => {
     });
   });
 
+  let signals;
+  let signalError;
+  beforeEach(() => {
+    signals = [];
+    signalError = null;
+    setTemporalClientForTests({ workflow: {
+      getHandle: (id) => ({ signal: async (name, payload) => { if (signalError) throw signalError; signals.push([id, name, payload]); } }),
+      start: async (_type, { workflowId }) => ({ workflowId, firstExecutionRunId: 'run-1' }),
+    } });
+  });
+  afterEach(() => setTemporalClientForTests(null));
+
   describe('2. Temporal Client HITL Methods', () => {
     it('startSlackPostHITLWorkflow should return a PENDING_HUMAN_APPROVAL handle', async () => {
       const res = await startSlackPostHITLWorkflow({
@@ -101,30 +115,16 @@ describe('Temporal Human-in-the-Loop (HITL) Slack Post Specs', () => {
       expect(res.message).toBe('Draft Retrospective Plan');
     });
 
-    it('signalSlackPostApproval should dispatch approval signal', async () => {
-      const workflowId = `slack-post-hitl-${Date.now()}`;
-      const res = await signalSlackPostApproval(workflowId, {
-        approved: true,
-        approver: 'Sarah Chen (EM)',
-        targetChannel: '#announcements',
-      });
-
-      expect(res.workflowId).toBe(workflowId);
-      expect(res.signalSent).toBe(true);
-      expect(res.approved).toBe(true);
+    it('delivers an approval with the edited text and channel', async () => {
+      const res = await signalSlackPostApproval('risk-nudge-1', { approved: true, approver: 'Sarah Chen (EM)', modifiedMessage: 'Hi', targetChannel: '#announcements' });
+      expect(res).toEqual({ workflowId: 'risk-nudge-1', signalSent: true, approved: true });
+      expect(signals).toEqual([['risk-nudge-1', 'approveSlackPost', { approver: 'Sarah Chen (EM)', modifiedMessage: 'Hi', targetChannel: '#announcements' }]]);
     });
 
-    it('signalSlackPostApproval should dispatch rejection signal', async () => {
-      const workflowId = `slack-post-hitl-${Date.now()}`;
-      const res = await signalSlackPostApproval(workflowId, {
-        approved: false,
-        approver: 'Alex Williams',
-        reason: 'Action items need further refinement',
-      });
-
-      expect(res.workflowId).toBe(workflowId);
-      expect(res.signalSent).toBe(true);
-      expect(res.approved).toBe(false);
+    it('delivers a rejection', async () => {
+      const res = await signalSlackPostApproval('risk-nudge-1', { approved: false, approver: 'Alex Williams', reason: 'Not now' });
+      expect(res).toEqual({ workflowId: 'risk-nudge-1', signalSent: true, approved: false });
+      expect(signals).toEqual([['risk-nudge-1', 'rejectSlackPost', { rejectedBy: 'Alex Williams', reason: 'Not now' }]]);
     });
   });
 
@@ -180,6 +180,18 @@ describe('Temporal Human-in-the-Loop (HITL) Slack Post Specs', () => {
       expect(res.body.success).toBe(true);
       expect(res.body.approved).toBe(false);
       expect(res.body.reason).toBe('Needs discussion first');
+    });
+
+    it('never reports a decision as delivered when it was not', async () => {
+      const approve = () => request.post('/api/admin/temporal/slack-post/approve').send({ workflowId: 'risk-nudge-1' });
+      signalError = new WorkflowNotFoundError('workflow execution already completed', 'risk-nudge-1', undefined);
+      expect((await approve()).status).toBe(409);
+      signalError = new Error('deadline exceeded');
+      expect((await approve()).body).toEqual(jasmine.objectContaining({ code: 'DEPENDENCY_UNAVAILABLE', error: jasmine.stringContaining('not known') }));
+      setTemporalClientForTests(null);
+      const offline = await approve();
+      expect(offline.status).toBe(503);
+      expect(offline.body.success).toBeUndefined();
     });
 
     it('GET /api/admin/temporal/slack-post/status should validate workflowId', async () => {

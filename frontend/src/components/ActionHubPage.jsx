@@ -1,11 +1,10 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import ActionHubHeader from './actions/ActionHubHeader.jsx';
 import ExecutiveSummary from './actions/ExecutiveSummary.jsx';
-import NeedsAttentionSection from './actions/NeedsAttentionSection.jsx';
-import ActionWorkspaceControls from './actions/ActionWorkspaceControls.jsx';
-import ActionCard from './actions/ActionCard.jsx';
+import Inbox from './actions/Inbox.jsx';
+import { buildInbox, isOpenItem } from './actions/inbox.js';
+import { useInbox } from './actions/useInbox.js';
 import ActionDetailsDrawer from './actions/ActionDetailsDrawer.jsx';
-import BulkActionBar from './actions/BulkActionBar.jsx';
 import WeeklyBriefModal from './actions/WeeklyBriefModal.jsx';
 import { waitForAudit } from './actions/waitForAudit.js';
 import { Button } from './ui';
@@ -40,10 +39,9 @@ export function auditAreas(run) {
 }
 
 export default function ActionHubPage({ onBackToChat, onOpenAdmin, onOpenPerson }) {
-  const [activeTab, setActiveTab] = useState('actions'); // 'actions' | 'sop' | 'people' | 'performance' | 'history'
-  const [viewMode, setViewMode] = useState('kanban'); // 'kanban' | 'table' | 'grid'
-  
-  const [actionItems, setActionItems] = useState([]);
+  const [activeTab, setActiveTab] = useState('inbox'); // 'inbox' | 'sop' | 'people' | 'performance' | 'history'
+  const inbox = useInbox();
+  const { reload: reloadInbox } = inbox;
   const [summary, setSummary] = useState(null);
   const [auditRuns, setAuditRuns] = useState([]);
   const [sopData, setSopData] = useState(null);
@@ -51,18 +49,9 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin, onOpenPerson 
   const [slackChannels, setSlackChannels] = useState([]);
   const [ownerName, setOwnerName] = useState('');
   
-  const [isLoading, setIsLoading] = useState(true);
   const [isAuditing, setIsAuditing] = useState(false);
   const [auditMessage, setAuditMessage] = useState('');
-  const [showHealthScorePopover, setShowHealthScorePopover] = useState(false);
   const [showWeeklyBrief, setShowWeeklyBrief] = useState(false);
-
-  // Filters & Search
-  const [statusFilter, setStatusFilter] = useState('ALL');
-  const [categoryFilter, setCategoryFilter] = useState('ALL');
-  const [severityFilter, setSeverityFilter] = useState('ALL');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedActionIds, setSelectedActionIds] = useState([]);
 
   // Modals & Drawers
   const [inspectingItem, setInspectingItem] = useState(null);
@@ -86,9 +75,7 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin, onOpenPerson 
 
   const fetchActionData = useCallback(async () => {
     try {
-      setIsLoading(true);
-      const [actionsRes, summaryRes, runsRes, sopRes, teamRes, channelsRes] = await Promise.all([
-        fetch(apiUrl(`/actions?status=${statusFilter}&category=${categoryFilter}&severity=${severityFilter}`)),
+      const [summaryRes, runsRes, sopRes, teamRes, channelsRes] = await Promise.all([
         fetch(apiUrl('/actions/summary')),
         fetch(apiUrl('/actions/audit-runs?limit=10')),
         fetch(apiUrl('/actions/sop/compliance')),
@@ -96,10 +83,6 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin, onOpenPerson 
         fetch(apiUrl('/actions/slack/channels')),
       ]);
 
-      if (actionsRes.ok) {
-        const data = await actionsRes.json();
-        setActionItems(data.items || []);
-      }
       if (summaryRes.ok) {
         const data = await summaryRes.json();
         setSummary(data);
@@ -122,10 +105,9 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin, onOpenPerson 
       }
     } catch (err) {
       logger.error('Failed to fetch EM Action Hub data', { error: err.message });
-    } finally {
-      setIsLoading(false);
     }
-  }, [statusFilter, categoryFilter, severityFilter]);
+  }, []);
+  const reloadAll = () => Promise.all([fetchActionData(), reloadInbox()]);
 
   useEffect(() => {
     fetchActionData();
@@ -152,8 +134,8 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin, onOpenPerson 
       const data = await res.json();
       if (res.ok) {
         await waitForAudit(data.workflowId);
-        await fetchActionData();
-        setAuditMessage('✅ Audit finished. The figures are up to date.');
+        await reloadAll();
+        setAuditMessage('✅ Audit finished. New risks appear here once their cause has been looked into.');
       } else {
         setAuditMessage(`⚠️ Audit error: ${data.error || 'Unknown error'}`);
       }
@@ -180,7 +162,7 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin, onOpenPerson 
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) return { error: data.error || `Update failed (${res.status})` };
-      await fetchActionData();
+      await reloadAll();
       return { data };
     } catch (err) {
       logger.error('Failed to update action items', { error: err.message });
@@ -195,7 +177,7 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin, onOpenPerson 
     return error || null;
   };
 
-  // Status transitions. Completing and dismissing ask for notes first; `ids` marks a bulk change.
+  // Status transitions. Completing and dismissing ask for notes first.
   const askForNotes = (target, targetStatus) => {
     setResolvingItem({ ...target, targetStatus });
     setResolutionNotes('');
@@ -217,9 +199,7 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin, onOpenPerson 
     setIsSavingResolution(true);
     setResolutionError('');
     let error;
-    if (resolvingItem.ids) {
-      error = await updateSelected(resolvingItem.targetStatus, { dismissedReason: notes });
-    } else if (resolvingItem.targetStatus === 'DISMISSED') {
+    if (resolvingItem.targetStatus === 'DISMISSED') {
       // The backend requires a reason to dismiss (it no longer counts against the health score).
       ({ error } = await sendUpdate(`/actions/${resolvingItem.id}`, 'PATCH', { status: 'DISMISSED', dismissedReason: notes }));
     } else {
@@ -242,31 +222,6 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin, onOpenPerson 
     if (error) return error;
     if (data.item) setInspectingItem((cur) => (cur && cur.id === item.id ? { ...cur, ...data.item } : cur));
     return null;
-  };
-
-  // Bulk status update. Returns an error message, or null on success.
-  const updateSelected = async (status, extra = {}) => {
-    const { error } = await sendUpdate('/actions/batch', 'POST', {
-      actionIds: selectedActionIds,
-      operation: 'status_update',
-      status,
-      resolutionNotes: `Batch marked as ${status}`,
-      completedBy,
-      ...extra,
-    });
-    if (error) return error;
-    setSelectedActionIds([]);
-    return null;
-  };
-
-  const handleBatchUpdate = async (status) => {
-    if (selectedActionIds.length === 0) return;
-    if (status === 'DISMISSED') {
-      askForNotes({ ids: selectedActionIds, title: `${selectedActionIds.length} selected item(s)` }, status);
-      return;
-    }
-    const error = await updateSelected(status);
-    if (error) showMessage(`⚠️ ${error}`);
   };
 
   // Slack Dispatch Execution
@@ -333,37 +288,15 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin, onOpenPerson 
     }
   };
 
-  // Filtered action items list
-  const filteredActions = useMemo(() => {
-    return actionItems.filter((item) => {
-      if (statusFilter !== 'ALL' && item.status !== statusFilter) return false;
-      if (categoryFilter !== 'ALL' && item.category !== categoryFilter) return false;
-      if (severityFilter !== 'ALL' && item.severity !== severityFilter) return false;
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const matchTitle = item.title?.toLowerCase().includes(q);
-        const matchDesc = item.description?.toLowerCase().includes(q);
-        const matchAssignee = item.assigneeName?.toLowerCase().includes(q);
-        const matchCategory = item.category?.toLowerCase().includes(q);
-        if (!matchTitle && !matchDesc && !matchAssignee && !matchCategory) return false;
-      }
-      return true;
-    });
-  }, [actionItems, statusFilter, categoryFilter, severityFilter, searchQuery]);
+  const nudge = (item) => {
+    setNudgingItem(item);
+    setNudgeCustomNote(`Hi ${item.assigneeName || 'team'}, please look into: ${item.title}`);
+  };
 
-  // Kanban columns partitioning
-  const kanbanColumns = useMemo(() => {
-    return {
-      pending: filteredActions.filter((a) => a.status === 'PENDING'),
-      in_progress: filteredActions.filter((a) => a.status === 'IN_PROGRESS'),
-      // Snoozed items sit with the set-aside ones until they wake back to PENDING.
-      completed: filteredActions.filter((a) => ['COMPLETED', 'DISMISSED', 'SNOOZED'].includes(a.status)),
-    };
-  }, [filteredActions]);
-
+  const waitingCount = inbox.risks.status === 'ok' ? buildInbox(inbox.risks.items, []).waiting.length : null;
+  const openItems = inbox.items.status === 'ok' ? inbox.items.items.filter(isOpenItem) : null;
   const healthScore = summary?.healthScore ?? null;
   const metrics = summary?.metrics || null;
-  const healthTierClass = healthScore === null ? '' : healthScore >= 85 ? 'health-good' : healthScore >= 65 ? 'health-warn' : 'health-danger';
 
   return (
     <div className="action-hub-page">
@@ -388,28 +321,19 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin, onOpenPerson 
       {/* 2. DECISION-ORIENTED EXECUTIVE SUMMARY */}
       <ExecutiveSummary
         summary={summary}
-        actionItems={actionItems}
+        waitingCount={waitingCount}
+        openItems={openItems}
         sopData={sopData}
-        onSelectSeverityFilter={(sev) => {
-          setSeverityFilter(sev);
-          setActiveTab('actions');
-        }}
-        onSelectStatusFilter={(st) => {
-          setStatusFilter(st);
-          setActiveTab('actions');
-        }}
-        activeSeverityFilter={severityFilter}
-        activeStatusFilter={statusFilter}
       />
 
       {/* 3. TABS NAVIGATION */}
       <nav className="action-hub-tabs">
         <button
           type="button"
-          className={`tab-btn ${activeTab === 'actions' ? 'active' : ''}`}
-          onClick={() => setActiveTab('actions')}
+          className={`tab-btn ${activeTab === 'inbox' ? 'active' : ''}`}
+          onClick={() => setActiveTab('inbox')}
         >
-          📋 Action Items & Triage ({actionItems.length})
+          📥 Inbox{waitingCount ? ` (${waitingCount} waiting)` : ''}
         </button>
         <button
           type="button"
@@ -441,293 +365,18 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin, onOpenPerson 
         </button>
       </nav>
 
-      {/* TAB 1: ACTION ITEMS & TRIAGE */}
-      {activeTab === 'actions' && (
-        <div className="actions-tab-container">
-          {/* Top Priority Needs Attention Experience */}
-          <NeedsAttentionSection
-            actionItems={actionItems}
-            onInspect={(item) => setInspectingItem(item)}
-            onUpdateStatus={handleUpdateStatus}
-            onNudge={(item) => {
-              setNudgingItem(item);
-              setNudgeCustomNote(`Hi ${item.assigneeName || 'team'}, please look into: ${item.title}`);
-            }}
-            onViewAll={() => {
-              setStatusFilter('PENDING');
-              setSeverityFilter('ALL');
-            }}
-          />
-
-          {/* Controls Bar: Search, Filters Popover, Active Chips, View Switcher */}
-          <ActionWorkspaceControls
-            searchQuery={searchQuery}
-            onSearchChange={setSearchQuery}
-            statusFilter={statusFilter}
-            onStatusFilterChange={setStatusFilter}
-            categoryFilter={categoryFilter}
-            onCategoryFilterChange={setCategoryFilter}
-            severityFilter={severityFilter}
-            onSeverityFilterChange={setSeverityFilter}
-            onResetFilters={() => {
-              setSearchQuery('');
-              setStatusFilter('ALL');
-              setCategoryFilter('ALL');
-              setSeverityFilter('ALL');
-            }}
-            viewMode={viewMode}
-            onViewModeChange={setViewMode}
-          />
-
-          {/* Floating Bulk Action Bar (when items selected) */}
-          <BulkActionBar
-            selectedCount={selectedActionIds.length}
-            onUpdateStatus={handleBatchUpdate}
-            onShareSlack={() => {
-              setSlackCustomNote(`Bulk Action Update: ${selectedActionIds.length} items addressed by EM.`);
-              setShowSlackModal(true);
-            }}
-            onClear={() => setSelectedActionIds([])}
-          />
-
-          {/* Loading Indicator */}
-          {isLoading && (
-            <div className="loading-state">
-              <span className="spinner-large"></span>
-              <p>Syncing action items across tools...</p>
-            </div>
-          )}
-
-          {/* Empty State */}
-          {!isLoading && filteredActions.length === 0 && (
-            <div className="empty-state">
-              <span className="empty-icon">🔍</span>
-              <h3>No action items to show</h3>
-              <p>Nothing matches the current filters. Reset them to see every item.</p>
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={() => {
-                  setStatusFilter('ALL');
-                  setCategoryFilter('ALL');
-                  setSeverityFilter('ALL');
-                  setSearchQuery('');
-                }}
-              >
-                Reset All Filters
-              </button>
-            </div>
-          )}
-
-          {/* 1. KANBAN BOARD VIEW */}
-          {!isLoading && filteredActions.length > 0 && viewMode === 'kanban' && (
-            <div className="kanban-board-container">
-              {/* Column 1: Pending Triage */}
-              <div className="kanban-column column-pending">
-                <div className="column-header">
-                  <div className="col-title-left">
-                    <span className="col-dot dot-pending"></span>
-                    <h3>Pending Triage</h3>
-                  </div>
-                  <span className="col-count-badge">{kanbanColumns.pending.length}</span>
-                </div>
-                <div className="kanban-cards-stack">
-                  {kanbanColumns.pending.map((item) => (
-                    <ActionCard
-                      key={item.id}
-                      item={item}
-                      onInspect={() => setInspectingItem(item)}
-                      onUpdateStatus={handleUpdateStatus}
-                      onNudge={() => {
-                        setNudgingItem(item);
-                        setNudgeCustomNote(`Hi ${item.assigneeName || 'team'}, please look into: ${item.title}`);
-                      }}
-                      isSelected={selectedActionIds.includes(item.id)}
-                      onToggleSelect={(id) =>
-                        setSelectedActionIds((prev) =>
-                          prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-                        )
-                      }
-                    />
-                  ))}
-                  {kanbanColumns.pending.length === 0 && (
-                    <div className="kanban-empty-slot">No pending items</div>
-                  )}
-                </div>
-              </div>
-
-              {/* Column 2: In Progress */}
-              <div className="kanban-column column-in-progress">
-                <div className="column-header">
-                  <div className="col-title-left">
-                    <span className="col-dot dot-in-progress"></span>
-                    <h3>In Progress</h3>
-                  </div>
-                  <span className="col-count-badge">{kanbanColumns.in_progress.length}</span>
-                </div>
-                <div className="kanban-cards-stack">
-                  {kanbanColumns.in_progress.map((item) => (
-                    <ActionCard
-                      key={item.id}
-                      item={item}
-                      onInspect={() => setInspectingItem(item)}
-                      onUpdateStatus={handleUpdateStatus}
-                      onNudge={() => {
-                        setNudgingItem(item);
-                        setNudgeCustomNote(`Hi ${item.assigneeName || 'team'}, following up on: ${item.title}`);
-                      }}
-                      isSelected={selectedActionIds.includes(item.id)}
-                      onToggleSelect={(id) =>
-                        setSelectedActionIds((prev) =>
-                          prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-                        )
-                      }
-                    />
-                  ))}
-                  {kanbanColumns.in_progress.length === 0 && (
-                    <div className="kanban-empty-slot">No items currently in progress</div>
-                  )}
-                </div>
-              </div>
-
-              {/* Column 3: Resolved / Completed */}
-              <div className="kanban-column column-completed">
-                <div className="column-header">
-                  <div className="col-title-left">
-                    <span className="col-dot dot-completed"></span>
-                    <h3>Resolved / Set aside</h3>
-                  </div>
-                  <span className="col-count-badge">{kanbanColumns.completed.length}</span>
-                </div>
-                <div className="kanban-cards-stack">
-                  {kanbanColumns.completed.map((item) => (
-                    <ActionCard
-                      key={item.id}
-                      item={item}
-                      onInspect={() => setInspectingItem(item)}
-                      onUpdateStatus={handleUpdateStatus}
-                      onNudge={() => {}}
-                      isSelected={selectedActionIds.includes(item.id)}
-                      onToggleSelect={(id) =>
-                        setSelectedActionIds((prev) =>
-                          prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-                        )
-                      }
-                    />
-                  ))}
-                  {kanbanColumns.completed.length === 0 && (
-                    <div className="kanban-empty-slot">No resolved items</div>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* 2. DENSE TABLE VIEW */}
-          {!isLoading && filteredActions.length > 0 && viewMode === 'table' && (
-            <div className="dense-table-container">
-              <table className="dense-action-table">
-                <thead>
-                  <tr>
-                    <th style={{ width: '40px' }}>
-                      <input
-                        type="checkbox"
-                        checked={selectedActionIds.length === filteredActions.length && filteredActions.length > 0}
-                        onChange={(e) => {
-                          if (e.target.checked) setSelectedActionIds(filteredActions.map((a) => a.id));
-                          else setSelectedActionIds([]);
-                        }}
-                      />
-                    </th>
-                    <th>Severity</th>
-                    <th>Category</th>
-                    <th>Action Item & Description</th>
-                    <th>Assignee</th>
-                    <th>Status</th>
-                    <th>Suggested Next Step</th>
-                    <th style={{ textAlign: 'right' }}>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredActions.map((item) => (
-                    <tr key={item.id} className={`table-row-${item.severity?.toLowerCase()}`}>
-                      <td>
-                        <input
-                          type="checkbox"
-                          checked={selectedActionIds.includes(item.id)}
-                          onChange={() =>
-                            setSelectedActionIds((prev) =>
-                              prev.includes(item.id) ? prev.filter((x) => x !== item.id) : [...prev, item.id]
-                            )
-                          }
-                        />
-                      </td>
-                      <td>
-                        <span className={`badge-severity badge-${item.severity?.toLowerCase()}`}>
-                          {item.severity}
-                        </span>
-                      </td>
-                      <td>
-                        <span className="badge-category">{item.category}</span>
-                      </td>
-                      <td className="table-title-cell" onClick={() => setInspectingItem(item)}>
-                        <strong>{item.title}</strong>
-                        <p className="table-sub-desc">{item.description}</p>
-                      </td>
-                      <td>
-                        {item.assigneeName ? (
-                          <span className="assignee-pill">👤 @{item.assigneeName}</span>
-                        ) : (
-                          <span className="unassigned-pill">—</span>
-                        )}
-                      </td>
-                      <td>
-                        <span className={`badge-status status-${item.status?.toLowerCase()}`}>
-                          {item.status}
-                        </span>
-                      </td>
-                      <td className="table-suggested-cell">
-                        {item.suggestedAction || 'Review in EM Hub'}
-                      </td>
-                      <td style={{ textAlign: 'right' }}>
-                        <div className="table-action-btns">
-                          {item.status === 'PENDING' && (
-                            <button
-                              className="btn-status-action btn-in-progress"
-                              onClick={() => handleUpdateStatus(item, 'IN_PROGRESS')}
-                              title="Start progress"
-                            >
-                              ⏳ In Progress
-                            </button>
-                          )}
-                          {item.status !== 'COMPLETED' && (
-                            <button
-                              className="btn-status-action btn-complete"
-                              onClick={() => handleUpdateStatus(item, 'COMPLETED')}
-                              title="Resolve with notes"
-                            >
-                              ✅ Done
-                            </button>
-                          )}
-                          <button
-                            className="btn-table-nudge"
-                            onClick={() => {
-                              setNudgingItem(item);
-                              setNudgeCustomNote(`Hi ${item.assigneeName || 'team'}, please look into: ${item.title}`);
-                            }}
-                            title="Nudge on Slack"
-                          >
-                            💬
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
+      {/* TAB 1: INBOX */}
+      {activeTab === 'inbox' && (
+        <Inbox
+          risks={inbox.risks}
+          items={inbox.items}
+          channels={slackChannels.map((c) => `#${c.name}`)}
+          onAnswer={(risk, answer) => inbox.answer(risk, { ...answer, approver: completedBy })}
+          onDone={(item) => handleUpdateStatus(item, 'COMPLETED')}
+          onDismiss={(item) => handleUpdateStatus(item, 'DISMISSED')}
+          onDetails={setInspectingItem}
+          onRetry={reloadInbox}
+        />
       )}
 
       {/* TAB 2: SOP & ARCHITECTURE GOVERNANCE */}
@@ -1026,7 +675,7 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin, onOpenPerson 
                 <div className="preview-content">
                   <p><strong>🟢 EM TaskFlow AI — Autonomous Engineering Health Audit</strong></p>
                   <p>Overall Health Score: <code>{healthScore === null || healthScore === undefined ? 'Not enough data' : `${healthScore}/100`}</code> | DORA Tier: <code>{fmtMetric(metrics?.doraTier)}</code> | Sprint Pacing: <code>{fmtMetric(metrics?.sprintPacingPct, '%')}</code></p>
-                  <p>Overdue 1-on-1s: <code>{fmtMetric(metrics?.overdue1on1sCount)}</code> | Pending Actions: <code>{kanbanColumns.pending.length}</code></p>
+                  <p>Overdue 1-on-1s: <code>{fmtMetric(metrics?.overdue1on1sCount)}</code> | Pending Actions: <code>{fmtMetric(summary?.summary?.pending)}</code></p>
                   {slackCustomNote && <p className="preview-memo"><em>"{slackCustomNote}"</em></p>}
                   <p>🔗 <em>&lt;http://localhost:3000/actions|Open in EM Action Hub ↗&gt;</em></p>
                 </div>
@@ -1145,10 +794,7 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin, onOpenPerson 
           onUpdateStatus={handleUpdateStatus}
           onResolve={completeItem}
           onPatchItem={handlePatchItem}
-          onNudge={(item) => {
-            setNudgingItem(item);
-            setNudgeCustomNote(`Hi ${item.assigneeName || 'team'}, please look into: ${item.title}`);
-          }}
+          onNudge={nudge}
         />
       )}
     </div>
