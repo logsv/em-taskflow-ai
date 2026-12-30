@@ -66,6 +66,17 @@ describe('the summary agent decides which work items an answer shows', () => {
     expect((await compose([jira([issue('ENG-1', 'Low')])], 'something_else')).answer).toContain('ENG-1');
   });
 
+  it('writes the answer to a follow-up without the model: a count and the list', async () => {
+    const llm = jasmine.createSpy('llm');
+    const answerTo = (issues) => composeFinalAnswer({
+      query: 'Which of those are overdue?', draft: 'x', evidence: [jira(issues)], llm,
+      decision: { selectedPath: 'integration-agents', reasons: [], verification: { grounded: true }, routingPlan: { plan_source: 'follow_up' } },
+    });
+    expect(await answerTo([issue('ENG-1', 'Low'), issue('ENG-2', 'Low')])).toMatch(/^### 2 of those records match\n\n\*\*Jira \(2\)\*\*/);
+    expect(await answerTo([issue('ENG-1', 'Low')])).toContain('ENG-1');
+    expect(llm).not.toHaveBeenCalled();
+  });
+
   it('rejects a count that only appears inside a ticket key', async () => {
     const llm = async () => ({ value: { ...value, answer: 'There are 30 tickets.', user_asks_for: 'something_else' }, attempts: 1 });
     const decision = { selectedPath: 'integration-agents', reasons: [], verification: { grounded: true } };

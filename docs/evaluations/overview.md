@@ -46,6 +46,8 @@ npm run eval:promptfoo       # prompt matrix (shares results with Promptfoo Clou
 
 # From backend/
 npm run evaluate             # full golden dataset with the pass/fail gates
+npm run eval:follow-ups      # does a follow-up stay on the records of the last answer?
+npm run eval:steps           # questions in several steps, compared with the router path
 npm run eval:risks           # risk investigator: right cause, or "cause not found"
 node evaluation/evaluators/integration-options-eval.js   # do the integration agents pick the right read?
 ```
@@ -60,8 +62,10 @@ A Git hook runs the evaluations that the pushed commits can affect. Any other pu
 |---|---|
 | Routing, about 20 golden cases | the router, follow-up handling or the golden evaluation |
 | Integration agents | the integration agents, their search fields or read tools |
+| Follow-up questions | the follow-up rules, chat context or integration agents |
+| Multi-step questions | the step plan or the integration agents |
 | Risk investigator | the investigator or the risk rules |
-| All three | the prompts or the model gateway |
+| All of them | the prompts or the model gateway |
 
 Turn it on once per clone:
 
@@ -72,7 +76,7 @@ git config core.hooksPath .githooks
 | Command | Effect |
 |---|---|
 | `git push` | The evaluations above, only when their files changed |
-| `EVAL=full git push` | All three, with every golden case, recorded in Langfuse |
+| `EVAL=full git push` | All of them, with every golden case, recorded in Langfuse |
 | `EVAL=skip git push` | No check |
 
 The push stops when an evaluation does not pass or Ollama is not running. The check tests the files in your folder, including uncommitted edits. The files that count are listed in `scripts/pre-push-eval.mjs`.

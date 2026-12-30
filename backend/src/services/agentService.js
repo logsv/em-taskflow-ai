@@ -24,9 +24,13 @@ import { findEngineerName } from './preRouterRewriter.js';
 import { whichEngineerQuestion } from '../agent/baseAgent.js';
 import { buildTeam } from '../agent/teamReport.js';
 import { understandRequest } from '../agent/understandRequest.js';
-import { DIRECT_ANSWER_PROMPT, EARLIER_ATTACHMENT_PROMPT } from "../agent/prompts.js";
+import { followUpPlan, recordsAskedAbout } from '../agent/followUp.js';
+import { planSteps, runSteps } from '../agent/steps.js';
+import { DIRECT_ANSWER_PROMPT, EARLIER_ATTACHMENT_PROMPT, knownRecordsContext } from "../agent/prompts.js";
 
 const VALID_DOMAINS = new Set(ROUTER_DOMAINS);
+
+const lastQuestionOf = (messages) => toArray(messages).findLast((m) => m.role === "user")?.content || "";
 
 /** Shown only when the summary agent cannot write the answer. */
 const INTEGRATION_DRAFT = "I read the systems you asked about but could not write the answer. Please ask again.";
@@ -255,7 +259,7 @@ export class LangGraphAgentService {
         routingPlan = attachmentPlan(threadFile.filename, "Overview question about the file attached in this chat");
       }
       if (!routingPlan) {
-        routingPlan = await this.routeQueryPlan(queryToRun, runtime.mode, options);
+        routingPlan = (await this.planFollowUp(queryToRun, options)) || (await planSteps(queryToRun)) || (await this.routeQueryPlan(queryToRun, runtime.mode, options));
       }
       const lowConfidence = !bypassConfidenceCheck && routingPlan.confidence < (routerRuntime.lowConfidenceThreshold ?? 0.45);
       const fileUse = resumed || result || bypassConfidenceCheck ? null : threadAttachmentUse(queryToRun, routingPlan, threadFile, lowConfidence);
@@ -552,21 +556,25 @@ export class LangGraphAgentService {
     // domain) still need an LLM to choose MCP tool arguments: each system's own agent is asked
     // directly.
     if (decision.mcpReady && selectedDomains.length > 0) {
-      const threadContext = threadContextFor("integration", options.messages, query);
-      const read = (request) => readIntegrations(selectedDomains, request, {
+      const threadContext = options.within?.length > 0
+        ? knownRecordsContext(`the records already found for "${lastQuestionOf(options.messages)}"`)
+        : threadContextFor("integration", options.messages, query);
+      const read = (request) => (routingPlan.steps ? runSteps(routingPlan.steps, request, options) : readIntegrations(selectedDomains, request, {
         ...options,
         // Context only, never the thread's messages.
         history: threadContext ? [{ role: "system", content: threadContext }] : [],
-      });
+      }));
       const askUser = (answer) => {
         decision.selectedPath = "clarification";
         decision.needsClarification = true;
+        // The reply is still about the same records.
+        if (options.within?.length) decision.recordFocus = options.within;
         return { answer, sources: [] };
       };
       const readNothing = ({ toolsUsed, asks }) => toolsUsed.length === 0 && asks.length === 0;
 
       let result = await read(query);
-      if (readNothing(result)) {
+      if (readNothing(result) && !routingPlan.steps) {
         // The agent did not know what to read: work out what the user means, or ask.
         const understood = await understandRequest(query, threadContext);
         if (understood?.clear) {
@@ -575,7 +583,8 @@ export class LangGraphAgentService {
         }
         if (understood && readNothing(result)) return askUser(understood.question);
       }
-      const { toolsUsed, asks, toolOutputs } = result;
+      const { toolsUsed, asks, toolOutputs, focus } = result;
+      if (focus.length > 0) decision.recordFocus = focus;
       decision.toolsUsed = toolsUsed;
       // Nothing was read because the request left something open: ask, do not report a failure.
       if (asks.length > 0 && toolsUsed.length === 0) return askUser(asks.join("\n\n"));
@@ -733,6 +742,12 @@ export class LangGraphAgentService {
     const role = roleReference(query);
     if (entity || pointsAtOnePerson(query) || (isSelfReference(query) && !role)) return null;
     return buildTeam(await identityService.getAllMembers(), role);
+  }
+
+  /** The plan for a question about the records of the last answer, or null. Sets options.within to those records. */
+  async planFollowUp(query, options) {
+    options.within = await recordsAskedAbout(query, { focus: options.recordFocus, lastQuestion: lastQuestionOf(options.messages) });
+    return options.within.length > 0 ? followUpPlan(options.within) : null;
   }
 
   async routeQueryPlan(query, runtimeMode, options = {}) {

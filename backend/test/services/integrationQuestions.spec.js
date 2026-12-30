@@ -30,7 +30,7 @@ describe('Questions about connected systems', () => {
   beforeEach(resetIntegrationReader);
   afterEach(resetIntegrationReader);
 
-  async function ask(replies, { domains = ['jira'], search = async () => JSON.stringify({ status: 'SUCCESS', total: 7 }) } = {}) {
+  async function ask(replies, { domains = ['jira'], options = {}, search = async () => JSON.stringify({ status: 'SUCCESS', total: 7 }) } = {}) {
     const llm = new ScriptedModel(replies);
     searches = [];
     const tool = (name, field) => new DynamicStructuredTool({
@@ -43,7 +43,7 @@ describe('Questions about connected systems', () => {
     });
     const decision = { mcpReady: true, reasons: [], toolsUsed: [], ragMode: 'baseline' };
     const plan = { domains, must_use_tools: true, allow_rag: false, confidence: 0.95 };
-    const result = await new LangGraphAgentService().runEnforcedPolicy('How many open Jira tickets do we have?', plan, decision, { messages: [], checkIntegrationAuth: false });
+    const result = await new LangGraphAgentService().runEnforcedPolicy('How many open Jira tickets do we have?', plan, decision, { messages: [], checkIntegrationAuth: false, ...options });
     return { llm, decision, result };
   }
 
@@ -68,6 +68,23 @@ describe('Questions about connected systems', () => {
     expect(decision.selectedPath).toBe('clarification');
     expect(result.answer).toContain('Sam Lee, Sam Roy');
     expect(searches).toEqual([]);
+  });
+
+  it('about the last answer keep to its records, also while the user is asked something', async () => {
+    const last = { integration: 'jira', tool: 'jira_search', args: { jql: 'status = Blocked' }, ids: ['ENG-1', 'ENG-2'] };
+    let searched;
+    const found = await ask([callTool('jira_read', { priority: 'High' })], {
+      options: { within: [last] },
+      search: async ({ jql }) => { searched = jql; return JSON.stringify({ total: 1, record_ids: ['ENG-2'], issues: [] }); },
+    });
+    expect(searched).toContain('key in (ENG-1, ENG-2) AND priority = High');
+    expect(found.decision.recordFocus[0].ids).toEqual(['ENG-2']);
+
+    resetIntegrationReader();
+    spyOn(identityService, 'getAllMembers').and.resolveTo([]);
+    const asked = await ask([callTool('jira_read', { person: 'Zed' })], { options: { within: [last] } });
+    expect(asked.decision.selectedPath).toBe('clarification');
+    expect(asked.decision.recordFocus).toEqual([last]);
   });
 
   it('are not answered when the agent read nothing', async () => {

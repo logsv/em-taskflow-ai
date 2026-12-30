@@ -164,12 +164,15 @@ const DOMAIN_PATTERNS = {
 const ASKS_TO_READ = /\b(list|show|find|open|read|search|look up|lookup|which|what)\b/;
 const ASKS_FOR_ANALYSIS = /\b(risks?|bottlenecks?|metrics?|wip|violations?|stalled|stalls?|throughput|velocity|capacity|cycle time|lead time|turnaround|trends?|analy[sz]e|analysis|delivery|dora|deployment frequency|retro\w*|okrs?|roadmap|sprint|feedback|sbi|burnout|health|performance)\b/;
 
+/** Whether a question wants figures or a judgement, which the domain tools work out, not only records. */
+export const asksForAnalysis = (question) => ASKS_FOR_ANALYSIS.test(question.toLowerCase());
+
 /** Domains the words of a question name, without a model. */
 function domainsByRule(q) {
   const isDocument = DOCUMENT_LOOKUP.test(q);
   // List, show or find records of one named system, with no analysis asked (rule 15 of the planner prompt).
   const systems = [...INTEGRATION_DOMAINS].filter((system) => hasKeyword(q, system));
-  if (systems.length === 1 && ASKS_TO_READ.test(q) && !ASKS_FOR_ANALYSIS.test(q) && !isDocument) return systems;
+  if (systems.length === 1 && ASKS_TO_READ.test(q) && !asksForAnalysis(q) && !isDocument) return systems;
 
   const named = new Set(Object.keys(DOMAIN_PATTERNS).filter((domain) => DOMAIN_PATTERNS[domain].test(q)));
   if (CLEARS_BOTTLENECKS.test(q) && !RETRO.test(q)) named.add("delivery");

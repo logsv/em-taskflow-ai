@@ -6,22 +6,26 @@
 import { DynamicStructuredTool } from "@langchain/core/tools";
 import { z } from "zod";
 import notionClient from "../integrations/clients/NotionClient.js";
-import { MAX_PAGE, queryRecords, readNotionTaskRecords } from "../cache/recordStore.js";
+import { MAX_PAGE, onlyRecords, queryRecords, readNotionTaskRecords, UNASSIGNED } from "../cache/recordStore.js";
 import { info, warn, debug } from "../utils/logger.js";
 
 /**
  * The filter that can be applied to these tasks, and what the reader must know about it. A task
  * without a due date or assignee cannot match, so leaving it out without a word would look like "none".
  */
-export function notionTaskFilter(records, { overdue, due_within_days, assignee }, mine) {
-  const query = { ...(overdue ? { overdue } : {}), ...(due_within_days ? { due_within_days } : {}) };
+export function notionTaskFilter(records, { overdue, due_within_days, priority, assignee, text }, mine) {
+  const query = { ...(overdue ? { overdue } : {}), ...(due_within_days ? { due_within_days } : {}), ...(priority ? { priority } : {}), ...(text ? { text } : {}) };
   const notes = [];
   const without = (field, name) => {
     const count = records.filter((r) => !r[field]).length;
     if (count > 0) notes.push(`${count} of the ${records.length} open tasks have no ${name} and are left out.`);
   };
   if (overdue || due_within_days) without("due_date", "due date");
-  if (mine && records.length > 0 && (!assignee || records.every((r) => !r.assignee))) {
+  if (priority) without("priority", "priority");
+  if (text) notes.push(`Only tasks with "${text}" in the title are counted.`);
+  if (assignee === UNASSIGNED) {
+    query.assignee = assignee;
+  } else if (mine && records.length > 0 && (!assignee || records.every((r) => !r.assignee))) {
     notes.push("It is not known which of these tasks are yours, so they are not limited to you.");
   } else if (assignee) {
     query.assignee = assignee;
@@ -153,12 +157,16 @@ export function createNativeNotionTools() {
     schema: z.object({
       overdue: z.boolean().optional(),
       due_within_days: z.number().int().positive().optional(),
-      assignee: z.string().optional().describe("Name of one person"),
+      assignee: z.string().optional().describe("Name of one person, or \"unassigned\""),
+      priority: z.string().optional(),
+      text: z.string().optional().describe("Words in the title"),
+      only: z.array(z.string()).optional().describe("Links of the tasks to look at; the others are ignored"),
       mine: z.boolean().optional().describe("The assignee is the user"),
     }),
-    func: async ({ mine, ...filter }) => {
+    func: async ({ mine, only, ...filter }) => {
       try {
-        const set = await readNotionTaskRecords();
+        const read = await readNotionTaskRecords();
+        const set = only ? onlyRecords(read, only) : read;
         const { query, note } = notionTaskFilter(set.records, filter, mine);
         // Exact counts over every matching task, and the most urgent of them (ADR-016).
         const found = queryRecords(set, { ...query, group_by: ["status", "priority"], sort_by: "priority", limit: MAX_PAGE });
@@ -170,6 +178,7 @@ export function createNativeNotionTools() {
           partial_reason: found.partialReason,
           counts: found.counts,
           read_at: found.readAt,
+          record_ids: found.ids,
           tasks: found.records.map((r) => ({ title: r.title, status: r.status, priority: r.priority, due: r.due_date, assignee: r.assignee, url: r.url, database: r.database })),
           source: "notion_live_api",
         }, null, 2);

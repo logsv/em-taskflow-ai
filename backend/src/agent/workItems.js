@@ -3,6 +3,7 @@
  * decides whether the user wants the records themselves or something wider; the rows are written here
  * from the tool data, so none is dropped, added or given a wrong link.
  */
+import { STALLED_PR_HOURS } from '../domain/risks.js';
 import { getDirectOrFormattedGithubUrl, getDirectOrFormattedJiraUrl, formatMarkdownLinkOrCode } from '../utils/urlHelper.js';
 
 const MAX_LISTED = 50;
@@ -15,11 +16,11 @@ const cell = (text) => String(text ?? '').replace(/\s+/g, ' ').replace(/\|/g, '\
 const ticket = (i) => ({
   ref: i.key, url: getDirectOrFormattedJiraUrl(i), title: i.summary, status: i.status, priority: i.priority || null, who: i.assignee, due: i.due_date || null,
 });
-const githubItem = (i) => ({ ref: `#${i.number}`, url: getDirectOrFormattedGithubUrl(i), title: i.title, status: i.state, priority: null, who: i.user || i.author, due: null });
+const githubItem = (i) => ({ ref: `#${i.number}`, url: getDirectOrFormattedGithubUrl(i), title: i.title, status: i.state, priority: null, who: i.user || i.author, due: null, progress: i.waits_for && [...(i.stalled ? ['stalled'] : []), ...i.waits_for].join(', ') });
 
 const notionTask = (i) => ({ ref: i.title, url: i.url, title: i.database, status: i.status, priority: i.priority || null, who: i.assignee || null, due: i.due || null });
 
-const NOT_READ = new Set(['UNAVAILABLE', 'FAILED', 'INVALID_INPUT']);
+const NOT_READ = new Set(['UNAVAILABLE', 'FAILED', 'INVALID_INPUT', 'NOT_REACHED']);
 const SYSTEMS = { jira: 'Jira', github: 'GitHub', notion: 'Notion' };
 
 function parsed(entry) {
@@ -46,9 +47,9 @@ export function onlyWorkItems(evidence = []) {
  */
 export function workItemsIn(evidence = []) {
   const groups = new Map();
-  const add = (system, items, { total, more = false, counts, counted, note, partial_reason: partialReason, read_at: readAt } = {}) => {
+  const add = (system, items, { total, more = false, counts, counted, note, partial_reason: partialReason, read_at: readAt, openPrs } = {}) => {
     // Counts of one read do not cover a second one.
-    const group = groups.has(system) ? { ...groups.get(system), counts: undefined } : { system, items: [], total: 0, more: false, counts, counted, partialReason };
+    const group = groups.has(system) ? { ...groups.get(system), counts: undefined } : { system, items: [], total: 0, more: false, counts, counted, partialReason, openPrs };
     group.note = [...new Set([group.note, note].filter(Boolean))].join(' ') || undefined;
     const known = new Set(group.items.map((i) => i.url || i.ref));
     group.items.push(...items.filter((i) => i.ref && !known.has(i.url || i.ref)));
@@ -59,9 +60,9 @@ export function workItemsIn(evidence = []) {
   };
   for (const data of evidence.map(parsed)) {
     if (Array.isArray(data?.issues)) add('Jira', data.issues.filter((i) => i?.key).map(ticket), data);
-    if (Array.isArray(data?.items) && data.source === 'github_live_api') add('GitHub', data.items.filter((i) => i?.number).map(githubItem), { total: data.total_count });
+    if (Array.isArray(data?.items) && data.source === 'github_live_api') add('GitHub', data.items.filter((i) => i?.number).map(githubItem), { total: data.total_count, note: data.note, openPrs: data.open_pull_requests });
     if (Array.isArray(data?.tasks) && data.source === 'notion_live_api') add('Notion', data.tasks.map(notionTask), data);
-    if (NOT_READ.has(data?.status) && SYSTEMS[data.service]) groups.set(SYSTEMS[data.service], { system: SYSTEMS[data.service], items: [], total: 0, more: false, notRead: true });
+    if (NOT_READ.has(data?.status) && SYSTEMS[data.service]) groups.set(SYSTEMS[data.service], { system: SYSTEMS[data.service], items: [], total: 0, more: false, notRead: true, ...(data.status === 'NOT_REACHED' ? { reason: data.message } : {}) });
     if (Array.isArray(data?.high_priority_tickets)) add('Jira', data.high_priority_tickets.map(ticket));
   }
   const order = Object.values(SYSTEMS);
@@ -71,7 +72,7 @@ export function workItemsIn(evidence = []) {
 /** Table head and the cells after link, title and status, per system. */
 const COLUMNS = {
   Jira: [['Ticket', 'Title', 'Status', 'Priority', 'Assignee', 'Due'], (i) => [cell(i.priority || 'not set'), cell(i.who || 'unassigned'), cell(i.due || '—')]],
-  GitHub: [['Item', 'Title', 'State', 'Opened by'], (i) => [cell(i.who || 'unknown')]],
+  GitHub: [['Item', 'Title', 'State', 'Opened by', 'Progress'], (i) => [cell(i.who || 'unknown'), cell(i.progress || '—')]],
   Notion: [['Task', 'Database', 'Status', 'Priority', 'Assignee', 'Due'], (i) => [cell(i.priority || 'not set'), cell(i.who || '—'), cell(i.due || '—')]],
 };
 
@@ -96,21 +97,32 @@ function readNotes({ system, counts, counted, more, note, partialReason, readAt 
   ].join(' ');
 }
 
-const notReadNote = (system) => `**${system}**: could not be read, so its items are missing here.`;
+/** How the open pull requests are doing, over all that were found. */
+function progressLine(openPrs) {
+  const reasons = openPrs.flatMap((pr) => pr.waits_for).reduce((sum, text) => ({ ...sum, [text]: (sum[text] || 0) + 1 }), {});
+  const stalled = `${openPrs.filter((pr) => pr.stalled).length} of the ${openPrs.length} open pull requests are stalled (open for more than ${STALLED_PR_HOURS} hours)`;
+  return [stalled, ...Object.entries(reasons).map(([text, n]) => `${text}: ${n}`)].join(', ');
+}
+
+const notReadNote = ({ system, reason }) => (reason ? `**${system}**: ${reason}.` : `**${system}**: could not be read, so its items are missing here.`);
 
 function table(group) {
-  const { system, items, total, counts, more, notRead } = group;
+  const { system, items, total, counts, more, notRead, openPrs } = group;
   const notes = readNotes(group);
-  if (notRead) return notReadNote(system);
+  if (notRead) return notReadNote(group);
   if (items.length === 0) return `**${system}**: none found.${notes && ` ${notes}`}`;
   const shown = [...items].sort((a, b) => rank(a) - rank(b)).slice(0, MAX_LISTED);
-  const [head, row] = COLUMNS[system];
+  const [columns, cells] = COLUMNS[system];
+  // Only a search from tickets reads what pull requests wait for.
+  const width = system === 'GitHub' && !openPrs ? columns.length - 1 : columns.length;
+  const head = columns.slice(0, width);
   const count = shown.length < total ? `${shown.length} of ${counts && more ? 'at least ' : ''}${total}` : more ? `first ${shown.length}, ${system} has more` : `${shown.length}`;
-  const rows = shown.map((i) => [formatMarkdownLinkOrCode(cell(i.ref), i.url), cell(i.title), cell(i.status || 'not set'), ...row(i)]);
+  const rows = shown.map((i) => [formatMarkdownLinkOrCode(cell(i.ref), i.url), cell(i.title), cell(i.status || 'not set'), ...cells(i)].slice(0, width));
   const countLine = [
     countBy(group, 'status', (name) => (name === 'not set' ? 'no status' : name)),
     ...(system === 'GitHub' ? [] : [countBy(group, 'priority', (name) => `${name === 'not set' ? 'no' : name} priority`)]),
     ...(system === 'Jira' ? [countBy(group, 'assignee')] : []),
+    ...(openPrs ? [progressLine(openPrs)] : []),
   ].join(' · ');
   return `**${system} (${count})**\n${countLine}${notes && `. ${notes}`}\n\n${[head, head.map(() => ':---'), ...rows].map((r) => `| ${r.join(' | ')} |`).join('\n')}`;
 }
@@ -126,12 +138,13 @@ function totalLines({ system, items, total, counts, counted, more }) {
 
 /** Exact counts for the model to write from, with the important items. */
 export function describeWorkItems(groups) {
-  return groups.map((group) => (group.notRead ? [`${group.system}: could not be read. Say so; do not report it as zero.`] : [
+  return groups.map((group) => (group.notRead ? [`${group.reason || `${group.system}: could not be read`}. Say so; do not report it as zero.`] : [
     ...totalLines(group),
     ...(group.note ? [`Say this too: ${group.note}`] : []),
     `${group.system} by status: ${countBy(group, 'status')}.`,
     ...(group.system !== 'GitHub' ? [`${group.system} by priority: ${countBy(group, 'priority')}.`] : []),
     ...(group.system === 'Jira' ? [`${group.system} by assignee: ${countBy(group, 'assignee')}.`] : []),
+    ...(group.openPrs ? [`GitHub: ${progressLine(group.openPrs)}.`] : []),
     ...group.items.filter(isImportant).slice(0, 5).map((i) => `High priority: ${i.ref} ${i.title}, ${i.status}, ${i.who || 'no assignee given'}, due ${i.due || 'not set'}.`),
   ]).join('\n')).join('\n\n');
 }
@@ -148,6 +161,6 @@ export function renderWorkItems(groups, asked) {
   if (asked) return groups.map(table).join('\n\n');
   const important = groups.flatMap((g) => g.items).filter(isImportant).sort((a, b) => rank(a) - rank(b)).slice(0, MAX_LISTED);
   const list = important.length ? `**High priority**\n${important.map((i) => `- ${formatMarkdownLinkOrCode(cell(i.ref), i.url)}: ${cell(i.title)} (${[i.priority, i.status, i.who].filter(Boolean).map(cell).join(', ')})`).join('\n')}` : '';
-  const notes = groups.map((g) => (g.notRead ? notReadNote(g.system) : readNotes(g) && `**${g.system}**: ${readNotes(g)}`)).filter(Boolean).join('\n');
+  const notes = groups.map((g) => (g.notRead ? notReadNote(g) : readNotes(g) && `**${g.system}**: ${readNotes(g)}`)).filter(Boolean).join('\n');
   return [list, notes].filter(Boolean).join('\n\n');
 }

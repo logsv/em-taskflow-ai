@@ -9,13 +9,21 @@ Both paths end in the [summary agent](./adrs.md) (ADR-011), which writes the one
 
 There is no supervisor agent. The router already chooses the systems, so a second model that only passed the question on cost two extra model calls (ADR-012).
 
+Two kinds of question do not go to the router:
+
+- **Follow-ups** ("which of those are overdue?"): the agents search only the records of the last answer, and code writes the reply (`backend/src/agent/followUp.js`, ADR-016).
+- **Questions in several steps** ("find the blocked tickets, then check whether their pull requests are stuck"): one model call makes the plan, then code asks the agents in that order and carries the ticket keys (`backend/src/agent/steps.js`, ADR-018).
+
 ---
 
 ## 🏗️ Agent Diagram
 
 ```mermaid
 flowchart TD
-    Router["🧭 Router<br/>(rules, then one model call)"] -->|"capability domains"| Pipeline["⚙️ Capability pipeline<br/>10 domain tools, in parallel"]
+    Question["💬 Question"] --> Router["🧭 Router<br/>(rules, then one model call)"]
+    Question -->|"about the last answer"| FollowUp["↩️ Same records again"] --> Integration
+    Question -->|"one system needs another's result"| Steps["🪜 Steps, in order"] --> Integration
+    Router -->|"capability domains"| Pipeline["⚙️ Capability pipeline<br/>10 domain tools, in parallel"]
     Router -->|"integration-only domains"| Integration
 
     subgraph Integration ["🔌 5 read-only integration agents (ADR-012)"]
@@ -74,4 +82,4 @@ Each `<integration>_read` call records its raw output for the current request (`
 
 ## 🔎 Risk Investigator (ADR-017)
 
-`backend/src/agent/riskInvestigator.js` is the one agent that takes several steps. Chat does not use it: the [risk review](../autonomous-jobs/autonomous-audit-engine.md#risk-review) calls it for each new risk. It has one read-only tool, reads at most 3 more records and gets the one playbook that fits the risk. Code checks that the cause names records that were read.
+`backend/src/agent/riskInvestigator.js` is the one agent that decides its next read itself. Chat does not use it: the [risk review](../autonomous-jobs/autonomous-audit-engine.md#risk-review) calls it for each new risk. It has one read-only tool, reads at most 3 more records and gets the one playbook that fits the risk. Code checks that the cause names records that were read.

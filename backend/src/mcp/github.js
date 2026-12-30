@@ -8,6 +8,33 @@ import { z } from "zod";
 import githubClient from "../integrations/clients/GitHubClient.js";
 import { info, warn, debug } from "../utils/logger.js";
 import { measureMergedPrs } from "../utils/doraMetrics.js";
+import { ticketKeys } from "../utils/ticketKeys.js";
+import { openPullRequest } from "../domain/auditSignals.js";
+import { recordHandledError } from "../core/safe.js";
+
+/** Most results GitHub gives in one page of a search. */
+const MAX_SEARCH_PAGE = 100;
+const MAX_RETURNED = 15;
+const MAX_RETURNED_FULL = 50;
+
+/**
+ * How the open pull requests among these are doing, by the audit's rules: how many are stalled and what
+ * they wait for. Null when GitHub does not say.
+ */
+async function openPrProgress(items) {
+  const open = items.filter((item) => item.pull_request && item.state === "open");
+  if (open.length === 0) return new Map();
+  try {
+    const states = await githubClient.getOpenPrStates();
+    return new Map(open.map((item) => {
+      const { isStalled, blockers } = openPullRequest(item, states.get(item.number));
+      return [item.number, { stalled: isStalled, waits_for: blockers.map((b) => b.text) }];
+    }));
+  } catch (err) {
+    recordHandledError("mcp.github.openPrProgress", err);
+    return null;
+  }
+}
 
 export function createNativeGithubTools() {
   const searchIssuesTool = new DynamicStructuredTool({
@@ -15,13 +42,24 @@ export function createNativeGithubTools() {
     description: "Search GitHub issues and pull requests. Searches the repository configured in Admin → Settings unless the query names another with repo:owner/name. Example query for open issues: is:issue is:open",
     schema: z.object({
       query: z.string().describe("GitHub search query string, e.g. is:issue is:open (the configured repository is added automatically)"),
+      full: z.boolean().optional().describe("Read up to 100 matches, return 50 of them and the numbers of all"),
+      only: z.array(z.string()).optional().describe("With full: count and return only the items with these numbers"),
+      mentions: z.array(z.string()).optional().describe("With full: count and return only the items that name one of these Jira tickets in the title or description"),
     }),
-    func: async ({ query }) => {
+    func: async ({ query, full, only, mentions }) => {
       try {
         debug({ module: "githubMCP", action: "search_issues", query }, `Executing search_issues: query="${query}"`);
-        const res = await githubClient.searchIssues(query);
-        const items = res?.items || [];
-        const formatted = items.slice(0, 15).map((item) => ({
+        const res = await githubClient.searchIssues(query, full ? { perPage: MAX_SEARCH_PAGE } : {});
+        const found = res?.items || [];
+        const keysOf = (item) => ticketKeys(item.title, item.body || "");
+        const items = found.filter((item) => (!only || only.includes(String(item.number))) && (!mentions || keysOf(item).some((key) => mentions.includes(key))));
+        const total = Number.isFinite(res?.total_count) ? res.total_count : found.length;
+        const progress = mentions ? await openPrProgress(items) : null;
+        const notes = [
+          ...((only || mentions) && total > found.length ? ["GitHub has more matches than could be checked, so some may be missing here."] : []),
+          ...(mentions && !progress ? ["GitHub did not say what the open pull requests wait for."] : []),
+        ];
+        const formatted = items.slice(0, full ? MAX_RETURNED_FULL : MAX_RETURNED).map((item) => ({
           title: item.title,
           number: item.number,
           state: item.state,
@@ -30,10 +68,15 @@ export function createNativeGithubTools() {
           repo: item.repository_url?.split("/").slice(-2).join("/"),
           created_at: item.created_at,
           body: item.body ? item.body.substring(0, 200) : "",
+          ...progress?.get(item.number),
         }));
-        // total_count is GitHub's full match count; items holds at most 15 of them.
+        // total_count is GitHub's full match count; items holds a part of them.
         return JSON.stringify({
-          total_count: Number.isFinite(res?.total_count) ? res.total_count : formatted.length,
+          total_count: only || mentions ? items.length : total,
+          // Only when every match was read: a part of the numbers would pass for all.
+          ...(full && total <= found.length ? { record_ids: items.map((item) => String(item.number)), ticket_keys: [...new Set(items.flatMap(keysOf))] } : {}),
+          ...(notes.length ? { note: notes.join(" ") } : {}),
+          ...(progress?.size ? { open_pull_requests: [...progress.values()] } : {}),
           items: formatted,
           source: "github_live_api",
         }, null, 2);

@@ -17,7 +17,7 @@ import { DynamicStructuredTool } from '@langchain/core/tools';
 import { z } from 'zod';
 import { createMicroAgent } from './baseAgent.js';
 import { integrationAgentPrompt } from './prompts.js';
-import { SEARCH_OPTIONS, fitToQuestion } from './integrationOptions.js';
+import { SEARCH_OPTIONS, buildWithin, canNarrow, fitToQuestion } from './integrationOptions.js';
 import { recordHandledError } from '../core/safe.js';
 
 /**
@@ -86,13 +86,33 @@ const evidenceStore = new AsyncLocalStorage();
 /**
  * Run `fn` with a fresh evidence list; integration tool outputs produced inside it are collected,
  * with the names of the read tools that actually called the integration. `question` is the user's.
- * `asks` holds what the user must answer first, e.g. which person is meant.
- * @returns {Promise<{ result: any, outputs: string[], toolsUsed: string[], asks: string[] }>}
+ * `asks` holds what the user must answer first, e.g. which person is meant. With `within`, searches
+ * are kept to those records of the last answer; `focus` are the records found this time.
+ * @param {() => Promise<any>} fn
+ * @param {string} [question]
+ * @param {import('./integrationOptions.js').FoundRecords[]} [within]
+ * @returns {Promise<{ result: any, outputs: string[], toolsUsed: string[], asks: string[], focus: import('./integrationOptions.js').FoundRecords[] }>}
  */
-export async function runWithIntegrationEvidence(fn, question = '') {
-  const store = { outputs: [], toolsUsed: [], asks: [], question };
+export async function runWithIntegrationEvidence(fn, question = '', within = []) {
+  const store = { outputs: [], toolsUsed: [], asks: [], focus: [], question, within };
   const result = await evidenceStore.run(store, fn);
-  return { result, outputs: store.outputs, toolsUsed: store.toolsUsed, asks: store.asks };
+  return { result, outputs: store.outputs, toolsUsed: store.toolsUsed, asks: store.asks, focus: store.focus };
+}
+
+/**
+ * Takes the record IDs out of a tool's output, for the next question; the model never sees them.
+ * @returns {string} the output for the model and the answer
+ */
+function keepFound(store, output, { applied, ...found }, last) {
+  if (!store || !canNarrow(found.tool)) return output;
+  const { record_ids: ids, ticket_keys: ticketKeys, ...data } = JSON.parse(output);
+  if (NO_DATA.has(data.status)) return output;
+  // When none match, the next "those" still means the records asked about.
+  store.focus.push(last && !last.note && ids?.length === 0 ? last : { ...found, ...(ids ? { ids } : {}), ...(ticketKeys ? { ticketKeys } : {}) });
+  const outOf = last?.note || (last?.ids && (applied
+    ? `${data.total ?? data.total_count} of the ${last.ids.length} records from the last answer match (${applied}).`
+    : `These are all ${last.ids.length} records from the last answer: no condition was applied.`));
+  return JSON.stringify(outOf ? { ...data, note: [data.note, outOf].filter(Boolean).join(' ') } : data);
 }
 
 function shapeOf(tool) {
@@ -101,6 +121,9 @@ function shapeOf(tool) {
 
 /** Filling any of these fields selects the read. */
 const whenFields = (read) => read.when || Object.keys(read.options?.shape || {});
+
+/** Statuses of a read that failed. */
+export const NO_DATA = new Set(['UNAVAILABLE', 'FAILED']);
 
 const isSet = (v) => v !== undefined && v !== null && v !== '';
 
@@ -142,7 +165,12 @@ export function createIntegrationReadTool(integration, loadedTools = []) {
       const store = evidenceStore.getStore();
       const filled = Object.fromEntries(Object.entries(input || {}).filter(([, v]) => isSet(v)));
       const given = 'person' in fields ? fitToQuestion(filled, store?.question, integration) : filled;
-      const read = keyed.find((r) => whenFields(r).some((k) => k in given)) || fallback;
+      const last = store?.within.find((records) => records.integration === integration);
+      const byField = keyed.find((r) => whenFields(r).some((k) => k in given));
+      // A follow-up may choose no option at all ("list them again") or open one record. A step has its
+      // records already: the model sometimes makes up the number of one.
+      const within = last && (last.note || !byField || byField.options) ? last : null;
+      const read = within ? reads.find((r) => r.tool === within.tool) : byField || fallback;
       let text;
       if (!read) {
         const needed = keyed.flatMap(whenFields);
@@ -150,7 +178,7 @@ export function createIntegrationReadTool(integration, loadedTools = []) {
       } else {
         const shape = shapeOf(loaded.get(read.tool));
         try {
-          const built = read.options ? await read.options.build(given) : { args: Object.fromEntries(Object.entries(given).filter(([k]) => k in shape)) };
+          const built = within ? await buildWithin(within, given) : read.options ? await read.options.build(given) : { args: Object.fromEntries(Object.entries(given).filter(([k]) => k in shape)) };
           if (built.ask) {
             store?.asks.push(built.ask);
             text = JSON.stringify({ status: 'INVALID_INPUT', service: integration, message: built.ask });
@@ -159,7 +187,7 @@ export function createIntegrationReadTool(integration, loadedTools = []) {
             const target = built.tool ? reads.find((r) => r.tool === built.tool) : read;
             if (!target) throw new Error(`${built.tool} is not available`);
             const out = await loaded.get(target.tool).invoke(built.args);
-            text = typeof out === 'string' ? out : JSON.stringify(out);
+            text = keepFound(store, typeof out === 'string' ? out : JSON.stringify(out), { integration, tool: target.tool, args: built.args, applied: built.applied }, within);
           }
         } catch (err) {
           recordHandledError(`agent.integrationAgents.${integration}.${read.tool}`, err);

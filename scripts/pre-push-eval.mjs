@@ -21,7 +21,7 @@ const EVALUATIONS = [
       /^backend\/src\/services\/(preRouterRewriter|threadContext)\.js$/,
       /^backend\/src\/utils\/keywords\.js$/,
       /^backend\/evaluation\/(run-evaluation\.js|golden-dataset\.json)$/,
-      /^backend\/evaluation\/evaluators\/(?!integration-options|risk-investigation)/,
+      /^backend\/evaluation\/evaluators\/(?!integration-options|risk-investigation|follow-up|multi-step|sample-workspace)/,
     ],
   },
   {
@@ -32,6 +32,25 @@ const EVALUATIONS = [
       /^backend\/src\/agent\/integration(Agents|Options)\.js$/,
       /^backend\/src\/mcp\/(jira|github|notion|google|slack)\.js$/,
       /^backend\/evaluation\/evaluators\/integration-options-eval\.js$/,
+    ],
+  },
+  {
+    name: 'follow-up questions',
+    args: () => ['evaluation/evaluators/follow-up-eval.js'],
+    files: [
+      ...SHARED_FILES,
+      /^backend\/src\/agent\/(followUp|integration(Agents|Options|Reader))\.js$/,
+      /^backend\/src\/services\/threadContext\.js$/,
+      /^backend\/evaluation\/evaluators\/(follow-up-eval|sample-workspace)\.js$/,
+    ],
+  },
+  {
+    name: 'multi-step questions',
+    args: () => ['evaluation/evaluators/multi-step-eval.js', 'steps'],
+    files: [
+      ...SHARED_FILES,
+      /^backend\/src\/agent\/(steps|integration(Agents|Options|Reader))\.js$/,
+      /^backend\/evaluation\/evaluators\/(multi-step-eval|sample-workspace)\.js$/,
     ],
   },
   {

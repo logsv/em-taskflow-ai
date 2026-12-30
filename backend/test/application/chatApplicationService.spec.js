@@ -121,6 +121,22 @@ describe('ChatApplicationService', () => {
     expect(await ask({ summaryAgent: { composed: false, reason: 'asked_for_input' } })).toBeNull();
   });
 
+  it('hands the agent the records of the previous answer only', async () => {
+    const recordFocus = [{ integration: 'jira', tool: 'jira_search', args: {}, ids: ['ENG-1'] }];
+    const ask = async (...metadata) => {
+      const dbService = {
+        ensureThread: jasmine.createSpy('ensureThread').and.resolveTo({ id: 'th_1' }),
+        getThreadMessages: jasmine.createSpy('getThreadMessages').and.resolveTo(metadata.flatMap((m) => [{ role: 'user', content: 'q' }, { role: 'assistant', content: 'a', metadata: m }])),
+        saveMessage: jasmine.createSpy('saveMessage').and.resolveTo({ id: 1 }),
+      };
+      const agent = { processQuery: jasmine.createSpy('processQuery').and.resolveTo({ answer: 'ok', sources: [], meta: { decision: {} } }) };
+      await new ChatApplicationService({ dbService, agent }).processChat({ message: 'Which of those are overdue?', threadId: 'th_1' });
+      return agent.processQuery.calls.mostRecent().args[1].recordFocus;
+    };
+    expect(await ask({}, { recordFocus })).toEqual(recordFocus);
+    expect(await ask({ recordFocus }, {})).toBeNull();
+  });
+
   it('after answering, records the turn in the thread state and offers the saved messages for summarising', async () => {
     const dbService = {
       ensureThread: jasmine.createSpy('ensureThread').and.resolveTo({ id: 'th_mem', title: 'Career' }),
