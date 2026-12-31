@@ -121,9 +121,13 @@ const POINTS_PLAYBOOKS = {
 1. "problems" lists what is wrong with a ticket. Nothing else counts as a problem.
 2. Pick the tickets where the problems matter most: overdue and high priority first, then tickets with several problems, then tickets nobody is assigned to.
 3. Say what is wrong with the ticket and name its title. Do not say who is to blame and do not guess why.`,
+  notion_section: `Playbook: what needs care in a Notion section.
+1. "problems" lists what is wrong with a task or a page. Nothing else counts as a problem.
+2. Pick overdue tasks first, then tasks without an owner, then the pages that were not edited for the longest time.
+3. Say what is wrong and name the title of the task or page, not its ID such as "task 1". Do not say who is to blame and do not guess why.`,
 };
 
-/** @param {'one_on_one'|'jira_space'} playbook */
+/** @param {'one_on_one'|'jira_space'|'notion_section'} playbook */
 export const pointsPrompt = (playbook) => `You pick the few points that matter most to an engineering manager. Use only the records shown.
 
 ${POINTS_PLAYBOOKS[playbook]}

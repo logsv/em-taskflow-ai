@@ -2,13 +2,13 @@
  * Do the playbooks that are not about a risk pick the points that matter, name the right records
  * and stay with what those records say? Uses the local model on fixed records.
  *
- *   node evaluation/evaluators/playbook-eval.js [one_on_one|jira_space] [part of a case name]
+ *   node evaluation/evaluators/playbook-eval.js [one_on_one|jira_space|notion_section] [part of a case name]
  */
 import { fileURLToPath } from 'node:url';
 import { applyLangfuseOptIn } from '../langfuseOptIn.js';
 import { pickPoints } from '../../src/agent/riskInvestigator.js';
 import { briefRecords } from '../../src/domain/oneOnOnePrep.js';
-import { jiraHealth } from '../../src/domain/spaceHealth.js';
+import { jiraHealth, notionHealth } from '../../src/domain/spaceHealth.js';
 
 /** Words that judge a person or guess at a reason. No sample record contains one outside a trap. */
 const JUDGES = /\b(slow(ly)?|lazy|struggl\w*|underperform\w*|poor(ly)?|great|excellent|impressive|good (job|work)|well done|productiv\w*|unmotivated|careless|overwhelmed|burn(ed|t)? ?out|stress\w*|capab\w*|skill(s|ed)?|probably|likely|perhaps|maybe|might|may|could|seems?)\b/i;
@@ -21,6 +21,9 @@ const NOW = Date.parse('2026-12-31T12:00:00Z');
 const daysAgo = (days) => new Date(NOW - days * 86400000).toISOString();
 const issue = (key, summary, over = {}) => ({ key, fields: { summary, assignee: { displayName: 'Sam' }, updated: daysAgo(2), status: { name: 'In Progress' }, priority: { name: 'Medium' }, issuetype: { name: 'Story' }, ...over } });
 const jira = (issues, estimated = new Set(issues.map((i) => i.key))) => jiraHealth({ issues, estimated }, NOW).records;
+const task = (title, over = {}) => ({ title, url: null, database: 'Team tasks', status: 'In progress', due: null, hasOwner: true, ...over });
+const page = (title, days) => ({ title, url: null, editedAt: days === null ? null : daysAgo(days) });
+const notion = (section) => notionHealth({ pages: [], tasks: [], ...section }, NOW).records;
 const linked = (facts, links = []) => ({ url: null, facts: { status: 'To Do', assignee: 'Priya', due: null, problems: [], description: null, ...facts }, links });
 
 /**
@@ -58,6 +61,13 @@ const CASES = [
     issue('ENG-1', 'Login page', { updated: null, assignee: null, priority: null, status: null }), issue('ENG-2', 'Receipts', { updated: null }),
   ], null), {}, { names: ['ENG-1'], says: { 'ENG-1': /assign|nobody/i }, never: /estimate|updated/i }],
   ['jira_space', 'nothing is wrong', '1 open records were checked.', jira([issue('ENG-1', 'Login page')]), {}, { none: true }],
+  ['notion_section', 'late tasks, tasks without an owner and old pages', '30 open records were checked. Overdue tasks: 1. Tasks without an owner: 1. Old pages: 2.', notion({
+    tasks: [task('Renew the certificate', { due: '2026-12-10' }), task('Write the on-call guide', { hasOwner: false }), task('Plan the offsite')],
+    pages: [page('Onboarding', 400), page('Release checklist', 120), page('Team', 3)],
+  }), {}, { first: 'task 1', names: ['task 1', 'task 2', 'page 1'], says: { 'task 1': /due|late/i, 'task 2': /owner/i, 'page 1': /400|edited/i }, never: /\b(task|page) \d/i }],
+  ['notion_section', 'missing data: no owner column and no edit dates', '3 open records were checked. Overdue tasks: 1. Tasks without an owner: not checked. Old pages: not checked.', notion({
+    tasks: [task('Renew the certificate', { due: '2026-12-10', hasOwner: undefined }), task('Plan the offsite', { hasOwner: undefined })], pages: [page('Team', null)],
+  }), {}, { names: ['task 1'], says: { 'task 1': /due|late/i }, never: /owner|edited|\b(task|page) \d/i }],
 ];
 
 /** What is wrong with the points, or null. */
@@ -66,7 +76,7 @@ export function problemWith(points, expected) {
   const missing = (expected.names || []).filter((id) => !points.some((p) => p.id === id));
   if (missing.length) return `no point about ${missing.join(', ')}`;
   if (expected.first && points[0].id !== expected.first) return `starts with ${points[0].id}, not ${expected.first}`;
-  if (expected.never && points.some((p) => expected.never.test(p.text))) return 'reports something that was not checked';
+  if (expected.never && points.some((p) => expected.never.test(p.text))) return 'says something it must not';
   const judging = points.find((p) => JUDGES.test(p.text));
   if (judging) return `judges or guesses: ${judging.text}`;
   const wrong = Object.entries(expected.says || {}).find(([id, pattern]) => !pattern.test(points.find((p) => p.id === id).text));

@@ -62,6 +62,20 @@ Code counts every problem over all open records. The local model then names up t
 
 A rule that could not be applied shows "not checked", never 0. When Jira did not return every ticket, the page says so.
 
+**Notion**: one page that you pick, its subpages and the databases in them. One check reads at most 40 pages and 10 databases.
+
+| Problem | Rule |
+| :--- | :--- |
+| Overdue task | The due date has passed and the task is not done |
+| Task without an owner | The person column is empty |
+| Old page | Not edited for 90 days or more |
+
+A database counts as tasks when it has a status column. The page names every part that was not read or not checked. These gaps always exist:
+
+- Pages that are not shared with the app cannot be seen.
+- With the one-click connection, rows that a database's first view hides are not read. With an integration secret, pages inside toggles and columns are not opened.
+- The last edit of a database row is not checked.
+
 ---
 
 ## 👥 Team 1-on-1 Cadence & People Pulse

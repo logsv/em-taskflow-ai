@@ -90,5 +90,6 @@ The same loop runs the playbooks that are not about a risk (`pickPoints`). Code 
 | :--- | :--- | :--- |
 | `one_on_one` | "Prepare brief" on a person's page | Up to 12 open tickets, pull requests and action items, the urgent ones first, and up to 5 finished ones |
 | `jira_space` | "Check Jira" in the Action Hub | The 12 open tickets with the most urgent problems. Code counted the problems over all of them ([rules](../frontend/action-hub.md#space-health)) |
+| `notion_section` | "Check" on a Notion page in the Action Hub | The 12 tasks and pages with the most urgent problems, out of the section code read page by page |
 
 The 1-on-1 brief describes work and never the person. The playbook says so and the evaluation checks it, but code cannot prove the tone of a sentence. Finished work counts from the last 1-on-1, or from 14 days ago when none is known.

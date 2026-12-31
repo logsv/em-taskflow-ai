@@ -210,6 +210,19 @@ export class RemoteMcpClient extends BaseIntegrationClient {
     return rows.map((row) => Object.fromEntries(Object.entries(row).map(([key, value]) => [key, named(value)])));
   }
 
+  /**
+   * A page's own dates and what is directly under it. Links to other pages are not children.
+   * @returns {Promise<{ url: string|null, title: string, editedAt: string|null, children: Array<{ type: 'page'|'database', id: string, title: string }> }>}
+   */
+  async notionPageOutline(pageId) {
+    const res = await this.callTool('notion', 'notion-fetch', { id: pageId });
+    const content = String(res?.text || '').match(/<content>([\s\S]*)<\/content>/)?.[1];
+    if (content === undefined && !/<blank-page>|<page /.test(String(res?.text || ''))) throw new Error('Unexpected Notion MCP page response');
+    const children = [...(content || '').matchAll(/<(page|database)\b[^>]*\burl="[^"]*?([0-9a-f]{32})[^"]*"[^>]*>([\s\S]*?)<\/\1>/g)]
+      .map(([, type, id, title]) => ({ type, id, title: title.replace(/<[^>]*>/g, '').trim() || 'Untitled' }));
+    return { url: res.url || null, title: String(res.title || '').trim() || 'Untitled', editedAt: res.page_last_edited_at || null, children };
+  }
+
   /** @returns {Promise<{ id, url, title, blocks_count, blocks }>} the shape NotionClient.getPageContent returns */
   async notionGetPage(pageId) {
     const res = await this.callTool('notion', 'notion-fetch', { id: pageId });

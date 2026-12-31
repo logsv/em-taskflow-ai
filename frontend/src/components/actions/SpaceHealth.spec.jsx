@@ -42,4 +42,16 @@ describe('Space health', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Jira is not connected.');
     expect(screen.queryByText(/No problem was found/)).toBeNull();
   });
+
+  it('finds a Notion page first, then checks the chosen one', async () => {
+    const replies = [{ pages: [{ id: 'p1', title: 'Team' }] }, health({ scope: '"Team" with what is under it' })];
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => ({ ok: true, json: async () => replies.shift() }));
+    render(<SpaceHealth />);
+    fireEvent.change(screen.getByLabelText('Top page of the section'), { target: { value: 'my team' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Find page' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Check Team' }));
+    expect(await screen.findByText(/"Team" with what is under it/)).toBeInTheDocument();
+    expect(spy.mock.calls[0][0]).toBe('/api/v1/space-health/notion/pages?query=my%20team');
+    expect(spy.mock.calls[1]).toEqual(['/api/v1/space-health/notion', expect.objectContaining({ method: 'POST', body: '{"pageId":"p1"}' })]);
+  });
 });

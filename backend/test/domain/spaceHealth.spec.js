@@ -1,4 +1,4 @@
-import { jiraHealth, STALE_TICKET_DAYS } from '../../src/domain/spaceHealth.js';
+import { jiraHealth, notionHealth, STALE_PAGE_DAYS, STALE_TICKET_DAYS } from '../../src/domain/spaceHealth.js';
 
 describe('Jira space health', () => {
   const NOW = Date.parse('2026-12-31T12:00:00Z');
@@ -38,5 +38,31 @@ describe('Jira space health', () => {
     ]);
     expect(records.map((r) => r.id)).toEqual(['EN-4', 'EN-3', 'EN-5', 'EN-2']);
     expect(records[0].facts.problems).toEqual(['Due 2026-12-20, 11 days ago, and not done.']);
+  });
+});
+
+describe('Notion section health', () => {
+  const NOW = Date.parse('2026-12-31T12:00:00Z');
+  const page = (title, days) => ({ title, url: `https://n/${title}`, editedAt: days === null ? null : new Date(NOW - days * 86400000).toISOString() });
+  const task = (title, over = {}) => ({ title, url: `https://n/${title}`, database: 'Tasks', status: 'To do', due: null, hasOwner: true, ...over });
+  const check = (section) => {
+    const health = notionHealth({ pages: [], tasks: [], ...section }, NOW);
+    return { ...health, count: Object.fromEntries(health.problems.map((p) => [p.key, p.count])) };
+  };
+
+  it('counts late tasks, tasks without an owner and old pages, with the limit itself included', () => {
+    const { count, records } = check({
+      pages: [page('Fresh', STALE_PAGE_DAYS - 1), page('Old', STALE_PAGE_DAYS), page('Older', 300)],
+      tasks: [task('Late', { due: '2026-12-20' }), task('Nobody', { hasOwner: false }), task('Fine', { due: '2027-01-05' })],
+    });
+    expect(count).toEqual({ overdue: 1, no_owner: 1, stale: 2 });
+    expect(records.map((r) => r.label)).toEqual(['Late', 'Nobody', 'Older', 'Old']);
+  });
+
+  it('does not count what a database or page does not say', () => {
+    const unknown = check({ pages: [page('No date', null)], tasks: [task('A', { due: undefined, hasOwner: undefined })] });
+    expect(unknown.count).toEqual({ overdue: null, no_owner: null, stale: null });
+    expect(unknown.records).toEqual([]);
+    expect(check({ pages: [page('Fresh', 1)] }).count).toEqual({ overdue: 0, no_owner: 0, stale: 0 });
   });
 });

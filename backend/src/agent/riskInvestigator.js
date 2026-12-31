@@ -137,7 +137,7 @@ function checkedPoints(points, records) {
 
 /**
  * The few points that matter most in records that were already read. Code gives the most urgent records first.
- * @param {{ playbook: 'one_on_one'|'jira_space', subject: string, records: Array<{ id: string, label?: string, url: string|null, facts: object, links: string[] }> }} review
+ * @param {{ playbook: 'one_on_one'|'jira_space'|'notion_section', subject: string, records: Array<{ id: string, label?: string, url: string|null, facts: object, links: string[] }> }} review
  *   label: what the reader sees instead of an id that only the model needs, such as "action 1"
  * @param {{ readRecord: Function, transport?: Function }} deps
  * @returns {Promise<{ points: Array<{ id: string, label: string, url: string|null, text: string }>, dropped: number, unread: string[], modelCalls: number, ms: number }>}

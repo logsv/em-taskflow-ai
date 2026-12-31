@@ -39,7 +39,7 @@ function Result({ health }) {
 }
 
 /** Runs one check on request and shows its result. It takes up to a minute, so it never starts by itself. */
-export function useCheck(path) {
+function useCheck(path) {
   const [state, setState] = useState({ status: 'idle' });
   const run = async (body) => {
     setState({ status: 'loading' });
@@ -56,7 +56,7 @@ export function useCheck(path) {
   return { ...state, run };
 }
 
-export function CheckResult({ check, idle }) {
+function CheckResult({ check, idle }) {
   if (check.status === 'idle') return <p className="today-message">{idle}</p>;
   if (check.status === 'loading') return <p className="today-message" role="status">Reading and counting. This can take a minute…</p>;
   if (check.status === 'error') return <p className="today-message" role="alert">Could not check: {check.error}</p>;
@@ -73,7 +73,49 @@ function JiraHealth() {
   );
 }
 
+/** Finds a page by its title first: a section is one page and everything under it. */
+function NotionHealth() {
+  const check = useCheck('/space-health/notion');
+  const [query, setQuery] = useState('');
+  const [found, setFound] = useState({ status: 'idle', pages: [] });
+  const search = async (event) => {
+    event.preventDefault();
+    setFound({ status: 'loading', pages: [] });
+    try {
+      const res = await apiFetch(`/space-health/notion/pages?query=${encodeURIComponent(query)}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `The server answered ${res.status}`);
+      setFound({ status: 'ready', pages: data.pages });
+    } catch (err) {
+      logger.warn('Finding Notion pages failed', { error: err.message });
+      setFound({ status: 'error', pages: [], error: err.message });
+    }
+  };
+  return (
+    <Card className="today-section" role="region" aria-label="Notion section health">
+      <SectionHeader size="sm" title="Notion section" />
+      <form className="today-message" onSubmit={search}>
+        <label>Top page of the section <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Page title" /></label>{' '}
+        <Button size="sm" type="submit" disabled={!query.trim() || found.status === 'loading'}>Find page</Button>
+      </form>
+      {found.status === 'error' && <p className="today-message" role="alert">Could not search Notion: {found.error}</p>}
+      {found.status === 'ready' && found.pages.length === 0 && <p className="today-message">Notion found no page for this title.</p>}
+      {found.pages.length > 0 && (
+        <ul className="today-list" aria-label="Pages found">
+          {found.pages.map((p) => (
+            <li key={p.id} className="today-row">
+              <Button size="sm" onClick={() => check.run({ pageId: p.id })} disabled={check.status === 'loading'} ariaLabel={`Check ${p.title}`}>Check</Button>
+              <span className="today-row-text">{p.title}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <CheckResult check={check} idle="Counts overdue tasks, tasks without an owner and pages not edited for 90 days, in one page and everything under it. Nothing is changed in Notion." />
+    </Card>
+  );
+}
+
 /** What needs care in the tools the team works in. Read-only. */
 export default function SpaceHealth() {
-  return <div className="today-sections"><JiraHealth /></div>;
+  return <div className="today-sections"><JiraHealth /><NotionHealth /></div>;
 }

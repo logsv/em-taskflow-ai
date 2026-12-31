@@ -79,6 +79,8 @@ Open [`http://localhost:4000/api/v1/docs`](http://localhost:4000/api/v1/docs) in
 
 ### Space health
 - **`POST /api/v1/space-health/jira`**: Counts open tickets that are overdue, not updated, or without assignee or estimate, and names up to 5 to look at first. Says what was not read. Stores and changes nothing.
+- **`GET /api/v1/space-health/notion/pages?query=`**: Up to 20 pages to choose a section from.
+- **`POST /api/v1/space-health/notion`** `{ pageId }`: The same check for one page and everything under it: overdue tasks, tasks without an owner and old pages.
 
 ### Risks
 - **`GET /api/v1/admin/risks`**: The newest 50 risks the audit found, with evidence, drafted Slack nudge, decision and outcome. Decide on a nudge through the Slack workflow endpoints above with its `workflowId`.
