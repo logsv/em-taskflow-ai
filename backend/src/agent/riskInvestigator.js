@@ -118,8 +118,9 @@ export async function investigateRisk(risk, deps) {
 /** Points are about the given records only: a linked one explains them, but is somebody else's work. */
 const pointsSchema = (given) => (toRead) => z.object({
   read_next: z.enum([CONCLUDE, ...toRead]),
-  // With nothing left to read this is the conclusion, and there is always something to say about a record.
-  points: z.array(z.object({ record: z.enum(given), text: z.string().max(240) })).min(toRead.length ? 0 : 1).max(MAX_POINTS),
+  // With nothing left to read this is the conclusion. Code chose the records, so a short list gets a point for each:
+  // the model left out open work when it was free to.
+  points: z.array(z.object({ record: z.enum(given), text: z.string().max(240) })).min(toRead.length ? 0 : Math.min(given.length, MAX_POINTS)).max(MAX_POINTS),
 });
 
 /** The points whose figures appear in their own record or in one it points to: one per record, in the order of the records. */

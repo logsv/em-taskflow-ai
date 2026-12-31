@@ -15,9 +15,11 @@ describe('1-on-1 brief', () => {
   let prompts;
   let searches;
   const run = (id = 'mem_ana', points = [{ record: 'E-1', text: 'E-1 is in progress.' }]) => prepareBrief(id, {
-    transport: async (_route, { messages }) => {
+    transport: async (_route, { messages, jsonSchema }) => {
       prompts.push(messages.map((m) => m.content).join('\n'));
-      return { content: JSON.stringify({ read_next: 'none', points }) };
+      // The schema asks for a point per record; a repeated one is dropped, so the result shows only the points given here.
+      const repeats = Array.from({ length: jsonSchema.properties.points.minItems - points.length }, () => points[0]);
+      return { content: JSON.stringify({ read_next: 'none', points: [...points, ...repeats] }) };
     },
   });
 

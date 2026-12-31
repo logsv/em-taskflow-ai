@@ -102,9 +102,16 @@ describe('Points for a review', () => {
   });
 
   it('names a linked record that could not be read', async () => {
-    const { points, unread } = await run([{ read_next: 'ENG-2', points: [] }, { read_next: 'none', points: [point('ENG-1', 'It waits on ENG-2.')] }], async () => { throw new Error('502'); });
+    const { points, unread } = await run([{ read_next: 'ENG-2', points: [] }, { read_next: 'none', points: [point('ENG-1', 'It waits on ENG-2.'), point('#7', 'Open for 90 hours.')] }], async () => { throw new Error('502'); });
     expect(unread).toEqual(['ENG-2']);
-    expect(points.length).toBe(1);
+    expect(points.map((p) => p.id)).toEqual(['ENG-1', '#7']);
+  });
+
+  it('refuses a conclusion that leaves a record of a short list out, and asks for at most 5', async () => {
+    await expectAsync(run([{ read_next: 'none', points: [point('#7', 'Open for 90 hours.')] }], async () => { throw new Error('502'); }, records.map((r) => ({ ...r, links: [] })))).toBeRejected();
+    const many = Array.from({ length: 8 }, (_, i) => ({ id: `ENG-${i + 1}`, url: null, facts: {}, links: [] }));
+    const { schemas } = await run([{ read_next: 'none', points: many.slice(0, 5).map((r) => point(r.id, 'It is open.')) }], undefined, many);
+    expect(schemas[0].properties.points.minItems).toBe(5);
   });
 
   it('asks no model when there is nothing to pick from', async () => {

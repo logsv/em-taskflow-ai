@@ -5,7 +5,7 @@ import { checkJiraSpace, checkNotionSection, findNotionPages } from '../../src/a
 
 describe('Jira space check', () => {
   const issue = (key) => ({ key, self: `https://j/rest/${key}`, fields: { summary: key, assignee: null, updated: new Date().toISOString(), issuetype: { name: 'Task' } } });
-  const point = async () => ({ content: JSON.stringify({ read_next: 'none', points: [{ record: 'EN-1', text: 'Nobody is assigned to EN-1.' }] }) });
+  const point = async () => ({ content: JSON.stringify({ read_next: 'none', points: ['EN-1', 'EN-2'].map((record) => ({ record, text: `Nobody is assigned to ${record}.` })) }) });
   let noField; // how this connection answers for a field that does not exist
   let page;
 
@@ -27,7 +27,7 @@ describe('Jira space check', () => {
 
   it('counts the open tickets and links the main ones', async () => {
     const health = await checkJiraSpace({ transport: point });
-    expect(health.points).toEqual([jasmine.objectContaining({ id: 'EN-1', url: 'https://j/browse/EN-1' })]);
+    expect(health.points).toEqual(['EN-1', 'EN-2'].map((id) => jasmine.objectContaining({ id, url: `https://j/browse/${id}` })));
     expect(estimate(health).items.map((i) => i.label)).toEqual(['EN-1 EN-1']);
     expect([health.scope, health.gaps]).toEqual(['Jira project EN', []]);
     // A field the site does not have must not be part of the search.
