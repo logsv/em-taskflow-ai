@@ -21,7 +21,7 @@ const EVALUATIONS = [
       /^backend\/src\/services\/(preRouterRewriter|threadContext)\.js$/,
       /^backend\/src\/utils\/keywords\.js$/,
       /^backend\/evaluation\/(run-evaluation\.js|golden-dataset\.json)$/,
-      /^backend\/evaluation\/evaluators\/(?!integration-options|risk-investigation|follow-up|multi-step|sample-workspace)/,
+      /^backend\/evaluation\/evaluators\/(?!integration-options|risk-investigation|playbook|follow-up|multi-step|sample-workspace)/,
     ],
   },
   {
@@ -61,6 +61,16 @@ const EVALUATIONS = [
       /^backend\/src\/agent\/riskInvestigator\.js$/,
       /^backend\/src\/domain\/risks\.js$/,
       /^backend\/evaluation\/evaluators\/risk-investigation-eval\.js$/,
+    ],
+  },
+  {
+    name: 'other playbooks',
+    args: () => ['evaluation/evaluators/playbook-eval.js'],
+    files: [
+      ...SHARED_FILES,
+      /^backend\/src\/agent\/riskInvestigator\.js$/,
+      /^backend\/src\/domain\/oneOnOnePrep\.js$/,
+      /^backend\/evaluation\/evaluators\/playbook-eval\.js$/,
     ],
   },
 ];

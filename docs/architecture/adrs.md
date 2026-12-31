@@ -204,6 +204,7 @@ This document records the foundational architectural decisions, rationale, and t
   5. Before a proposal, and again after an approval, the record is read live, not from the 5-minute copy (ADR-016).
   6. The only outside action is a Slack message through the existing approval workflow, written by code from the risk and the checked cause. It is sent at most once.
   7. The next audit stores whether the risk cleared, next to the decision that was made.
+  8. Reviews that are not about a risk reuse the investigator with their own playbook (`pickPoints`). They pick points from records that code read, store nothing and send nothing.
 - **Consequences**: Every risk can be traced to a rule, records and a decision. Chat questions go before investigations in the model queue. A nudge whose sending broke off is stored as unknown, and a person has to look in Slack. Only three kinds of risk are covered.
 
 ---

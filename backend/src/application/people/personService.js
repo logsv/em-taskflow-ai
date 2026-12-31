@@ -8,7 +8,7 @@ import settingsService from '../../services/settingsService.js';
 import { githubClient } from '../../integrations/clients/GitHubClient.js';
 import { jiraClient } from '../../integrations/clients/JiraClient.js';
 import { googleCalendarClient } from '../../integrations/clients/GoogleCalendarClient.js';
-import { oneOnOneCadence } from '../../domain/auditSignals.js';
+import { jiraIssueUrl, oneOnOneCadence } from '../../domain/auditSignals.js';
 import { pullRequestsForMe } from '../../domain/myDay.js';
 import { buildAgenda } from '../../domain/oneOnOnePrep.js';
 import { toTicketRow, urgency } from '../today/ticketRow.js';
@@ -37,13 +37,35 @@ async function pullRequests(member) {
   return { items: pullRequestsForMe(theirs, states, member.githubUsername) };
 }
 
+const jiraAssignee = (member) => member.jiraAccountId || member.jiraEmail || member.email;
+
 async function tickets(member) {
-  const assignee = member.jiraAccountId || member.jiraEmail || member.email;
+  const assignee = jiraAssignee(member);
   if (!assignee) return NOT_LINKED;
   if (!(await jiraClient.isReadable())) return NOT_CONNECTED;
   const { issues, flaggedKeys, siteUrl, more } = await jiraClient.searchOpenIssues(`assignee = ${JSON.stringify(assignee)}`);
   const rows = issues.map((issue) => toTicketRow(issue, { flaggedKeys, siteUrl }));
   return { items: rows.sort((a, b) => urgency(a) - urgency(b)), more };
+}
+
+/** Tickets this person holds that were finished since `since` (ISO time). */
+async function finishedTickets(member, since) {
+  const assignee = jiraAssignee(member);
+  if (!assignee) return NOT_LINKED;
+  if (!(await jiraClient.isReadable())) return NOT_CONNECTED;
+  const { issues, more } = await jiraClient.searchAll(`assignee = ${JSON.stringify(assignee)} AND statusCategory = Done AND statusCategoryChangedDate >= "${since.slice(0, 10)}" ORDER BY updated DESC`);
+  const siteUrl = jiraClient.getCredentials().url;
+  return { items: issues.map((issue) => ({ key: issue.key, title: issue.fields?.summary || '', url: jiraIssueUrl(issue, siteUrl) })), more };
+}
+
+/** Their pull requests merged since `since`, into any branch. */
+async function mergedPullRequests(member, since) {
+  if (!member.githubUsername) return NOT_LINKED;
+  const { authHeader, owner, repo } = await githubClient.resolveCredentials();
+  if (!authHeader || !owner || !repo) return NOT_CONNECTED;
+  const found = await githubClient.searchIssues(`is:pr is:merged author:${member.githubUsername} merged:>=${since.slice(0, 10)}`, { perPage: 100 });
+  if (found.incomplete_results) throw new Error('GitHub did not finish the search');
+  return { items: found.items.map((p) => ({ number: p.number, title: p.title, url: p.html_url })), more: found.total_count > found.items.length };
 }
 
 async function oneOnOnes(member) {
@@ -66,24 +88,30 @@ async function actions(member) {
   return {
     items: lists.flat()
       .filter((a) => names.includes(lower(a.assigneeName)) || emails.includes(lower(a.assigneeEmail)))
-      .map(({ id, title, severity, status, suggestedAction }) => ({ id, title, severity, status, suggestedAction })),
+      .map(({ id, title, severity, status, suggestedAction, externalReference }) => ({ id, title, severity, status, suggestedAction, url: externalReference?.url || null })),
   };
 }
 
-async function read(name, reader, member) {
+async function read(name, reader, member, since) {
   try {
-    return { status: 'ok', ...(await reader(member)) };
+    return { status: 'ok', ...(await reader(member, since)) };
   } catch (err) {
     recordHandledError(`application.people.${name}`, err);
     return { status: 'unavailable', items: [] };
   }
 }
 
-/** Everything the person page shows. Throws NOT_FOUND when the id is not on the roster. */
-export async function readPerson(id) {
+/** The roster member with this id. Throws NOT_FOUND when there is none. */
+export async function findMember(id) {
   await settingsService.initialize();
   const member = (await identityService.getAllMembers()).find((m) => m.id === id);
   if (!member) throw new AppError('NOT_FOUND', 'This person is not on the team roster.');
+  return member;
+}
+
+/** Everything the person page shows. Throws NOT_FOUND when the id is not on the roster. */
+export async function readPerson(id) {
+  const member = await findMember(id);
   const owner = await identityService.getOwnerMember();
   const isOwner = owner?.id === member.id;
   const [prs, jira, meetings, open] = await Promise.all([
@@ -100,4 +128,13 @@ export async function readPerson(id) {
     actions: open,
     agenda: buildAgenda({ tickets: jira.items, pullRequests: prs.items, actions: open.items }),
   };
+}
+
+/** What this person finished since `since`, per source. */
+export async function readFinished(member, since) {
+  const [tickets, pullRequests] = await Promise.all([
+    read('finishedTickets', finishedTickets, member, since),
+    read('mergedPullRequests', mergedPullRequests, member, since),
+  ]);
+  return { tickets, pullRequests };
 }

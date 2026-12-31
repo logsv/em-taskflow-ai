@@ -83,3 +83,11 @@ Each `<integration>_read` call records its raw output for the current request (`
 ## 🔎 Risk Investigator (ADR-017)
 
 `backend/src/agent/riskInvestigator.js` is the one agent that decides its next read itself. Chat does not use it: the [risk review](../autonomous-jobs/autonomous-audit-engine.md#risk-review) calls it for each new risk. It has one read-only tool, reads at most 3 more records and gets the one playbook that fits the risk. Code checks that the cause names records that were read.
+
+The same loop runs the playbooks that are not about a risk (`pickPoints`). Code reads and sorts the records, the model picks at most 5 points, and code drops each point whose figures its record does not carry.
+
+| Playbook | Asked from | Records it picks from |
+| :--- | :--- | :--- |
+| `one_on_one` | "Prepare brief" on a person's page | Up to 12 open tickets, pull requests and action items, the urgent ones first, and up to 5 finished ones |
+
+The 1-on-1 brief describes work and never the person. The playbook says so and the evaluation checks it, but code cannot prove the tone of a sentence. Finished work counts from the last 1-on-1, or from 14 days ago when none is known.
