@@ -45,6 +45,25 @@ The card then shows the result: sent, not sent, no longer needed, expired, or un
 
 ---
 
+## 🩺 Space Health {#space-health}
+
+Shows what needs care in the tools the team works in. A check runs only when you click it, takes up to a minute, stores nothing and changes nothing.
+
+Code counts every problem over all open records. The local model then names up to 5 records to look at first. When the model does not answer, the counts still show.
+
+**Jira**: all open tickets of the project set in Admin, or of every project when none is set.
+
+| Problem | Rule |
+| :--- | :--- |
+| Overdue | The due date has passed. Due today is not late |
+| No assignee | Nobody is assigned |
+| No estimate | No story points and no time estimate. Epics and subtasks are not counted |
+| Not updated | No update for 30 days or more |
+
+A rule that could not be applied shows "not checked", never 0. When Jira did not return every ticket, the page says so.
+
+---
+
 ## 👥 Team 1-on-1 Cadence & People Pulse
 
 A dedicated view tracking:

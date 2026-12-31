@@ -65,6 +65,10 @@ export function jiraIssueUrl(issue, siteUrl) {
   return base ? `${base.replace(/\/$/, '')}/browse/${issue.key}` : null;
 }
 
+/** Whole days since a due day (YYYY-MM-DD) ended, or 0. Due today is not late. */
+export const daysOverdue = (due, now = Date.now()) => (due ? Math.max(0, Math.ceil((now - new Date(`${due}T23:59:59.999Z`).getTime()) / DAY_MS)) : 0);
+export const overdueText = (due, days) => `Due ${due}, ${days} day${days === 1 ? '' : 's'} ago, and not done.`;
+
 /**
  * Attention an open Jira issue needs, or null. Blocked means a blocked status, a flag, or an
  * "is blocked by" link to an issue that is not done.
@@ -84,9 +88,8 @@ export function ticketSignal(issue, { flaggedKeys = new Set(), siteUrl = '', now
   if (blockers.length) blockedReasons.push(`it waits on ${blockers.join(', ')}`);
   if (blockedReasons.length) reasons.push(`Blocked: ${blockedReasons.join(' and ')}.`);
 
-  // Due today is not late: a ticket is overdue once its due day has ended.
-  const daysOverdue = f.duedate ? Math.ceil((now - new Date(`${f.duedate}T23:59:59.999Z`).getTime()) / DAY_MS) : 0;
-  if (daysOverdue > 0) reasons.push(`Due ${f.duedate}, ${daysOverdue} day${daysOverdue === 1 ? '' : 's'} ago, and not done.`);
+  const late = daysOverdue(f.duedate, now);
+  if (late > 0) reasons.push(overdueText(f.duedate, late));
 
   const ageDays = Math.floor((now - new Date(f.created).getTime()) / DAY_MS);
   const notStarted = category === 'new' && /^(highest|high|critical|blocker)$/i.test(f.priority?.name || '') && ageDays >= NOT_STARTED_DAYS;
@@ -97,7 +100,7 @@ export function ticketSignal(issue, { flaggedKeys = new Set(), siteUrl = '', now
     key: issue.key,
     summary: f.summary || '',
     assignee: f.assignee?.displayName || null,
-    kind: blockedReasons.length ? 'BLOCKED' : daysOverdue > 0 ? 'OVERDUE' : 'NOT_STARTED',
+    kind: blockedReasons.length ? 'BLOCKED' : late > 0 ? 'OVERDUE' : 'NOT_STARTED',
     reasons,
     url: jiraIssueUrl(issue, siteUrl),
   };

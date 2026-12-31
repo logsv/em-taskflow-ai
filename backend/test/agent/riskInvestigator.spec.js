@@ -67,7 +67,7 @@ describe('Risk investigator', () => {
 describe('Points for a review', () => {
   const records = [
     { id: 'ENG-1', url: 'https://j/ENG-1', facts: { problems: ['Blocked: it waits on ENG-2.'] }, links: ['ENG-2'] },
-    { id: '#7', url: 'https://g/7', facts: { hours_open: 90 }, links: [] },
+    { id: '#7', label: 'The cache', url: 'https://g/7', facts: { hours_open: 90 }, links: [] },
   ];
   const blocker = { record: { url: 'https://j/ENG-2', facts: { due: '2026-12-20' }, links: [] } };
   const run = (steps, readRecord = async () => blocker, given = records) => {
@@ -86,7 +86,7 @@ describe('Points for a review', () => {
 
   it('links each point to its record, in the order of the records', async () => {
     const { points, prompts } = await run([{ read_next: 'none', points: [point('#7', 'Open for 90 hours.'), point('ENG-1', 'It waits on ENG-2.')] }]);
-    expect(points).toEqual([{ id: 'ENG-1', url: 'https://j/ENG-1', text: 'It waits on ENG-2.' }, { id: '#7', url: 'https://g/7', text: 'Open for 90 hours.' }]);
+    expect(points).toEqual([{ id: 'ENG-1', label: 'ENG-1', url: 'https://j/ENG-1', text: 'It waits on ENG-2.' }, { id: '#7', label: 'The cache', url: 'https://g/7', text: 'Open for 90 hours.' }]);
     expect(prompts[0]).toContain('Playbook: work to talk about in a 1-on-1');
     expect(prompts[0]).not.toContain('Playbook: blocked ticket');
   });

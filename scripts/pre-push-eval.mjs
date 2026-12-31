@@ -69,7 +69,7 @@ const EVALUATIONS = [
     files: [
       ...SHARED_FILES,
       /^backend\/src\/agent\/riskInvestigator\.js$/,
-      /^backend\/src\/domain\/oneOnOnePrep\.js$/,
+      /^backend\/src\/domain\/(oneOnOnePrep|spaceHealth)\.js$/,
       /^backend\/evaluation\/evaluators\/playbook-eval\.js$/,
     ],
   },

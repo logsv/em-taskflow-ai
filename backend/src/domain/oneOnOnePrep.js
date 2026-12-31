@@ -45,7 +45,7 @@ export function briefRecords({ tickets = [], pullRequests = [], actions = [], fi
   const open = [
     ...tickets.map((t) => ({ urgent: Boolean(t.kind), id: t.key, url: t.url, facts: { title: t.summary, status: t.state, due: t.dueDate, problems: t.reasons }, links: others(t.key, ...t.reasons) })),
     ...pullRequests.map((p) => ({ urgent: p.stuck, id: `#${p.number}`, url: p.url, facts: { title: p.title, state: 'open pull request', hours_open: p.openHours, problems: p.stuck ? p.reasons : [] }, links: [] })),
-    ...actions.filter((a) => !listed.has(a.url)).map((a, i) => ({ urgent: false, id: `action ${i + 1}`, url: a.url || null, facts: { title: a.title, state: 'open action item', suggested: a.suggestedAction || null }, links: [] })),
+    ...actions.filter((a) => !listed.has(a.url)).map((a, i) => ({ urgent: false, id: `action ${i + 1}`, label: a.title, url: a.url || null, facts: { title: a.title, state: 'open action item', suggested: a.suggestedAction || null }, links: [] })),
   ];
   const done = [
     ...finished.tickets.map((t) => ({ id: t.key, url: t.url, facts: { title: t.title, state: 'finished ticket' }, links: [] })),
@@ -53,5 +53,5 @@ export function briefRecords({ tickets = [], pullRequests = [], actions = [], fi
   ];
   return [...open.filter((r) => r.urgent), ...open.filter((r) => !r.urgent)].slice(0, MAX_OPEN)
     .concat(done.slice(0, MAX_FINISHED))
-    .map(({ id, url, facts, links }) => ({ id, url, facts, links }));
+    .map(({ id, label, url, facts, links }) => ({ id, label, url, facts, links }));
 }

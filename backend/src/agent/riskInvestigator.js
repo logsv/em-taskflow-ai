@@ -132,14 +132,15 @@ function checkedPoints(points, records) {
     seen.add(id);
     return true;
   }).sort((a, b) => order.indexOf(a.record) - order.indexOf(b.record))
-    .map(({ record: id, text }) => ({ id, url: records.get(id).url, text: text.trim() }));
+    .map(({ record: id, text }) => ({ id, label: records.get(id).label || id, url: records.get(id).url, text: text.trim() }));
 }
 
 /**
  * The few points that matter most in records that were already read. Code gives the most urgent records first.
- * @param {{ playbook: 'one_on_one', subject: string, records: Array<{ id: string, url: string|null, facts: object, links: string[] }> }} review
+ * @param {{ playbook: 'one_on_one'|'jira_space', subject: string, records: Array<{ id: string, label?: string, url: string|null, facts: object, links: string[] }> }} review
+ *   label: what the reader sees instead of an id that only the model needs, such as "action 1"
  * @param {{ readRecord: Function, transport?: Function }} deps
- * @returns {Promise<{ points: Array<{ id: string, url: string|null, text: string }>, dropped: number, unread: string[], modelCalls: number, ms: number }>}
+ * @returns {Promise<{ points: Array<{ id: string, label: string, url: string|null, text: string }>, dropped: number, unread: string[], modelCalls: number, ms: number }>}
  *   dropped: points left out because their record does not carry them
  * @throws when the model cannot be reached
  */

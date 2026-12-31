@@ -77,6 +77,9 @@ Open [`http://localhost:4000/api/v1/docs`](http://localhost:4000/api/v1/docs) in
 - **`GET /api/v1/people/:id`**: A roster member's open work, 1-on-1 dates and agenda, read live.
 - **`POST /api/v1/people/:id/brief`**: Up to 5 points for a 1-on-1, picked by the local model from live records, with what was finished since the last one and which sources were not read. Stores nothing.
 
+### Space health
+- **`POST /api/v1/space-health/jira`**: Counts open tickets that are overdue, not updated, or without assignee or estimate, and names up to 5 to look at first. Says what was not read. Stores and changes nothing.
+
 ### Risks
 - **`GET /api/v1/admin/risks`**: The newest 50 risks the audit found, with evidence, drafted Slack nudge, decision and outcome. Decide on a nudge through the Slack workflow endpoints above with its `workflowId`.
 

@@ -10,6 +10,9 @@ import { swallow, recordHandledError } from '../../core/safe.js';
 import { getJiraOAuthAccess } from '../../mcp/jiraOAuthProvider.js';
 import { remoteMcpClient } from './RemoteMcpClient.js';
 
+/** Where Jira keeps estimates: company-managed projects, team-managed projects, time tracking. */
+const ESTIMATE_FIELDS = ['"Story Points"', '"Story point estimate"', 'originalEstimate'];
+
 const sprintSummary = (s) => ({ id: s.id, name: s.name || null, start_date: s.startDate || null, end_date: s.endDate || null });
 
 export class JiraClient extends BaseIntegrationClient {
@@ -257,6 +260,27 @@ export class JiraClient extends BaseIntegrationClient {
       complete: found.complete,
       ...(found.partialReason ? { partialReason: found.partialReason } : {}),
     };
+  }
+
+  /**
+   * Keys of the open issues that have an estimate, or null when Jira shows none of the fields that hold one.
+   * A field that does not exist is refused with 400 by the REST API, but matches nothing through the
+   * one-click connection, so each field is looked up first.
+   * @returns {Promise<Set<string>|null>}
+   */
+  async getEstimatedOpenKeys() {
+    const exists = await Promise.all(ESTIMATE_FIELDS.map(async (field) => {
+      const { issues } = await this.searchJql(`${field} is EMPTY OR ${field} is not EMPTY`, { maxResults: 1 }).catch((err) => {
+        if (err.response?.status !== 400) throw err;
+        return { issues: [] };
+      });
+      return issues.length > 0;
+    }));
+    const fields = ESTIMATE_FIELDS.filter((_, i) => exists[i]);
+    if (fields.length === 0) return null;
+    const { issues, more } = await this.searchAll(`statusCategory != Done AND (${fields.map((f) => `${f} is not EMPTY`).join(' OR ')})`);
+    if (more) throw new Error('Jira did not return every estimated ticket');
+    return new Set(issues.map((i) => i.key));
   }
 
   /**

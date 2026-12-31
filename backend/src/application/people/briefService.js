@@ -33,8 +33,7 @@ export async function prepareBrief(id, { transport } = {}) {
   }, { readRecord, transport });
   return {
     readAt: new Date().toISOString(),
-    // "action 1" is a name for the model only.
-    points: points.map((p) => ({ ...p, label: p.id.startsWith('action ') ? records.find((r) => r.id === p.id).facts.title : p.id })),
+    points,
     considered: records.length,
     unread,
     lastOneOnOne: { status: oneOnOnes.status, at: oneOnOnes.lastAt || null },

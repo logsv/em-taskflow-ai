@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import ActionHubHeader from './actions/ActionHubHeader.jsx';
 import ExecutiveSummary from './actions/ExecutiveSummary.jsx';
 import Inbox from './actions/Inbox.jsx';
+import SpaceHealth from './actions/SpaceHealth.jsx';
 import { buildInbox, isOpenItem } from './actions/inbox.js';
 import { useInbox } from './actions/useInbox.js';
 import ActionDetailsDrawer from './actions/ActionDetailsDrawer.jsx';
@@ -39,7 +40,7 @@ export function auditAreas(run) {
 }
 
 export default function ActionHubPage({ onBackToChat, onOpenAdmin, onOpenPerson }) {
-  const [activeTab, setActiveTab] = useState('inbox'); // 'inbox' | 'sop' | 'people' | 'performance' | 'history'
+  const [activeTab, setActiveTab] = useState('inbox'); // 'inbox' | 'sop' | 'people' | 'spaces' | 'performance' | 'history'
   const inbox = useInbox();
   const { reload: reloadInbox } = inbox;
   const [summary, setSummary] = useState(null);
@@ -351,6 +352,13 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin, onOpenPerson 
         </button>
         <button
           type="button"
+          className={`tab-btn ${activeTab === 'spaces' ? 'active' : ''}`}
+          onClick={() => setActiveTab('spaces')}
+        >
+          🩺 Space Health
+        </button>
+        <button
+          type="button"
           className={`tab-btn ${activeTab === 'performance' ? 'active' : ''}`}
           onClick={() => setActiveTab('performance')}
         >
@@ -378,6 +386,8 @@ export default function ActionHubPage({ onBackToChat, onOpenAdmin, onOpenPerson 
           onRetry={reloadInbox}
         />
       )}
+
+      {activeTab === 'spaces' && <SpaceHealth />}
 
       {/* TAB 2: SOP & ARCHITECTURE GOVERNANCE */}
       {activeTab === 'sop' && (
