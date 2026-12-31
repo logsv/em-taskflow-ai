@@ -1,4 +1,4 @@
-import { investigateRisk, MAX_LOOKUPS } from '../../src/agent/riskInvestigator.js';
+import { investigateRisk, pickPoints, MAX_LOOKUPS } from '../../src/agent/riskInvestigator.js';
 
 const risk = { rule: 'blocked_ticket', recordId: 'ENG-1', recordUrl: 'https://j/ENG-1', title: 'Checkout', figures: { reasons: ['Blocked: it waits on ENG-2.'] } };
 const conclude = (over = {}) => ({ read_next: 'none', cause: 'ENG-2 has nobody assigned.', reason_stated: true, based_on: ['ENG-2'], next_step: 'Assign ENG-2.', ...over });
@@ -61,5 +61,60 @@ describe('Risk investigator', () => {
     expect(finding.unread).toEqual(['ENG-2']);
     expect(schemas[1].properties.read_next.enum).toEqual(['none']);
     await expectAsync(run([conclude()], failOn('ENG-1'))).toBeRejectedWithError('502');
+  });
+});
+
+describe('Points for a review', () => {
+  const records = [
+    { id: 'ENG-1', url: 'https://j/ENG-1', facts: { problems: ['Blocked: it waits on ENG-2.'] }, links: ['ENG-2'] },
+    { id: '#7', label: 'The cache', url: 'https://g/7', facts: { hours_open: 90 }, links: [] },
+  ];
+  const blocker = { record: { url: 'https://j/ENG-2', facts: { due: '2026-12-20' }, links: [] } };
+  const run = (steps, readRecord = async () => blocker, given = records) => {
+    const prompts = [];
+    const schemas = [];
+    return pickPoints({ playbook: 'one_on_one', subject: 'The last 1-on-1 was 6 days ago.', records: given }, {
+      readRecord,
+      transport: async (_route, { messages, jsonSchema }) => {
+        prompts.push(messages.map((m) => m.content).join('\n'));
+        schemas.push(jsonSchema);
+        return { content: JSON.stringify(steps[prompts.length - 1]) };
+      },
+    }).then((result) => ({ ...result, prompts, schemas }));
+  };
+  const point = (record, text) => ({ record, text });
+
+  it('links each point to its record, in the order of the records', async () => {
+    const { points, prompts } = await run([{ read_next: 'none', points: [point('#7', 'Open for 90 hours.'), point('ENG-1', 'It waits on ENG-2.')] }]);
+    expect(points).toEqual([{ id: 'ENG-1', label: 'ENG-1', url: 'https://j/ENG-1', text: 'It waits on ENG-2.' }, { id: '#7', label: 'The cache', url: 'https://g/7', text: 'Open for 90 hours.' }]);
+    expect(prompts[0]).toContain('Playbook: work to talk about in a 1-on-1');
+    expect(prompts[0]).not.toContain('Playbook: blocked ticket');
+  });
+
+  it('drops a point whose figure is in neither its record nor one it links to, and a second point on one record', async () => {
+    const { points, dropped, schemas } = await run([
+      { read_next: 'ENG-2', points: [] },
+      { read_next: 'none', points: [point('ENG-1', 'ENG-2 was due 2026-12-20.'), point('ENG-1', 'It is blocked.'), point('#7', 'Due 2026-12-20.')] },
+    ]);
+    expect(points.map((p) => p.text)).toEqual(['ENG-2 was due 2026-12-20.']);
+    expect(dropped).toBe(2);
+    expect(schemas[1].properties.points.items.properties.record.enum).toEqual(['ENG-1', '#7']);
+  });
+
+  it('names a linked record that could not be read', async () => {
+    const { points, unread } = await run([{ read_next: 'ENG-2', points: [] }, { read_next: 'none', points: [point('ENG-1', 'It waits on ENG-2.'), point('#7', 'Open for 90 hours.')] }], async () => { throw new Error('502'); });
+    expect(unread).toEqual(['ENG-2']);
+    expect(points.map((p) => p.id)).toEqual(['ENG-1', '#7']);
+  });
+
+  it('refuses a conclusion that leaves a record of a short list out, and asks for at most 5', async () => {
+    await expectAsync(run([{ read_next: 'none', points: [point('#7', 'Open for 90 hours.')] }], async () => { throw new Error('502'); }, records.map((r) => ({ ...r, links: [] })))).toBeRejected();
+    const many = Array.from({ length: 8 }, (_, i) => ({ id: `ENG-${i + 1}`, url: null, facts: {}, links: [] }));
+    const { schemas } = await run([{ read_next: 'none', points: many.slice(0, 5).map((r) => point(r.id, 'It is open.')) }], undefined, many);
+    expect(schemas[0].properties.points.minItems).toBe(5);
+  });
+
+  it('asks no model when there is nothing to pick from', async () => {
+    expect(await run([], undefined, [])).toEqual(jasmine.objectContaining({ points: [], modelCalls: 0, prompts: [] }));
   });
 });

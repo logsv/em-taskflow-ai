@@ -24,9 +24,10 @@ Unit tests check code. Evaluations check model behaviour. Run the suite that mat
 | Follow-up questions (`followUp.js`, `buildWithin`) | `npm run eval:follow-ups` (add `follow-up`, `new` or words of a question) |
 | Questions in several steps (`steps.js`) | `npm run eval:steps steps` (without `steps` it also measures the router path) |
 | Risk investigator, its playbooks or record facts | `npm run eval:risks` |
+| Playbooks that are not about a risk (`pickPoints`) | `npm run eval:playbooks` (add a playbook name, then part of a case name) |
 | Several of the above, or before a release | `npm run evaluate` |
 
-The pre-push hook (`scripts/pre-push-eval.mjs`) runs the quick routing, integration, follow-up, multi-step and risk evaluations when the pushed files can change them.
+The pre-push hook (`scripts/pre-push-eval.mjs`) runs the quick routing, integration, follow-up, multi-step, risk and playbook evaluations when the pushed files can change them.
 
 ## Reading results
 

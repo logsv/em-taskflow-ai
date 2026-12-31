@@ -110,6 +110,33 @@ In each step reply with JSON:
 - "next_step": one concrete action for the team, or "" when there is no cause.
 Use only names, IDs and figures that appear in the records.`;
 
+/** What to pick for each review that is not about a risk (`pickPoints` in agent/riskInvestigator.js). */
+const POINTS_PLAYBOOKS = {
+  one_on_one: `Playbook: work to talk about in a 1-on-1.
+1. Order: blocked work first, then overdue work, pull requests that are stuck, work in progress, and finished work last. Open work with no problem still gets a point: name it and its status.
+2. "problems" says what is in the way. When a ticket waits on another ticket, read that one first, then say what it waits for.
+3. Write about the work, never about the person: no praise, no criticism, nothing about effort, speed, skill or mood.
+4. When a record gives no reason, say only what it shows. Do not guess why.`,
+  jira_space: `Playbook: what needs care in a Jira space.
+1. "problems" lists what is wrong with a ticket. Nothing else counts as a problem.
+2. Pick the tickets where the problems matter most: overdue and high priority first, then tickets with several problems, then tickets nobody is assigned to.
+3. Say what is wrong with the ticket and name its title. Do not say who is to blame and do not guess why.`,
+  notion_section: `Playbook: what needs care in a Notion section.
+1. "problems" lists what is wrong with a task or a page. Nothing else counts as a problem.
+2. Pick overdue tasks first, then tasks without an owner, then the pages that were not edited for the longest time.
+3. Say what is wrong and name the title of the task or page, not its ID such as "task 1". Do not say who is to blame and do not guess why.`,
+};
+
+/** @param {'one_on_one'|'jira_space'|'notion_section'} playbook */
+export const pointsPrompt = (playbook) => `You pick the few points that matter most to an engineering manager. Use only the records shown.
+
+${POINTS_PLAYBOOKS[playbook]}
+
+In each step reply with JSON:
+- "read_next": the ID of one more record, only if it can change your answer. "none" when you are ready to conclude.
+- "points": at most 5, the most important first, one per record. "record" is the ID of the record the point is about. "text" is one short sentence with what that record shows, and nothing about what it could lead to. Empty while you still read.
+Use only names, IDs and figures that appear in the records.`;
+
 /**
  * Routing planner (agent/llmRouter.js). The reply schema lets it answer only "domains" and
  * "confidence", which keeps the reply short and fast; code works out the rest from the domains.
@@ -208,6 +235,7 @@ export const PROMPTS = Object.entries({
   "final-answer-summary": SUMMARY_AGENT_SYSTEM_PROMPT,
   "understand-request": UNDERSTAND_REQUEST_PROMPT,
   ...Object.fromEntries(Object.keys(INVESTIGATION_PLAYBOOKS).map((rule) => [`investigate-${rule.replaceAll("_", "-")}`, investigatorPrompt(rule)])),
+  ...Object.fromEntries(Object.keys(POINTS_PLAYBOOKS).map((playbook) => [`review-${playbook.replaceAll("_", "-")}`, pointsPrompt(playbook)])),
   "every-tracker": EVERY_TRACKER_PROMPT,
   "follow-up": FOLLOW_UP_PROMPT,
   "question-steps": STEPS_PROMPT,

@@ -6,12 +6,15 @@
 
 import { BaseIntegrationClient } from './BaseIntegrationClient.js';
 import settingsService from '../../services/settingsService.js';
-import { swallow } from '../../core/safe.js';
+import { recordHandledError, swallow } from '../../core/safe.js';
 import { getNotionOAuthAccess } from '../../mcp/notionOAuthProvider.js';
 import { remoteMcpClient } from './RemoteMcpClient.js';
 
 const MAX_BLOCK_PAGES = 20;
 const MAX_TASK_DATABASES = 5;
+/** How much of a section one check reads. Notion is read one page at a time. */
+const MAX_SECTION_PAGES = 40;
+const MAX_SECTION_DATABASES = 10;
 const DONE_RE = /^(done|complete[d]?|closed|cancell?ed|resolved|archived|won'?t do)$/i;
 
 /** The text of a REST property value. */
@@ -26,18 +29,44 @@ const USER_ID = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i;
 /** The names in a person property, or null. An ID that could not be turned into a name tells nobody who it is. */
 const personNames = (value) => (value && !USER_ID.test(value) ? value : null);
 
-/** The rows of one database that are not done, when it has a title and a status. */
-function openTasks({ title: database, properties, rows }) {
+/** Which columns hold a task's fields, and the rows that are not done. Null without a title and a status. */
+function taskRows({ properties, rows }) {
   const named = (pattern) => Object.keys(properties || {}).find((name) => pattern.test(name));
   const title = Object.keys(properties || {}).find((name) => properties[name] === 'title') || named(/^(task name|tasks?|name|title)$/i);
   const status = named(/^status$/i) || Object.keys(properties || {}).find((name) => properties[name] === 'status');
-  if (!title || !status) return [];
+  if (!title || !status) return null;
   const priority = named(/^priority$/i);
   const due = named(/^(due|due date|deadline)$/i);
   const assignee = named(/^(assignees?|assigned to|assign|owner|responsible)$/i) || Object.keys(properties || {}).find((name) => ['people', 'person'].includes(properties[name]));
-  return rows.filter((row) => row[title] && !DONE_RE.test(String(row[status] || '').trim())).map((row) => ({
+  return {
+    columns: { title, status, priority, due, assignee },
+    open: rows.filter((row) => row[title] && !DONE_RE.test(String(row[status] || '').trim())),
+    dueOf: (row) => row[due] || row[`date:${due}:start`] || null,
+  };
+}
+
+/** The rows of one database that are not done, when it has a title and a status. */
+function openTasks(db) {
+  const { columns: { title, status, priority, assignee }, open, dueOf } = taskRows(db) || { columns: {}, open: [] };
+  return open.map((row) => ({
     title: row[title], status: row[status] || null, priority: row[priority] || null,
-    due: row[due] || row[`date:${due}:start`] || null, assignee: personNames(row[assignee]), url: row.url, database,
+    due: dueOf(row), assignee: personNames(row[assignee]), url: row.url, database: db.title,
+  }));
+}
+
+/** An empty person column: nothing, or an empty list written as text. An ID that has no name is still an owner. */
+const isEmpty = (value) => !value || (Array.isArray(value) && value.length === 0) || /^\s*(\[\s*\])?\s*$/.test(String(value));
+
+/**
+ * Open tasks of one database for a health check, or null when it has no status column.
+ * `due` and `hasOwner` are undefined when the database has no such column: that is not "no due date".
+ */
+function sectionTasks(db) {
+  const found = taskRows(db);
+  return found && found.open.map((row) => ({
+    title: row[found.columns.title], url: row.url, database: db.title, status: row[found.columns.status] || null,
+    due: found.columns.due ? String(found.dueOf(row) || '').slice(0, 10) || null : undefined,
+    hasOwner: found.columns.assignee ? !isEmpty(row[found.columns.assignee]) : undefined,
   }));
 }
 
@@ -283,6 +312,80 @@ export class NotionClient extends BaseIntegrationClient {
     for (const db of databases) read.push(authHeader ? await this.databaseRows(db) : await remoteMcpClient.notionDatabaseRows(db.id));
     const partialReason = read.find((db) => db.partialReason === 'page_failed')?.partialReason;
     return { tasks: read.flatMap(openTasks), more: all.length > databases.length || Boolean(found?.has_more) || read.some((db) => db.more), cachedAt: read.map((db) => db.cachedAt).filter(Boolean).sort()[0], ...(partialReason ? { partialReason } : {}) };
+  }
+
+  /** A page's dates and its direct children, in the shape remoteMcpClient.notionPageOutline returns. */
+  async pageOutline(pageId) {
+    const page = await this.getPageContent(pageId, { allBlocks: true });
+    return {
+      url: page.url,
+      title: page.title,
+      editedAt: page.last_edited_time || null,
+      children: page.blocks.filter((b) => ['child_page', 'child_database'].includes(b.type))
+        .map((b) => ({ type: b.type === 'child_page' ? 'page' : 'database', id: b.id, title: b[b.type]?.title || 'Untitled' })),
+      nested: page.blocks.some((b) => b.has_children && !['child_page', 'child_database'].includes(b.type)),
+    };
+  }
+
+  /** One database with its rows, found by its ID. */
+  async readDatabase(databaseId) {
+    const { authHeader } = await this.resolveCredentials();
+    if (!authHeader) return remoteMcpClient.notionDatabaseRows(databaseId);
+    const http = this.createAxiosInstance({ Authorization: authHeader, 'Notion-Version': '2022-06-28' });
+    const { data } = await this.execute('readDatabase', () => http.get(`https://api.notion.com/v1/databases/${databaseId}`), { databaseId });
+    return this.databaseRows(data);
+  }
+
+  /**
+   * One page with its subpages and the open tasks of the databases in them, level by level.
+   * Fails when the page itself cannot be read; anything below it that cannot be read is named.
+   * @param {string} pageId
+   * @returns {Promise<{ title: string, url: string|null, pages: Array<{ title, url, editedAt }>, tasks: object[], unread: string[],
+   *   notReached: number, otherDatabases: string[], partialDatabases: string[], firstViewOnly: boolean, nested: boolean }>}
+   *   notReached: pages and databases beyond the limits; otherDatabases: those without a status column;
+   *   firstViewOnly: rows hidden by a database's first view are missing; nested: some blocks hold more that was not opened
+   */
+  async readSection(pageId) {
+    const { authHeader } = await this.resolveCredentials();
+    if (!authHeader && !(await remoteMcpClient.isConnected('notion'))) throw new Error('Notion is not connected');
+    const outline = (id) => (authHeader ? this.pageOutline(id) : remoteMcpClient.notionPageOutline(id));
+    const section = { pages: [], tasks: [], unread: [], notReached: 0, otherDatabases: [], partialDatabases: [], firstViewOnly: false, nested: false };
+    const seen = new Set([pageId.replace(/-/g, '')]);
+    const queue = [{ type: 'page', id: pageId, title: '' }];
+    let databases = 0;
+    // One at a time: a refused call closes the shared Notion session and would fail the others too.
+    for (let i = 0; i < queue.length; i += 1) {
+      const { type, id, title } = queue[i];
+      if (type === 'page' ? section.pages.length >= MAX_SECTION_PAGES : databases >= MAX_SECTION_DATABASES) {
+        section.notReached += 1;
+        continue;
+      }
+      try {
+        if (type === 'database') {
+          databases += 1;
+          const db = await this.readDatabase(id);
+          const tasks = sectionTasks(db);
+          if (tasks) section.tasks.push(...tasks);
+          else section.otherDatabases.push(db.title || title);
+          if (tasks && db.more) section.partialDatabases.push(db.title || title);
+          if (!authHeader) section.firstViewOnly = true;
+        } else {
+          const { children, nested, ...page } = await outline(id);
+          section.pages.push(page);
+          section.nested ||= Boolean(nested);
+          for (const child of children) {
+            const key = child.id.replace(/-/g, '');
+            if (!seen.has(key)) queue.push(child);
+            seen.add(key);
+          }
+        }
+      } catch (err) {
+        if (i === 0) throw err;
+        recordHandledError('integrations.clients.NotionClient.readSection', err);
+        section.unread.push(title);
+      }
+    }
+    return { title: section.pages[0].title, url: section.pages[0].url, ...section };
   }
 
   /**

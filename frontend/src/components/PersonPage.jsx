@@ -82,6 +82,58 @@ function Agenda({ data }) {
   );
 }
 
+/** Finished tickets and merged pull requests as one list. */
+function finishedList({ tickets, pullRequests }) {
+  return [
+    ...tickets.items.map((t) => ({ id: t.key, title: `${t.key} ${t.title}`, url: t.url })),
+    ...pullRequests.items.map((p) => ({ id: `#${p.number}`, title: `#${p.number} ${p.title}`, url: p.url })),
+  ];
+}
+
+/** A short brief the local model picks from live records. Made on request: it can take up to a minute. */
+function Brief({ personId }) {
+  const [state, setState] = useState({ status: 'idle' });
+  const prepare = async () => {
+    setState({ status: 'loading' });
+    try {
+      const res = await apiFetch(`/people/${encodeURIComponent(personId)}/brief`, { method: 'POST' });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || `The server answered ${res.status}`);
+      setState({ status: 'ready', brief: body });
+    } catch (err) {
+      logger.warn('Preparing the 1:1 brief failed', { error: err.message });
+      setState({ status: 'error', error: err.message });
+    }
+  };
+  const { status, brief, error } = state;
+  const finished = brief ? finishedList(brief.finished) : [];
+  const more = brief && (brief.finished.tickets.more || brief.finished.pullRequests.more);
+  return (
+    <Card className="today-section" role="region" aria-label="1:1 brief">
+      <SectionHeader size="sm" title="1:1 brief" actions={<Button size="sm" onClick={prepare} disabled={status === 'loading'}>{status === 'ready' ? 'Prepare again' : 'Prepare brief'}</Button>} />
+      {status === 'idle' && <p className="today-message">Picks the points that matter most from their open and finished work, read live.</p>}
+      {status === 'loading' && <p className="today-message" role="status">Reading their work and picking the main points. This can take a minute…</p>}
+      {status === 'error' && <p className="today-message" role="alert">Could not prepare the brief: {error}</p>}
+      {brief && (
+        <>
+          <p className="today-message">{brief.lastOneOnOne.at ? `Last 1:1: ${day(brief.lastOneOnOne.at)}` : 'Last 1:1: not known'}</p>
+          {brief.points.length === 0
+            ? <p className="today-message">{brief.considered > 0 ? 'No main point came out of their work. See the lists on this page.' : 'No work was found to talk about.'}</p>
+            : (
+              <ol className="today-agenda">
+                {brief.points.map((p) => <li key={p.id}>{p.url ? <ExternalLink url={p.url}>{p.label}</ExternalLink> : <a href="/actions">{p.label}</a>}: {p.text}</li>)}
+              </ol>
+            )}
+          <h3 className="today-subheading">Finished since {day(brief.since)} ({finished.length}{more ? '+' : ''})</h3>
+          <ul className="today-agenda">{finished.map((f) => <li key={f.id}><ExternalLink url={f.url}>{f.title}</ExternalLink></li>)}</ul>
+          {brief.notChecked.length > 0 && <p className="today-note">Not checked: {brief.notChecked.join(', ')}.</p>}
+          {brief.unread.length > 0 && <p className="today-note">Could not be read: {brief.unread.join(', ')}.</p>}
+        </>
+      )}
+    </Card>
+  );
+}
+
 /** One person's open work, 1:1 dates and a 1:1 agenda. No scores and no comparison with others. */
 export default function PersonPage({ personId, onBack }) {
   const [data, setData] = useState(null);
@@ -114,6 +166,7 @@ export default function PersonPage({ personId, onBack }) {
       {!data && !error && <p className="today-message">Loading their open work…</p>}
       {data && (
         <main className="today-sections">
+          {!data.person.isOwner && <Brief key={personId} personId={personId} />}
           {!data.person.isOwner && <Agenda data={data} />}
           <Card className="today-section" role="region" aria-label="1:1 meetings">
             <SectionHeader size="sm" title="1:1 meetings" />
